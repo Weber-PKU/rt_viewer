@@ -4,10 +4,16 @@ Usage:  python -s server.py [--project <folder> ...] [--port 8765] [--cache-gb 6
 A project is a folder holding a .rtviewer manifest (PROJECT_FORMAT.md). Without --project the viewer reopens the
 projects of the last session (~/.rtviewer/recent.json), else the campus_rt project next to this folder.
 Then open http://localhost:8765/.  API: see README.md.
+
+Requests are accepted from the page itself only: the Host header must name this server (a loopback name when it
+listens on loopback), a browser Origin must be the same, and every POST carries a JSON body. Opening a project runs
+its rtlib, so with --host other than loopback, opening and closing projects from the page needs
+--allow-remote-projects.
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import math
 import mimetypes
@@ -15,7 +21,6 @@ import sys
 import threading
 import time
 import traceback
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -29,10 +34,18 @@ import projects  # noqa: E402
 
 STATIC = HERE / "static"
 VERSION = str(int(time.time()))   # static URLs carry it, so a restarted server is never hidden by the browser cache
+MAX_BODY = 1 << 20
+LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("application/octet-stream", ".ply")
+
+
+class HttpError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
 
 
 def _json_default(o):
@@ -57,6 +70,15 @@ def _clean(o):
     if isinstance(o, (list, tuple)):
         return [_clean(v) for v in o]
     return o
+
+
+def is_loopback(host: str) -> bool:
+    if host in LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
 
 
 def run_details(store: engine.Store, run_id: str) -> dict:
@@ -84,22 +106,28 @@ def run_details(store: engine.Store, run_id: str) -> dict:
                               "vertex_top": m.get("vertex_top"), "pack": m.get("pack"),
                               "guard_config": m.get("guard_config")}
     group = run.path.parent
-    siblings = [r.id for r in store.runs.values() if r.path.parent == group]
+    _, runs = store.snapshot()
+    siblings = [r.id for r in runs if r.path.parent == group]
     lib = run.lib.describe() if run.lib else None
     meta = {k: v for k, v in run.meta.items() if k not in ("materials", "job")}
+    sysd = run.system()
     walk_h = None
-    if run.walks and run.H is not None:                  # the stored channel of every walk step (time x frequency)
+    if run.walks and run.H is not None:                  # the stored channel of every walk step (RBG centres, t = 0)
         ids = [i for w in run.walks.values() for i in w]
-        walk_h = {"ids": ids, "H": engine.b64(np.stack([run.H_row(i) for i in ids]))}
+        walk_h = {"ids": ids, "H": engine.b64(np.stack([run.H_row(i) for i in ids])),
+                  "freqs_rbg_hz": engine.rbg_centres(int(sysd["num_prb"]), float(sysd["scs_hz"]),
+                                                     int(sysd["rbg_size"])).tolist()}
     return {"summary": run.summary(), "info": run.info, "meta": meta, "stations": list(run.stations.values()),
             "links": links, "materials": list(mats.values()), "scene_files": scene, "passes": passes,
             "siblings": siblings, "walks": [{"bs": k[0], "traj": k[1], "links": v} for k, v in run.walks.items()],
-            "system": run.system(), "defaults": engine.DEFAULTS, "walk_H": walk_h,
-            "project": run.project.summary(), "library": lib}
+            "system": sysd, "defaults": engine.DEFAULTS, "walk_H": walk_h,
+            "project": run.project.summary(), "library": lib, "notes": run.notes}
 
 
 class Handler(BaseHTTPRequestHandler):
     store: engine.Store = None
+    bind_host = "127.0.0.1"
+    allow_remote_projects = False
     server_version = "rt-viewer/1"
 
     def log_message(self, fmt, *args):  # quiet: only errors are printed
@@ -111,6 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "max-age=3600" if cache else "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
@@ -130,90 +159,148 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return True
 
+    def _check_origin(self):
+        """Same-origin requests only: a Host naming this server and, from a browser, the same Origin."""
+        host = self.headers.get("Host") or ""
+        name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+        if is_loopback(self.bind_host) and not is_loopback(name):
+            raise HttpError(403, f"host {host!r} not accepted: this server answers localhost only")
+        origin = self.headers.get("Origin")
+        if origin and origin != "null" and urlparse(origin).netloc != host:
+            raise HttpError(403, f"cross-origin request from {origin} refused")
+        if origin == "null":
+            raise HttpError(403, "request from an opaque origin refused")
+
     def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n) or b"{}")
-
-    # ---------------------------------------------------------------- routes
-    def do_GET(self):
-        u = urlparse(self.path)
-        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            raise HttpError(415, "POST bodies must be JSON (Content-Type: application/json)")
         try:
-            if u.path in ("/", "/index.html"):
-                html = (STATIC / "index.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
-                return self._send(200, html.encode(), "text/html; charset=utf-8")
-            if u.path.startswith("/static/"):
-                rel = unquote(u.path[len("/static/"):])
-                if rel.split("/", 1)[0].isdigit():
-                    rel = rel.split("/", 1)[1] if "/" in rel else ""
-                return self._file(STATIC / rel, root=STATIC, cache=rel.startswith("vendor/"))
-            if u.path == "/api/runs":
-                self.store.rescan()
-                return self._json({"projects": [p.summary() for p in self.store.projects.values()],
-                                   "runs": [r.summary() for r in self.store.runs.values()]})
-            if u.path == "/api/projects":
-                return self._json({"open": [p.summary() for p in self.store.projects.values()], "recent": projects.recent()})
-            if u.path == "/api/run":
-                run = self.store.run(q["id"])
-                self.store.preload(run, q.get("bs"))
-                return self._json(run_details(self.store, q["id"]))
-            if u.path == "/api/scene":
-                run = self.store.run(q["run"])
-                return self._file(run.path / "scene" / Path(q["file"]).name, root=run.path / "scene", cache=True)
-            if u.path == "/api/status":
-                c = self.store.raw_cache
-                return self._json({"cache_mib": c.used / 2 ** 20, "budget_mib": c.budget / 2 ** 20,
-                                   "stations": [list(k) for k in c.d], "loading": [list(k) for k in self.store.loading],
-                                   "links_cached": len(self.store.link_cache.d)})
-            return self._error(404, "not found")
-        except KeyError as e:
-            return self._error(404, f"unknown {e}")
-        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError):
-            return None
-        except Exception as e:  # noqa: BLE001
-            traceback.print_exc()
-            return self._error(500, repr(e))
-
-    def do_POST(self):
-        u = urlparse(self.path)
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise HttpError(400, "invalid Content-Length") from None
+        if n < 0 or n > MAX_BODY:
+            raise HttpError(413, f"body larger than {MAX_BODY} bytes")
         try:
-            b = self._body()
-            if u.path == "/api/link":
-                t0 = time.time()
-                out = engine.compute_link(self.store, b["run"], int(b["link"]), b.get("settings") or {},
-                                          want_h=b.get("want_h", True), cancelled=self._client_gone)
-                out["timing"]["server_s"] = time.time() - t0
-                return self._json(out)
-            if u.path == "/api/projects/open":                   # body {path}: a folder holding a .rtviewer manifest
-                try:
-                    pr = self.store.open_project(b["path"])
-                except (projects.ProjectError, OSError) as e:
-                    return self._error(400, str(e))
-                projects.remember(pr.path)
-                return self._json({"project": pr.summary(), "runs": [r.summary() for r in pr.runs.values()]})
-            if u.path == "/api/projects/close":                  # body {key}
-                pr = self.store.projects[b["key"]]
-                self.store.close_project(b["key"])
-                projects.forget(pr.path)
-                return self._json({"ok": True})
-            if u.path == "/api/preload":
-                self.store.preload(self.store.run(b["run"]), b.get("bs"))
-                return self._json({"ok": True})
-            return self._error(404, "not found")
-        except KeyError as e:
-            return self._error(404, f"unknown {e}")
+            b = json.loads(self.rfile.read(n) or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise HttpError(400, f"body is not valid JSON: {e}") from None
+        if not isinstance(b, dict):
+            raise HttpError(400, "body must be a JSON object")
+        return b
+
+    @staticmethod
+    def _need(d, k):
+        if k not in d or d[k] in (None, ""):
+            raise HttpError(400, f"missing parameter {k!r}")
+        return d[k]
+
+    def _handle(self, fn):
+        try:
+            self._check_origin()
+            return fn()
+        except HttpError as e:
+            return self._error(e.code, str(e))
+        except engine.BadRequest as e:
+            return self._error(400, str(e))
+        except engine.NotFound as e:
+            return self._error(404, str(e))
+        except (engine.DataError, projects.ProjectError) as e:
+            return self._error(422, str(e))
         except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError, engine.Cancelled):
             return None                                   # the page cancelled the request (a newer one replaced it)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             return self._error(500, repr(e))
 
+    # ---------------------------------------------------------------- routes
+    def do_GET(self):
+        self._handle(self._get)
+
+    def do_POST(self):
+        self._handle(self._post)
+
+    def _get(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path in ("/", "/index.html"):
+            html = (STATIC / "index.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if u.path.startswith("/static/"):
+            rel = unquote(u.path[len("/static/"):])
+            if rel.split("/", 1)[0].isdigit():
+                rel = rel.split("/", 1)[1] if "/" in rel else ""
+            return self._file(STATIC / rel, root=STATIC, cache=rel.startswith("vendor/"))
+        if u.path == "/api/runs":
+            self.store.rescan()
+            prs, runs = self.store.snapshot()
+            return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs]})
+        if u.path == "/api/projects":
+            prs, _ = self.store.snapshot()
+            return self._json({"open": [p.summary() for p in prs], "recent": projects.recent(),
+                               "can_open": self._may_open()})
+        if u.path == "/api/run":
+            rid = self._need(q, "id")
+            run = self.store.run(rid)
+            self.store.preload(run, q.get("bs"))
+            return self._json(run_details(self.store, rid))
+        if u.path == "/api/scene":
+            run = self.store.run(self._need(q, "run"))
+            name = Path(self._need(q, "file")).name
+            if not name.endswith(".ply"):
+                raise HttpError(404, "only the .ply files of the radio mesh are served")
+            return self._file(run.path / "scene" / name, root=run.path / "scene", cache=True)
+        if u.path == "/api/status":
+            c = self.store.raw_cache.snapshot()
+            return self._json({"cache_mib": c["used"] / 2 ** 20, "budget_mib": c["budget"] / 2 ** 20,
+                               "stations": [list(k) for k in c["keys"]], "loading": [list(k) for k in self.store.loading_keys()],
+                               "links_cached": len(self.store.link_cache)})
+        raise HttpError(404, "not found")
+
+    def _may_open(self) -> bool:
+        return is_loopback(self.bind_host) or self.allow_remote_projects
+
+    def _post(self):
+        u = urlparse(self.path)
+        b = self._body()
+        if u.path == "/api/link":
+            t0 = time.time()
+            try:
+                link = int(self._need(b, "link"))
+            except (TypeError, ValueError):
+                raise HttpError(400, f"link must be an integer, got {b.get('link')!r}") from None
+            out = engine.compute_link(self.store, self._need(b, "run"), link, b.get("settings") or {},
+                                      want_h=bool(b.get("want_h", True)), cancelled=self._client_gone)
+            out["timing"]["server_s"] = time.time() - t0
+            return self._json(out)
+        if u.path in ("/api/projects/open", "/api/projects/close") and not self._may_open():
+            raise HttpError(403, "opening and closing projects is off for a server reachable from other hosts "
+                                 "(start it with --allow-remote-projects)")
+        if u.path == "/api/projects/open":                   # body {path}: a folder holding a .rtviewer manifest
+            path = self._need(b, "path")
+            if not isinstance(path, str):
+                raise HttpError(400, "path must be a string")
+            try:
+                pr = self.store.open_project(path)
+            except (projects.ProjectError, OSError) as e:
+                raise HttpError(400, str(e)) from None
+            projects.remember(pr.path)
+            return self._json({"project": pr.summary(), "runs": [r.summary() for r in pr.runs.values()]})
+        if u.path == "/api/projects/close":                  # body {key}
+            pr = self.store.close_project(self._need(b, "key"))
+            projects.forget(pr.path)
+            return self._json({"ok": True})
+        if u.path == "/api/preload":
+            self.store.preload(self.store.run(self._need(b, "run")), b.get("bs"))
+            return self._json({"ok": True})
+        raise HttpError(404, "not found")
+
     def _file(self, path: Path, root: Path | None = None, cache=False):
         path = path.resolve()
         if root is not None and root.resolve() not in path.parents:
-            return self._error(403, "outside the served folder")
+            raise HttpError(403, "outside the served folder")
         if not path.is_file():
-            return self._error(404, "no such file")
+            raise HttpError(404, "no such file")
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self._send(200, path.read_bytes(), ctype, cache=cache)
 
@@ -221,7 +308,8 @@ class Handler(BaseHTTPRequestHandler):
 def warmup(store: engine.Store):
     """Compile the antenna-pattern kernels and initialise CUDA on the smallest run, so the first link is fast."""
     try:
-        runs = sorted(store.runs.values(), key=lambda r: sum(f.stat().st_size for f in (r.path / "raw").glob("*.npz")))
+        _, runs = store.snapshot()
+        runs = sorted(runs, key=lambda r: sum(f.stat().st_size for f in (r.path / "raw").glob("*.npz")))
         if runs:
             r = runs[0]
             t0 = time.time()
@@ -231,6 +319,14 @@ def warmup(store: engine.Store):
         traceback.print_exc()
 
 
+def make_server(store, host="127.0.0.1", port=8765, allow_remote_projects=False):
+    handler = type("BoundHandler", (Handler,), {"store": store, "bind_host": host,
+                                                "allow_remote_projects": allow_remote_projects})
+    srv = ThreadingHTTPServer((host, port), handler)
+    srv.daemon_threads = True
+    return srv
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", action="append", default=[], help="project folder holding a .rtviewer manifest (repeatable)")
@@ -238,23 +334,30 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--cache-gb", type=float, default=6.0, help="memory for loaded station passes")
     ap.add_argument("--no-warmup", action="store_true")
+    ap.add_argument("--allow-remote-projects", action="store_true",
+                    help="with a non-loopback --host: let the page open and close projects (runs their rtlib)")
     a = ap.parse_args()
     store = engine.Store((), a.cache_gb)
     folders = a.project or projects.recent() or [p for p in [HERE.parent / "campus_rt"] if (p / projects.MANIFEST).exists()]
+    opened = []
     for f in folders:
         try:
-            pr = store.open_project(f)
-            projects.remember(pr.path)
-            print(f"project {pr.key} ({pr.path}): {len(pr.runs)} runs, rtlib {pr.lib.path} "
-                  f"{pr.lib.version or ''} {pr.lib.commit or ''}", flush=True)
+            pr = store.open_project(f, allow_outside_lib=bool(a.project))   # the command line is a trust decision
+            opened.append(pr.path)
+            lib = pr.lib.describe()
+            print(f"project {pr.key} ({pr.path}): {len(pr.runs)} runs, {len(pr.skipped)} skipped, rtlib {lib['path']} "
+                  f"{lib['version'] or ''} {lib['commit'] or ''}", flush=True)
         except (projects.ProjectError, OSError) as e:
             print(f"cannot open project {f}: {e}", flush=True)
-    Handler.store = store
+    if opened:
+        projects.remember_all(opened)
     if not a.no_warmup:
         threading.Thread(target=warmup, args=(store,), daemon=True).start()
-    srv = ThreadingHTTPServer((a.host, a.port), Handler)
-    srv.daemon_threads = True
-    print(f"RT viewer on http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}/", flush=True)
+    srv = make_server(store, a.host, a.port, a.allow_remote_projects)
+    print(f"RT viewer on http://{'localhost' if is_loopback(a.host) else a.host}:{a.port}/", flush=True)
+    if not is_loopback(a.host):
+        print("warning: listening beyond this computer; anyone who can reach it can read the runs"
+              + ("" if a.allow_remote_projects else " (opening projects from the page is off)"), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

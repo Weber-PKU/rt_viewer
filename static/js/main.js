@@ -128,20 +128,20 @@ async function init() {
   const cmp = url.get('ref') || url.get('cmp');
   if (cmp && S.runs.some(r => r.id === cmp)) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);
-    S.ref = { run: cmp, settings: clone(S.defaults), link: S.linkId, follow: true, name: d.summary.name };
+    S.ref = { run: cmp, settings: clone(S.defaults), name: d.summary.name };
     S.det.B = d; S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'off';
     renderRefChip(); applyCompare(); refresh();
   }
 }
 
 // ------------------------------------------------------------------------------------------- reference
-const refLink = () => S.ref ? (S.ref.follow ? S.linkId : S.ref.link) : null;
+const refLink = () => S.ref ? S.linkId : null;           // the reference is evaluated on the current link
 async function runDetails(id) {
   if (!S.detCache[id]) S.detCache[id] = await get(`/api/run?id=${encodeURIComponent(id)}`);
   return S.detCache[id];
 }
 function saveRef() {
-  S.ref = { run: S.runA, settings: clone(S.settings), link: S.linkId, follow: true, name: S.det.A.summary.name };
+  S.ref = { run: S.runA, settings: clone(S.settings), name: S.det.A.summary.name };
   S.det.B = S.det.A;
   renderRefChip(); applyCompare(); refresh();
 }
@@ -151,7 +151,6 @@ function refDiffs() {
   if (!S.ref) return [];
   const d = [];
   if (S.ref.run !== S.runA) d.push('run');
-  if (!S.ref.follow && S.ref.link !== S.linkId) d.push('link');
   for (const [k, name] of SETTING_GROUPS) if (JSON.stringify(S.ref.settings[k]) !== JSON.stringify(S.settings[k])) d.push(name);
   return d;
 }
@@ -165,7 +164,6 @@ function renderRefChip() {
   $('refText').textContent = S.ref.name;
   const d = refDiffs();
   $('refDiff').textContent = d.length ? 'differs: ' + d.join(', ') : 'same as current';
-  pills($('refLink'), [['follow', 'same link'], ['fixed', `link ${S.ref.link}`]], S.ref.follow ? 'follow' : 'fixed', v => { S.ref.follow = v === 'follow'; renderRefChip(); applyCompare(); refresh(); });
 }
 
 function fillRunSelects(sel) {
@@ -209,7 +207,7 @@ function applyCompare() {
   $('charts').classList.toggle('cmp', !!S.ref); $('centre').classList.toggle('cmp', !!S.ref);
   $('tagA').hidden = $('tagB').hidden = !on;
   if (on) {
-    $('tagA').textContent = 'Ref · ' + S.ref.name + (S.ref.follow ? '' : ' · link ' + S.ref.link); $('tagB').textContent = 'Current · ' + S.det.A.summary.name;
+    $('tagA').textContent = 'Ref · ' + S.ref.name; $('tagB').textContent = 'Current · ' + S.det.A.summary.name;
     const r = $('scene').getBoundingClientRect();
     $('splitHandle').style.left = (S.cmp === 'split' ? scene.split * r.width : r.width / 2) + 'px';
   }
@@ -1068,7 +1066,7 @@ function buildLayers() {
 }
 
 // ------------------------------------------------------------------------------------------- export
-const stem = () => `${(S.runA || 'run').split('/').pop()}_link${S.linkId}${S.resp.B ? '_vs_ref_' + S.ref.run.split('/').pop() + '_link' + refLink() : ''}`;
+const stem = () => `${(S.runA || 'run').split('/').pop()}_link${S.linkId}${S.resp.B ? '_vs_ref_' + S.ref.run.split('/').pop() : ''}`;
 function exportScene() { download(stem() + '_scene.png', scene.screenshot()); }
 function exportCharts() {
   const cards = [...document.querySelectorAll('#charts .chart')];

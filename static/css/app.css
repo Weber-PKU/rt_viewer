@@ -54,8 +54,7 @@ sub { font-size: 0.75em; }
 #app { flex: 1; min-height: 0; display: grid; grid-template-columns: 292px minmax(0, 1fr) 352px; gap: 10px; padding: 10px; }
 .col { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 #left, #right { overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
-#centre { overflow-y: auto; scrollbar-width: thin; }
-#centre.cmp #sceneWrap { min-height: 380px; }
+#centre { overflow: hidden; }
 
 /* ------------------------------------------------------------------ cards */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
@@ -184,7 +183,7 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 .trow .toggle { margin-left: auto; }
 
 /* ------------------------------------------------------------------ scene */
-#sceneWrap { position: relative; flex: 1 1 auto; min-height: 330px; }
+#sceneWrap { position: relative; flex: none; height: 46vh; min-height: 260px; }
 #scene { position: absolute; inset: 0; }
 #scene canvas { display: block; }
 .ov { position: absolute; z-index: 2; }
@@ -245,13 +244,19 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 
 /* ------------------------------------------------------------------ charts */
 #charts.cmp .chart.hm { grid-column: span 2; }
-#charts { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 196px; gap: 10px; }
+#charts { flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start; scrollbar-width: thin; padding-right: 2px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 212px; gap: 10px; }
 .chart { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .chart .card-head { padding: 7px 10px 2px; min-height: 28px; gap: 6px; }
 .chart .card-head .label { font-size: 9.5px; }
 .chart .card-head .ctl { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .chart .card-head .select.sm { padding: 1px 20px 1px 8px; font-size: 10.5px; max-width: 150px; }
 .chart .sub-title { padding: 0 10px; font-size: 10px; color: var(--ink-3); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend-row { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 2px 10px 0; font-size: 10px; color: var(--ink-2); }
+.legend-row label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
+.legend-row label.off { color: var(--ink-3); }
+.legend-row .ln { width: 12px; height: 2px; border-radius: 1px; }
+.legend-row .ln.dash { height: 0; border-top: 2px dashed; }
+.legend-row input.ck { width: 11px; height: 11px; }
 .chart .plot { flex: 1; min-height: 0; position: relative; display: flex; gap: 4px; padding: 0 4px 2px; }
 .chart .plot canvas { flex: 1; min-width: 0; width: 100%; height: 100%; display: block; }
 .chart .ab { position: absolute; top: 2px; font-size: 9px; letter-spacing: 0.12em; color: var(--ink-3); }

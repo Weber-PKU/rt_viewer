@@ -9,6 +9,7 @@ const S = {
   runs: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
   settings: null, defaults: null,
   resp: { A: null, B: null },
+  show: { total: true, los: true, specular: true, diffraction: true, diffuse: true, Ref: true, Current: true },
   view: { colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, pinned: null, walkStep: null,
@@ -796,13 +797,13 @@ function togglePlay() {
 
 function setupSceneResize() {
   const wrap = $('sceneWrap'), grip = $('sceneGrip');
-  const apply = hpx => { if (hpx) { wrap.style.flex = 'none'; wrap.style.height = hpx + 'px'; } else { wrap.style.flex = ''; wrap.style.height = ''; } };
+  const apply = hpx => { wrap.style.height = hpx ? hpx + 'px' : ''; };
   apply(+localStorage.getItem('rtv.sceneH') || 0);
   grip.addEventListener('pointerdown', e => {
     grip.setPointerCapture(e.pointerId);
     const y0 = e.clientY, h0 = wrap.getBoundingClientRect().height;
     grip.onpointermove = ev => {
-      const hpx = Math.round(Math.max(260, Math.min(window.innerHeight * 1.5, h0 + ev.clientY - y0)));
+      const hpx = Math.round(Math.max(260, Math.min(window.innerHeight - 260, h0 + ev.clientY - y0)));
       apply(hpx); localStorage.setItem('rtv.sceneH', hpx);
     };
   });
@@ -840,10 +841,23 @@ function buildCharts() {
     const ctl = h('div', { class: 'ctl' }, c.ctl ? c.ctl() : null, exp);
     const sub = h('div', { class: 'sub-title' });
     const plot = h('div', { class: 'plot' });
-    const card = h('section', { class: 'card chart' + (['ant', 'beam', 'af', 'tf'].includes(c.id) ? ' hm' : ''), 'data-id': c.id }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, c.title), ctl), sub, plot);
+    const leg = h('div', { class: 'legend-row' });
+    const card = h('section', { class: 'card chart hm', 'data-id': c.id }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, c.title), ctl), sub, leg, plot);
     exp.onclick = () => openModal(c);
     box.append(card);
-    chartEls[c.id] = { card, sub, plot };
+    chartEls[c.id] = { card, sub, plot, leg };
+  }
+}
+
+// a row of check boxes that show or hide the curves of the line charts (display only; the selection stays as it is)
+function legendRow(id, items) {
+  const leg = chartEls[id] && chartEls[id].leg; if (!leg) return;
+  leg.innerHTML = '';
+  leg.hidden = !items.length;
+  for (const [key, label, color, dashed] of items) {
+    const sw = h('i', { class: 'ln' + (dashed ? ' dash' : ''), style: { background: dashed ? 'none' : color, borderColor: color } });
+    const lab = h('label', { class: S.show[key] ? '' : 'off', title: `show or hide ${label}` }, check(S.show[key], v => { S.show[key] = v; renderCharts(); }), sw, label);
+    leg.append(lab);
   }
 }
 
@@ -941,7 +955,7 @@ function timeFreq(r) {
   return { data, rows: F, cols: T };
 }
 
-function spectrumSeries(r, key, dash) {
+function spectrumSeries(r, key, dash, rawOnly = false) {
   const sp = r.spectra[key], arr = sp['_' + S.view.basis];
   const nb = sp.bins, x0 = sp.edges[0], dx = (sp.edges[1] - sp.edges[0]) / nb;
   const out = [];
@@ -949,11 +963,12 @@ function spectrumSeries(r, key, dash) {
   CLASSES.forEach((c, ci) => {
     const y = new Float32Array(nb); let any = false;
     for (let i = 0; i < nb; i++) { const v = arr[ci * nb + i]; tot[i] += v; y[i] = v > 0 ? db10(v) : -Infinity; if (v > 0) any = true; }
-    if (any) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c] + (dash ? ' ref' : ''), dash: dash ? [4, 3] : null, width: 1.4 });
+    if (any && S.show[c]) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c] + (dash ? ' ref' : ''), dash: dash ? [4, 3] : null, width: 1.4 });
   });
   const ty = Float32Array.from(tot, v => v > 0 ? db10(v) : -Infinity);
-  out.unshift(dash ? { y: ty, x0, dx, color: '#191919', dash: [4, 3], width: 1, name: 'total ref' } : { y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
-  return { series: out, x: [x0, x0 + nb * dx], label: sp.label };
+  if (S.show.total) out.unshift(dash ? { y: ty, x0, dx, color: '#191919', dash: [4, 3], width: 1, name: 'total ref' } : { y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
+  let mx = -Infinity; for (const v of ty) if (isFinite(v) && v > mx) mx = v;
+  return { series: out, x: [x0, x0 + nb * dx], label: sp.label, max: mx };
 }
 
 function drawChart(id, plot, sub, big = false) {
@@ -996,9 +1011,11 @@ function drawChart(id, plot, sub, big = false) {
     ds.forEach((d, i) => { if (!d) return; heatmap(cvs[i], d, cmpOpt(i, { vmax: mx, range: 30, originLower: true, x: [0, T[T.length - 1] * 1e3], y: [mhz[0], mhz[mhz.length - 1]], xlabel: 'time (ms)', ylabel: 'MHz', vline: t, hover: (rr, c, v) => `${fmt(T[c] * 1e3, 1)} ms, ${fmt(mhz[rr], 2)} MHz: ${fmt(v, 1)} dB` })); tag(cvs[i], R[i][0]); });
   } else if (['pdp', 'ang', 'dop'].includes(id)) {
     const key = id === 'pdp' ? 'delay' : id === 'dop' ? 'doppler' : S.view.angle;
-    const [cv] = canvasesFor(plot, 1);
-    let series = [], xr = null, label = '';
-    R.forEach(([k, r], i) => { const s = spectrumSeries(r, key, k === 'Ref'); series = series.concat(s.series); xr = xr ? [Math.min(xr[0], s.x[0]), Math.max(xr[1], s.x[1])] : s.x; label = s.label; });
+    const cvs = canvasesFor(plot, R.length);
+    const per = R.map(([k, r]) => spectrumSeries(r, key, false));
+    let xr = null, label = '', mx = -Infinity;
+    for (const s of per) { xr = xr ? [Math.min(xr[0], s.x[0]), Math.max(xr[1], s.x[1])] : s.x; label = s.label; mx = Math.max(mx, s.max); }
+    const ylim = isFinite(mx) ? [mx - 50, mx + 3] : undefined;
     const vl = [];
     if (key === 'aod_az') { const az = A.resolved.bs_orientation_deg[0]; vl.push({ x: ((az + 540) % 360) - 180, label: 'boresight' }, { x: ((az + 32.5 + 540) % 360) - 180, dash: [1, 3] }, { x: ((az - 32.5 + 540) % 360) - 180, dash: [1, 3] }); }
     if (key === 'aod_el') { vl.push({ x: -A.resolved.bs_orientation_deg[1], label: 'boresight' }); }
@@ -1006,14 +1023,18 @@ function drawChart(id, plot, sub, big = false) {
     sub.textContent = id === 'pdp' ? `${S.view.basis} power per ${fmt((xr[1] - xr[0]) / A.spectra.delay.bins, 1)} ns bin · first arrival ${fmt(A.spectra.delay.tau0_ns, 1)} ns`
       : id === 'dop' ? (A.resolved.speed_mps > 0 ? `${S.view.basis} power · ${fmt(A.resolved.speed_mps * 3.6, 1)} km/h · ±${fmt(A.resolved.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz')
         : `${S.view.basis} power per 2° · world frame`;
-    lines(cv, series, { x: xr, xlabel: label, ylabel: 'dB', range: 50, vlines: vl, xname: id === 'pdp' ? 'τ' : id === 'dop' ? 'f' : 'angle', xunit: id === 'pdp' ? 'ns' : id === 'dop' ? 'Hz' : '°' });
+    per.forEach((s, i) => lines(cvs[i], s.series, { x: xr, ylim, xlabel: label, ylabel: i === 0 ? 'dB' : '', ml: i === 0 ? 42 : 30, vlines: vl,
+      title: R.length > 1 ? (R[i][0] === 'Ref' ? 'Reference' : 'Current') : null,
+      xname: id === 'pdp' ? 'τ' : id === 'dop' ? 'f' : 'angle', xunit: id === 'pdp' ? 'ns' : id === 'dop' ? 'Hz' : '°' }));
+    legendRow(id, [['total', 'total', '#191919'], ...CLASSES.map(c => [c, CLASS_SHORT[c], CLASS_COLOR[c]])]);
   } else if (id === 'ser' && S.walk) {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series, n = S.walk.links.length, nz = S.settings.noise;
     const bw = (S.settings.freq.num_prb || S.det.A.system.num_prb) * 12 * (S.settings.freq.scs_khz ? S.settings.freq.scs_khz * 1e3 : S.det.A.system.scs_hz);
     const val = (l, k) => { const m = l.stored || {}; if (k === 'snr_db') return m.panel_power_db == null ? NaN : nz.p_tot_dbm + m.panel_power_db + 10 * Math.log10(32) - (nz.noise_dbm_hz + nz.nf_db + nz.iot_db + 10 * Math.log10(bw)); return m[k] ?? NaN; };
     const xs = Array.from({ length: n }, (_, i) => walkDist(i));
-    const series = runs().map(([k, r]) => { const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A; return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key) : NaN; }), color: isRef ? '#191919' : '#6a4ce2', dash: isRef ? [4, 3] : null, width: 1.6, name: k }; });
+    legendRow(id, R.length > 1 ? [['Ref', 'reference', '#191919', true], ['Current', 'current', '#6a4ce2']] : []);
+    const series = runs().filter(([k]) => R.length === 1 || S.show[k]).map(([k, r]) => { const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A; return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key) : NaN; }), color: isRef ? '#191919' : '#6a4ce2', dash: isRef ? [4, 3] : null, width: 1.6, name: k }; });
     let lo = Infinity, hi = -Infinity; for (const sr of series) for (const v of sr.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     sub.textContent = 'stored metrics along the walk (run settings)';
@@ -1021,12 +1042,13 @@ function drawChart(id, plot, sub, big = false) {
   } else if (id === 'ser') {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series, T = A.resolved.times_s.map(x => x * 1e3);
-    const series = R.map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? '#191919' : '#6a4ce2', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k }));
+    const series = R.filter(([k]) => R.length === 1 || S.show[k]).map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? '#191919' : '#6a4ce2', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k === 'Ref' ? 'reference' : 'current' }));
+    legendRow(id, R.length > 1 ? [['Ref', 'reference', '#191919', true], ['Current', 'current', '#6a4ce2']] : []);
     const unit = { panel_power_db: 'dB', snr_db: 'dB', et2_loss_db: 'dB', spatial_pr: '' }[key];
     let lo = Infinity, hi = -Infinity; for (const s of series) for (const v of s.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     const bands = A.resolved.t_valid_s && A.resolved.t_valid_s * 1e3 < T[T.length - 1] ? [{ x0: A.resolved.t_valid_s * 1e3, x1: T[T.length - 1], color: 'rgba(246,196,143,0.25)' }] : [];
-    sub.textContent = `panel metric per frame at RBG centres${R.length > 1 ? ' · current solid, reference dashed' : ''}`;
+    sub.textContent = 'panel metric per frame at RBG centres';
     if (isFinite(lo)) lines(cv, series, { x: [T[0], Math.max(T[T.length - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'time (ms)', ylabel: unit, vlines: [{ x: t, dash: [], color: '#191919' }], bands, xname: 't', xunit: 'ms' });
     else { const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height); }
   }

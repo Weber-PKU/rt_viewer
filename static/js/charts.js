@@ -106,8 +106,14 @@ function colourbar(ctx, b, vmin, vmax, stops, unit, cyclic) {
 // series: [{y: array, x?: array, x0, dx, color, dash, width, fill, name, step}]
 export function lines(canvas, series, o = {}) {
   const { ctx, w, h } = setup(canvas);
-  const ml = o.ml ?? 42;
-  const box = { x: ml, y: 8, w: w - ml - 10, h: h - 8 - 26 };
+  const ml = o.ml ?? 42, top = o.title ? 17 : 8;
+  const box = { x: ml, y: top, w: w - ml - 10, h: h - top - 26 };
+  if (o.title) {
+    ctx.font = `500 9px ${SANS}`; ctx.fillStyle = INK2; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px';
+    ctx.fillText(o.title.toUpperCase(), box.x + box.w / 2, box.y - 5);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  }
   if (box.w < 10 || box.h < 10) return;
   const xs = s => s.x || Array.from(s.y, (_, i) => s.x0 + (i + 0.5) * s.dx);
   let ymax = -Infinity, ymin = Infinity;

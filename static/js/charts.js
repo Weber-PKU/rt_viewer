@@ -1,5 +1,5 @@
 // Canvas charts: heatmaps and line charts with axes, colour bars and a hover read-out.
-import { seq, cyc, niceTicks, fmt, SEQ_STOPS, CYC_STOPS } from './util.js';
+import { seq, cyc, niceTicks, fmt, esc, SEQ_STOPS, CYC_STOPS } from './util.js';
 
 const INK = '#191919', INK2 = '#5d5d5d', INK3 = '#9b9b9b', GRID = '#ececea', AXIS = '#c9c9c6';
 const MONO = '"JetBrains Mono", ui-monospace, Consolas, monospace';
@@ -16,6 +16,24 @@ export function setup(canvas) {
   ctx.clearRect(0, 0, w, hgt);
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hgt);
   return { ctx, w, h: hgt };
+}
+
+function title(ctx, box, text) {
+  ctx.font = `500 9px ${SANS}`; ctx.fillStyle = INK2; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px';
+  ctx.fillText(text.toUpperCase(), box.x + box.w / 2, box.y - 5);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+}
+
+// An empty plot: the title (if any) and a short reason in the middle.
+export function empty(canvas, text, o = {}) {
+  const { ctx, w, h } = setup(canvas);
+  const box = { x: 8, y: o.title ? 17 : 6, w: w - 16, h: h - (o.title ? 17 : 6) - 8 };
+  if (o.title) title(ctx, box, o.title);
+  ctx.strokeStyle = GRID; ctx.setLineDash([3, 3]); ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1); ctx.setLineDash([]);
+  ctx.font = `11px ${SANS}`; ctx.fillStyle = INK3; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2);
+  canvas._hover = null;
 }
 
 function axes(ctx, box, xr, yr, o) {
@@ -45,12 +63,14 @@ export function heatmap(canvas, d, o = {}) {
   const ml = o.ml ?? 42, top = o.title ? 17 : 6;
   const box = { x: ml, y: top, w: w - ml - 8 - cb, h: h - top - 26 };
   if (box.w < 10 || box.h < 10) return;
+  if (o.title) title(ctx, box, o.title);
   const { rows, cols } = d;
-  let vmin = o.vmin, vmax = o.vmax;
+  let vmin = o.vmin, vmax = o.vmax;                         // paired charts pass both, so equal values get equal colours
   if (vmin === undefined || vmax === undefined) {
     let mx = -Infinity; for (const v of d.data) if (isFinite(v) && v > mx) mx = v;
-    vmax = vmax ?? mx; vmin = vmin ?? (mx - (o.range ?? 30));
+    vmax = vmax ?? mx; vmin = vmin ?? (vmax - (o.range ?? 30));
   }
+  if (!(vmax > vmin)) vmin = vmax - 1;
   const cm = o.cmap === 'cyc' ? cyc : seq;
   // Cells are painted per device pixel and written with putImageData: scaling a small bitmap with drawImage lets the
   // GPU sample it on two triangles at fractional coordinates, which shows as a diagonal seam and uneven cell edges.
@@ -109,12 +129,7 @@ export function lines(canvas, series, o = {}) {
   const { ctx, w, h } = setup(canvas);
   const ml = o.ml ?? 42, top = o.title ? 17 : 8;
   const box = { x: ml, y: top, w: w - ml - 10, h: h - top - 26 };
-  if (o.title) {
-    ctx.font = `500 9px ${SANS}`; ctx.fillStyle = INK2; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px';
-    ctx.fillText(o.title.toUpperCase(), box.x + box.w / 2, box.y - 5);
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
-  }
+  if (o.title) title(ctx, box, o.title);
   if (box.w < 10 || box.h < 10) return;
   const xs = s => s.x || Array.from(s.y, (_, i) => s.x0 + (i + 0.5) * s.dx);
   let ymax = -Infinity, ymin = Infinity;
@@ -159,7 +174,7 @@ export function lines(canvas, series, o = {}) {
       if (!s.name) continue;
       const x = xs(s); let best = 0, bd = Infinity;
       for (let i = 0; i < x.length; i++) { const dd = Math.abs(x[i] - xv); if (dd < bd) { bd = dd; best = i; } }
-      rows.push(`<div class="row"><span style="width:10px;height:2px;background:${s.color};display:inline-block;${s.dash ? 'border-top:1px dashed ' + s.color + ';background:none' : ''}"></span><span class="k">${s.name}</span><span class="v">${fmt(s.y[best], 1)}</span></div>`);
+      rows.push(`<div class="row"><span style="width:10px;height:2px;background:${s.color};display:inline-block;${s.dash ? 'border-top:1px dashed ' + s.color + ';background:none' : ''}"></span><span class="k">${esc(s.name)}</span><span class="v">${fmt(s.y[best], 1)}</span></div>`);
     }
     return `<div class="t mono">${o.xname || 'x'} ${fmt(xv, o.xdigits ?? 1)}${o.xunit ? ' ' + o.xunit : ''}</div>${rows.join('')}`;
   };

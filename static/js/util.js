@@ -32,6 +32,8 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 export const $ = id => document.getElementById(id);
+// Text for innerHTML: project data (names of stations, roads, materials) may hold markup characters.
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export function fmt(v, d = 1, unit = '') {
   if (v === null || v === undefined || !isFinite(v)) return '—';
@@ -84,6 +86,17 @@ export function download(name, blobOrUrl) {
   a.download = name;
   a.href = typeof blobOrUrl === 'string' ? blobOrUrl : URL.createObjectURL(blobOrUrl);
   document.body.append(a); a.click(); a.remove();
+}
+
+// The weakest relative power (dB) among the drawn rays and points of a response, at most -1 dB: the scale of the ray
+// opacity and of the power colours, so that the weakest drawn item gets the lower end.
+export function drawnRelMin(resp) {
+  let m = -1;
+  if (!resp) return m;
+  for (const r of resp.paths.rays) if (r.rel_db !== null && r.rel_db < m) m = r.rel_db;
+  const rel = resp._scatter && resp._scatter.rel;
+  if (rel) for (const v of rel) if (isFinite(v) && v < m) m = v;
+  return m;
 }
 
 export function niceTicks(lo, hi, n = 5) {

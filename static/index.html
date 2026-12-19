@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>RT viewer · campus_rt</title>
+<title>RT viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 <link rel="stylesheet" href="/static/css/app.css">
@@ -40,8 +40,8 @@
     <span class="label dim">Export</span>
     <button class="btn-round" id="expScene" title="Scene as PNG"><svg viewBox="0 0 16 16"><path d="M2 5.5h2.3l1.2-1.8h5l1.2 1.8H14v7.3H2z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
     <button class="btn-round" id="expCharts" title="Channel views as PNG"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
-    <button class="btn-text" id="expJson" title="Current link data as JSON">JSON</button>
-    <button class="btn-text" id="expCsv" title="Drawn paths, metrics and spectra as CSV">CSV</button>
+    <button class="btn-text" id="expJson" title="Current and reference link data as JSON, spectra included">JSON</button>
+    <button class="btn-text" id="expCsv" title="Settings, drawn paths, panel metrics per frame and omni metrics as CSV (current and reference)">CSV</button>
   </div>
 </header>
 
@@ -96,7 +96,7 @@
         <div class="glass-card scene-ctl" id="sceneCtl" hidden>
         <div class="srow"><span class="label">Clip</span><input type="range" id="clipZ" min="2" max="60" step="1" value="14"><span class="mono val" id="clipZv">14 m</span></div>
         <div class="srow"><span class="label">Opacity</span><input type="range" id="opac" min="0.05" max="1" step="0.05" value="0.85"><span class="mono val" id="opacv">0.85</span></div>
-        <div class="srow" title="Opacity of the rays: the strongest gets the upper value, the weakest drawn gets the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.25"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.9"></div><span class="mono val" id="rayOpv">0.25–0.90</span></div>
+        <div class="srow" title="Opacity of the rays: the strongest drawn ray gets the upper value, the weakest drawn ray or point the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.25"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.9"></div><span class="mono val" id="rayOpv">0.25–0.90</span></div>
         <div class="srow" title="Scales the width of every ray"><span class="label">Thickness</span><input type="range" id="thick" min="0.3" max="3" step="0.1" value="1"><span class="mono val" id="thickv">1.0×</span></div>
         </div>
         <button class="btn-round glass" id="sceneCtlBtn" title="Display: clip, opacity, rays, thickness"><svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h12" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="4.5" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/><circle cx="7" cy="11.5" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/></svg></button>
@@ -148,7 +148,7 @@
   </aside>
 </main>
 
-<div id="modal" hidden><div class="modal-card card"><div class="card-head"><span class="label" id="modalTitle"></span><button class="btn-round sm" id="modalClose"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg></button></div><div id="modalBody"></div></div></div>
+<div id="modal" hidden><div class="modal-card card"><div class="card-head"><span class="label" id="modalTitle"></span><div class="ctl" id="modalCtl"></div><button class="btn-round sm" id="modalClose" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg></button></div><div class="sub-title" id="modalSub"></div><div id="modalBody"><div id="modalPlot" class="plot"></div></div></div></div>
 <div class="tip" id="chartTip" hidden></div>
 <script type="module" src="/static/js/main.js"></script>
 </body>

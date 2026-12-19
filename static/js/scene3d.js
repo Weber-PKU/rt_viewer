@@ -1,16 +1,29 @@
 // The 3D scene: buildings by material, stations with their panel and orientation, users, and the drawn rays.
+// With a reference, the reference side (B) and the current side (A) each have their own station, user and rays; the
+// buildings and the other users are those of the current run and are shared.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CLASSES, CLASS_COLOR, ACCENT, matColor, GROUND, seq, hexToRgb } from './util.js';
+import { CLASSES, CLASS_COLOR, ACCENT, matColor, GROUND, seq, hexToRgb, drawnRelMin } from './util.js';
 
-const LAMBDA = 299792458 / 3.5e9;
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
+const SIDES = ['A', 'B'];
 
 function euler(o) { return new THREE.Euler(o[2], o[1], o[0], 'ZYX'); }   // Sionna R = Rz(yaw) Ry(pitch) Rx(roll)
+
+// Remove the children of a group and free their GPU buffers.
+function clearGroup(g) {
+  for (const c of [...g.children]) {
+    c.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
+    });
+  }
+  g.clear();
+}
 
 export class SceneView {
   constructor(el, cb = {}) {
@@ -37,12 +50,14 @@ export class SceneView {
     this.clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 14);
     this.opacity = 0.85;
     this.groups = {};
-    for (const k of ['buildings', 'stations', 'users', 'ue', 'A', 'B', 'hl']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
+    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
     this.compare = 'off'; this.split = 0.5;
     this.raycaster = new THREE.Raycaster(); this.raycaster.params.Line2 = { threshold: 6 };
     this.raycaster.params.Points = { threshold: 1 };
-    this.labels = [];
+    this.labels = { A: [], B: [] };
     this.pathData = { A: null, B: null };
+    this.side = { A: {}, B: {} };            // per side: link, station, resolved, ue object
+    this.sceneToken = 0;
     this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.25, 0.9], thickness: 1, pick: 'link' };
     new ResizeObserver(() => this.resize()).observe(el);
     this._pointer();
@@ -71,13 +86,15 @@ export class SceneView {
   }
 
   // ------------------------------------------------------------------ buildings
+  // Loads into a fresh group and swaps it in at the end; a newer call makes an older one drop its results.
   async loadScene(runId, files, materialOf) {
-    const g = this.groups.buildings;
-    g.clear(); this.meshes = [];
+    const token = ++this.sceneToken;
+    const g = new THREE.Group(), meshes = [];
     const loader = new PLYLoader();
     const box = new THREE.Box3();
     await Promise.all(files.map(f => new Promise(res => {
       loader.load(`/api/scene?run=${encodeURIComponent(runId)}&file=${encodeURIComponent(f)}`, geom => {
+        if (token !== this.sceneToken) { geom.dispose(); res(); return; }
         const key = materialOf(f);
         const ground = GROUND.has(key);
         geom.computeVertexNormals();
@@ -86,7 +103,7 @@ export class SceneView {
           depthWrite: ground || this.opacity > 0.98, polygonOffset: true, polygonOffsetFactor: ground ? 2 : 1, polygonOffsetUnits: 1 });
         const mesh = new THREE.Mesh(geom, mat); mesh.userData = { key, ground };
         mesh.renderOrder = ground ? 0 : 1;
-        g.add(mesh); this.meshes.push(mesh);
+        g.add(mesh); meshes.push(mesh);
         if (!ground && key !== 'tree_wood') {
           const eg = new THREE.EdgesGeometry(geom, 25);
           const lm = new THREE.LineBasicMaterial({ color: 0x9d9d98, transparent: true, opacity: 0.45 * this.opacity, clippingPlanes: [this.clip], depthWrite: false });
@@ -96,6 +113,9 @@ export class SceneView {
         res();
       }, undefined, () => res());
     })));
+    if (token !== this.sceneToken) { clearGroup(g); return; }
+    this.scene.remove(this.groups.buildings); clearGroup(this.groups.buildings);
+    this.groups.buildings = g; this.scene.add(g); this.meshes = meshes;
     this.bounds = box;
     this.render();
   }
@@ -113,14 +133,19 @@ export class SceneView {
   }
 
   // ------------------------------------------------------------------ stations
-  setStations(stations, active, resolved) {
-    const g = this.groups.stations; g.clear();
-    for (const l of this.labels) l.el.remove();
-    this.labels = [];
+  // The stations of one side; the active one with its resolved panel and orientation.
+  setStations(which, stations, active, resolved) {
+    const g = this.groups['stations' + which]; clearGroup(g);
+    for (const l of this.labels[which]) l.el.remove();
+    this.labels[which] = [];
+    if (!stations) { this.render(); return; }
+    const lam = (resolved && resolved.wavelength_m) || this.side[which].lambda || 299792458 / 3.5e9;
+    this.side[which].lambda = lam;
     for (const s of stations) {
       const isA = s.name === active;
       if (!isA && !this.opts.showOther) continue;
       const arr = isA && resolved ? resolved.bs_array : s.panel;
+      if (!arr) continue;
       const ort = isA && resolved ? resolved.bs_orientation_deg.map(v => v * Math.PI / 180) : s.orientation;
       const op = isA ? 1 : 0.35;
       const outer = new THREE.Group(); outer.position.fromArray(s.position); g.add(outer);
@@ -128,7 +153,7 @@ export class SceneView {
         new THREE.MeshLambertMaterial({ color: 0x6f6f6c, transparent: !isA, opacity: op }));
       mast.rotation.x = Math.PI / 2; mast.position.z = -s.position[2] / 2; outer.add(mast);
       const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); outer.add(rot);
-      const W = arr.num_cols * arr.horizontal_spacing * LAMBDA * PANEL_SCALE, H = arr.num_rows * arr.vertical_spacing * LAMBDA * PANEL_SCALE;
+      const W = arr.num_cols * arr.horizontal_spacing * lam * PANEL_SCALE, H = arr.num_rows * arr.vertical_spacing * lam * PANEL_SCALE;
       const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, W, H), new THREE.MeshLambertMaterial({ color: 0x2a2a2a, transparent: !isA, opacity: op }));
       rot.add(board);
       const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(Math.min(W / arr.num_cols, H / arr.num_rows) * 0.26, 10),
@@ -156,19 +181,24 @@ export class SceneView {
       }
       const lab = document.createElement('div');
       lab.className = 'stn-label' + (isA ? '' : ' dim');
-      const az = ort[0] * 180 / Math.PI, dt = ort[1] * 180 / Math.PI;
-      lab.innerHTML = `${s.name}${isA ? ` <span style="color:#9b9b9b;letter-spacing:0">${az.toFixed(0)}° · ${dt.toFixed(1)}° down</span>` : ''}`;
+      lab.append(s.name);
+      if (isA) {
+        const az = ort[0] * 180 / Math.PI, dt = ort[1] * 180 / Math.PI;
+        const sp = document.createElement('span'); sp.className = 'stn-sub'; sp.textContent = ` ${az.toFixed(0)}° · ${dt.toFixed(1)}° down`;
+        lab.append(sp);
+      }
+      lab.style.display = 'none';
       this.el.append(lab);
-      this.labels.push({ el: lab, pos: new THREE.Vector3(s.position[0], s.position[1], s.position[2] + 2.2) });
+      this.labels[which].push({ el: lab, pos: new THREE.Vector3(s.position[0], s.position[1], s.position[2] + 2.2) });
     }
     this.render();
   }
 
   // ------------------------------------------------------------------ users
-  setUsers(links, selected) {
-    const g = this.groups.users; g.clear();
-    this.userLinks = links;
-    if (!links.length) return;
+  setUsers(links) {
+    const g = this.groups.users; clearGroup(g);
+    this.userLinks = links; this.userMesh = null;
+    if (!links.length) { this.render(); return; }
     const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), links.length);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
     links.forEach((l, i) => {
@@ -182,14 +212,15 @@ export class SceneView {
     this.render();
   }
 
-  setLink(link, station, resolved, frame = 0) {
-    const g = this.groups.ue; g.clear();
-    this.link = link; this.station = station; this.resolved = resolved;
-    if (!link) return;
+  // The user of one side: its antenna (resolved orientation) and heading, moved to time t.
+  setLink(which, link, station, resolved, t = 0) {
+    const g = this.groups['ue' + which]; clearGroup(g);
+    const sd = this.side[which];
+    sd.link = link; sd.station = station; sd.resolved = resolved; sd.ue = null;
+    if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
-    const sph = new THREE.Mesh(new THREE.SphereGeometry(0.75, 20, 14), new THREE.MeshLambertMaterial({ color: ACCENT }));
-    ue.add(sph);
+    ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.75, 20, 14), new THREE.MeshLambertMaterial({ color: ACCENT })));
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 8), new THREE.MeshLambertMaterial({ color: 0x191919 }));
     rod.rotation.x = Math.PI / 2; rot.add(rod);                                    // local z: the axis of a V element
@@ -198,23 +229,27 @@ export class SceneView {
     ring.position.z = -link.position[2] + 0.05; ue.add(ring);
     if (resolved && resolved.speed_mps > 0) {
       const v = new THREE.Vector3().fromArray(resolved.velocity).normalize();
-      const ar = new THREE.ArrowHelper(v, new THREE.Vector3(0, 0, -link.position[2] + 0.1), 6, 0x8a8a8a, 1.2, 0.7);
-      ue.add(ar);
+      ue.add(new THREE.ArrowHelper(v, new THREE.Vector3(0, 0, -link.position[2] + 0.1), 6, 0x8a8a8a, 1.2, 0.7));
     }
-    g.add(ue); this.ueObj = ue; this.ueBase = new THREE.Vector3().fromArray(link.position);
-    this.setFrame(frame);
+    g.add(ue); sd.ue = ue; sd.base = new THREE.Vector3().fromArray(link.position);
+    this.setFrame(t);
   }
 
+  // Moves each side's user along its own velocity to time t (s).
   setFrame(t) {
-    if (!this.ueObj || !this.resolved) { this.render(); return; }
-    const v = this.resolved.velocity;
-    this.ueObj.position.set(this.ueBase.x + v[0] * t, this.ueBase.y + v[1] * t, this.ueBase.z + v[2] * t);
+    for (const w of SIDES) {
+      const sd = this.side[w];
+      if (!sd.ue || !sd.resolved) continue;
+      const v = sd.resolved.velocity;
+      sd.ue.position.set(sd.base.x + v[0] * t, sd.base.y + v[1] * t, sd.base.z + v[2] * t);
+    }
     this.render();
   }
 
   frameLink() {
-    if (!this.link || !this.station) return;
-    const a = new THREE.Vector3().fromArray(this.station.position), b = new THREE.Vector3().fromArray(this.link.position);
+    const { link, station } = this.side.A;
+    if (!link || !station) return;
+    const a = new THREE.Vector3().fromArray(station.position), b = new THREE.Vector3().fromArray(link.position);
     const mid = a.clone().add(b).multiplyScalar(0.5); mid.z = 2;
     const d = Math.hypot(a.x - b.x, a.y - b.y);
     const D = Math.max(d * 1.25, 55);
@@ -237,24 +272,21 @@ export class SceneView {
     this._buildPaths('A'); this._buildPaths('B'); this.render();
   }
 
-  _color(ray, relMin) {
-    if (this.opts.colorBy === 'power') {
-      const x = (ray.rel_db - relMin) / -relMin;
-      return seq(0.3 + 0.7 * Math.max(0, Math.min(1, x)));
-    }
-    return hexToRgb(CLASS_COLOR[CLASSES[ray.cls]]);
+  _color(rel, relMin, cls) {
+    if (this.opts.colorBy === 'power') return seq(0.3 + 0.7 * Math.max(0, Math.min(1, (rel - relMin) / -relMin)));
+    return hexToRgb(CLASS_COLOR[CLASSES[cls]]);
   }
 
   _buildPaths(which) {
-    const g = this.groups[which]; g.clear();
+    const g = this.groups[which]; clearGroup(g);
     const r = this.pathData[which];
     if (!r) return;
     const rays = r.paths.rays;
-    const relMin = Math.min(-10, r.settings.draw.rel_db ?? -40);
+    const relMin = drawnRelMin(r);                                       // the weakest drawn ray or point
     const [oLo, oHi] = this.opts.rayOpacity || [0.25, 0.9];
     const th = this.opts.thickness || 1;
     const NB = 10;                                                       // opacity levels by power relative to the strongest
-    const level = rel => Math.max(0, Math.min(NB - 1, Math.floor((1 - Math.min(1, Math.max(0, rel / relMin))) * NB)));
+    const level = rel => Math.max(0, Math.min(NB - 1, Math.round((1 - Math.min(1, Math.max(0, rel / relMin))) * (NB - 1))));
     const alpha = k => oLo + (oHi - oLo) * k / (NB - 1);
     // Width by power: W_MEAN px for a ray holding the average power of the drawn rays, growing with the square root of its
     // share (opacity already follows power), between W_MIN and W_MAX; many rays of similar power stay thin.
@@ -269,7 +301,7 @@ export class SceneView {
       const key = wq + '|' + k;
       if (!bins.has(key)) bins.set(key, { w: wq, k, pos: [], col: [], seg: [] });
       const b = bins.get(key);
-      const c = this._color(ray, relMin).map(v => v / 255);
+      const c = this._color(ray.rel_db ?? relMin, relMin, ray.cls).map(v => v / 255);
       const p = ray.pts;
       for (let q = 0; q + 5 < p.length; q += 3) {
         b.pos.push(p[q], p[q + 1], p[q + 2], p[q + 3], p[q + 4], p[q + 5]);
@@ -286,12 +318,11 @@ export class SceneView {
       g.add(ls);
     }
     // diffuse scatter points, in the same power levels
-    if (r.settings.draw.diffuse_points && r._scatter && r._scatter.n) {
+    if (r._scatter && r._scatter.n) {
       const n = r._scatter.n, pos = r._scatter.pos, rel = r._scatter.rel;
-      const base = hexToRgb(CLASS_COLOR.diffuse);
       const pb = Array.from({ length: NB }, () => ({ p: [], c: [] }));
       for (let i = 0; i < n; i++) {
-        const c = this.opts.colorBy === 'power' ? seq(0.3 + 0.7 * Math.max(0, Math.min(1, (rel[i] - relMin) / -relMin))) : base;
+        const c = this._color(rel[i], relMin, CLASSES.indexOf('diffuse'));
         const b = pb[level(rel[i])];
         b.p.push(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]); b.c.push(c[0] / 255, c[1] / 255, c[2] / 255);
       }
@@ -306,8 +337,9 @@ export class SceneView {
     }
   }
 
-  highlight(ray) {
-    const g = this.groups.hl; g.clear();
+  highlight(ray, which = 'A') {
+    const g = this.groups.hl; clearGroup(g);
+    this._hlWhich = which;
     if (ray) {
       const geo = new LineSegmentsGeometry();
       const p = ray.pts, pos = [];
@@ -333,7 +365,7 @@ export class SceneView {
   // ------------------------------------------------------------------ render
   _viewports() {
     const w = this.el.clientWidth, h = this.el.clientHeight;
-    // comparison: the reference (group B) on the left, the current state (group A) on the right
+    // comparison: the reference (side B) on the left, the current state (side A) on the right
     if (this.compare === 'side') return [{ which: 'B', x: 0, w: Math.floor(w / 2), h, full: w }, { which: 'A', x: Math.floor(w / 2), w: w - Math.floor(w / 2), h, full: w }];
     if (this.compare === 'split') { const sx = Math.round(this.split * w); return [{ which: 'B', x: 0, w: sx, h, scissor: true, full: w }, { which: 'A', x: sx, w: w - sx, h, scissor: true, full: w }]; }
     return [{ which: 'A', x: 0, w, h, full: w }];
@@ -355,26 +387,26 @@ export class SceneView {
   _render() {
     const r = this.renderer, cam = this.camera;
     const h = this.el.clientHeight;
+    const vps = this._viewports();
     r.setScissorTest(true);
-    for (const vp of this._viewports()) {
+    for (const w of SIDES) for (const l of this.labels[w]) l.el.style.display = 'none';
+    for (const vp of vps) {
       this._setCam(vp);
-      this.groups.A.visible = vp.which === 'A'; this.groups.B.visible = vp.which === 'B';
+      for (const w of SIDES) { const on = vp.which === w; this.groups[w].visible = on; this.groups['stations' + w].visible = on; this.groups['ue' + w].visible = on; }
       this.groups.hl.visible = vp.which === (this._hlWhich || 'A');
       const vw = vp.scissor ? vp.full : vp.w, vx = vp.scissor ? 0 : vp.x;
       for (const g of [this.groups.A, this.groups.B, this.groups.hl]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
       r.setViewport(vx, 0, vw, h); r.setScissor(vp.x, 0, vp.w, h);
       r.render(this.scene, cam);
+      for (const l of this.labels[vp.which]) {                         // labels of this side, inside its pane
+        const p = l.pos.clone().project(cam);
+        const x = vx + (p.x + 1) / 2 * vw, y = (1 - p.y) / 2 * h;
+        const vis = p.z < 1 && x >= vp.x - 2 && x <= vp.x + vp.w + 2 && y >= -10 && y <= h + 10;
+        l.el.style.display = vis ? '' : 'none';
+        l.el.style.left = x + 'px'; l.el.style.top = y + 'px';
+      }
     }
     r.setScissorTest(false);
-    const vp0 = this._viewports()[0];
-    this._setCam(vp0);
-    const lw = vp0.scissor ? vp0.full : vp0.w;
-    for (const l of this.labels) {
-      const p = l.pos.clone().project(cam);
-      const vis = p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05;
-      l.el.style.display = vis ? '' : 'none';
-      l.el.style.left = ((p.x + 1) / 2 * lw) + 'px'; l.el.style.top = ((1 - p.y) / 2 * h) + 'px';
-    }
   }
 
   screenshot() { this._render(); return this.renderer.domElement.toDataURL('image/png'); }
@@ -428,7 +460,7 @@ export class SceneView {
         if (d2 < bd) { bd = d2; user = { kind: 'user', link: l }; }
       }
     }
-    const ray = best ? { kind: 'ray', ray: this.pathData[best.which].paths.rays[best.seg], which: best.which } : null;
+    const ray = best && this.pathData[best.which] ? { kind: 'ray', ray: this.pathData[best.which].paths.rays[best.seg], which: best.which } : null;
     return this.opts.pick === 'path' ? (ray || user) : (user || ray);      // Link mode: users before rays
   }
 

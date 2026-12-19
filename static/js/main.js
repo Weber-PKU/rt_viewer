@@ -98,7 +98,10 @@ async function init() {
   $('nextLink').onclick = () => stepLink(1);
   $('play').onclick = togglePlay;
   $('unpin').onclick = () => { S.pinned = null; scene.highlight(null); renderDetail(); };
-  $('resetParams').onclick = () => { S.settings = clone(S.defaults); buildParams(); refresh(); };
+  $('resetParams').onclick = () => {                     // parameter values only: path selection, open groups and scroll stay
+    for (const k of PARAM_KEYS) S.settings[k] = clone(S.defaults[k]);
+    buildParams(); refresh();
+  };
   $('expScene').onclick = exportScene;
   $('expCharts').onclick = exportCharts;
   $('expJson').onclick = exportJson;
@@ -326,13 +329,19 @@ function selectLink(id, reframe = false, keepCamera = false) {
 }
 
 // ------------------------------------------------------------------------------------------- parameters
+const PARAM_KEYS = ['bs', 'ue', 'motion', 'freq', 'time', 'tau_ref', 'tau_ref_link', 'noise', 'port'];
+
 function buildParams() {
   const s = S.settings, box = $('params'), d = S.det.A;
   const st = d.stations.find(x => x.name === (currentLink() || d.links[0]).bs) || d.stations[0];
   const panel = st.panel, ue = d.system.ue;
+  const wasOpen = box.children.length ? new Set([...box.querySelectorAll('.pgroup:not(.closed)')].map(g => g.dataset.key)) : null;
+  const scroll = $('left').scrollTop;
+  requestAnimationFrame(() => { $('left').scrollTop = scroll; });
   box.innerHTML = '';
   const changed = () => { renderParamSummaries(); refreshSoon(); };
   const group = (key, title, body, closed = true) => {
+    if (wasOpen) closed = !wasOpen.has(key);                 // keep the groups as the user left them
     const g = h('div', { class: 'pgroup' + (closed ? ' closed' : ''), 'data-key': key },
       h('div', { class: 'pgroup-head' }, h('span', { class: 'label' }, title), h('span', { class: 'sum', id: 'sum-' + key })),
       h('div', { class: 'pgroup-body' }, ...body));

@@ -26,7 +26,7 @@ Comparison works against a saved reference and is off until one is saved. *Save 
 
 **Links** (left). Filters by station, line of sight, road, id or id range (`60-90`) and 2D distance, sorted by id, distance or stored path gain. Links missing in the reference run are greyed. The arrow keys or the round buttons step through the filtered list, and clicking a user in the scene selects its link.
 
-**Parameters** (left), grouped and collapsible. A group whose setting differs from the run shows its summary in violet.
+**Parameters** (left), grouped and collapsible. A group whose setting differs from the run shows its summary in violet. *Reset* returns the parameters to the run's values and leaves the path selection and the open groups as they are.
 - *Base station*: panel rows and columns, element spacing, element pattern, polarisation, and an orientation override (azimuth, downtilt, roll).
 - *User*: element pattern and polarisation, and an orientation override. By default each link uses the user orientation it was traced with.
 - *Motion*: speed and heading (0° is +x).

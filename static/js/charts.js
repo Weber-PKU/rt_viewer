@@ -52,23 +52,24 @@ export function heatmap(canvas, d, o = {}) {
     vmax = vmax ?? mx; vmin = vmin ?? (mx - (o.range ?? 30));
   }
   const cm = o.cmap === 'cyc' ? cyc : seq;
-  const off = document.createElement('canvas'); off.width = cols; off.height = rows;
-  const octx = off.getContext('2d'); const img = octx.createImageData(cols, rows);
+  // Cells are painted per device pixel and written with putImageData: scaling a small bitmap with drawImage lets the
+  // GPU sample it on two triangles at fractional coordinates, which shows as a diagonal seam and uneven cell edges.
+  const dpr = window.devicePixelRatio || 1;
+  const X0 = Math.round(box.x * dpr), Y0 = Math.round(box.y * dpr);
+  const W = Math.round((box.x + box.w) * dpr) - X0, H = Math.round((box.y + box.h) * dpr) - Y0;
+  const rgb = new Uint8ClampedArray(rows * cols * 4);
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const v = d.data[r * cols + c];
-    const col = cm(o.cmap === 'cyc' ? (v - vmin) / (vmax - vmin) : (v - vmin) / (vmax - vmin));
-    const rr = o.originLower ? rows - 1 - r : r;
-    const k = (rr * cols + c) * 4; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = isFinite(v) ? 255 : 0;
+    const v = d.data[r * cols + c], k = (r * cols + c) * 4, col = cm((v - vmin) / (vmax - vmin));
+    rgb[k] = col[0]; rgb[k + 1] = col[1]; rgb[k + 2] = col[2]; rgb[k + 3] = isFinite(v) ? 255 : 0;
   }
-  octx.putImageData(img, 0, 0);
-  if (o.title) {                                        // run label above the plot (comparison)
-    ctx.font = `500 9px ${SANS}`; ctx.fillStyle = INK2; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px';
-    ctx.fillText(o.title.toUpperCase(), box.x + box.w / 2, box.y - 5);
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  const ci = Int32Array.from({ length: W }, (_, x) => Math.min(cols - 1, Math.floor((x + 0.5) * cols / W)));
+  const img = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    let r = Math.min(rows - 1, Math.floor((y + 0.5) * rows / H));
+    if (o.originLower) r = rows - 1 - r;
+    for (let x = 0; x < W; x++) { const k = (r * cols + ci[x]) * 4, q = (y * W + x) * 4; img.data[q] = rgb[k]; img.data[q + 1] = rgb[k + 1]; img.data[q + 2] = rgb[k + 2]; img.data[q + 3] = rgb[k + 3]; }
   }
-  ctx.imageSmoothingEnabled = !!o.smooth;
-  ctx.drawImage(off, box.x, box.y, box.w, box.h);
+  ctx.putImageData(img, X0, Y0);
   const xr = o.x || [0, cols], yr = o.y || [0, rows];
   const { X, Y } = axes(ctx, box, xr, yr, { ...o, grid: false });
   if (o.vline !== undefined && o.vline !== null) {

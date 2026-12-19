@@ -130,8 +130,11 @@ export function lines(canvas, series, o = {}) {
     const x = xs(s);
     ctx.beginPath(); let started = false;
     for (let i = 0; i < s.y.length; i++) {
-      const v = s.y[i];
-      if (!isFinite(v) || v < ylim[0] - 200) { started = false; continue; }
+      let v = s.y[i];
+      if (!isFinite(v) || v < ylim[0] - 200) {
+        if (!o.floorGaps) { started = false; continue; }
+        v = ylim[0] - 1;                                    // an empty bin has no power: the curve drops to the floor
+      }
       const px = X(x[i]), py = Y(Math.max(v, ylim[0] - 1));
       if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
     }

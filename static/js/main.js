@@ -1016,7 +1016,7 @@ function drawChart(id, plot, sub, big = false) {
     sub.textContent = id === 'pdp' ? `${S.view.basis} · ${fmt((xr[1] - xr[0]) / A.spectra.delay.bins, 1)} ns bins · first ${fmt(A.spectra.delay.tau0_ns, 0)} ns`
       : id === 'dop' ? (A.resolved.speed_mps > 0 ? `${S.view.basis} · ${fmt(A.resolved.speed_mps * 3.6, 1)} km/h · ±${fmt(A.resolved.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz')
         : `${S.view.basis} · 2° bins · world frame`;
-    per.forEach((s, i) => lines(cvs[i], s.series, { x: xr, ylim, xlabel: label, ylabel: i === 0 ? 'dB' : '', ml: i === 0 ? 42 : 30, vlines: vl,
+    per.forEach((s, i) => lines(cvs[i], s.series, { x: xr, ylim, floorGaps: true, xlabel: label, ylabel: i === 0 ? 'dB' : '', ml: i === 0 ? 42 : 30, vlines: vl,
       title: R.length > 1 ? (R[i][0] === 'Ref' ? 'Reference' : 'Current') : null,
       xname: id === 'pdp' ? 'τ' : id === 'dop' ? 'f' : 'angle', xunit: id === 'pdp' ? 'ns' : id === 'dop' ? 'Hz' : '°' }));
   } else if (id === 'ser' && S.walk) {

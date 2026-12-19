@@ -75,15 +75,20 @@
         <div class="hero-read mono" id="heroRead"></div>
       </div>
       <div class="ov ov-tr">
+        <div class="pills glass" id="pickMode" title="What a click in the scene selects first"></div>
         <div class="pills glass" id="viewMode"></div>
-        <button class="btn-round glass" id="frameBtn" title="Frame the link"><svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></svg></button>
+        <button class="btn-round glass" id="frameBtn" title="Locate the link: reset the view to the station and the user"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="1.3" fill="currentColor"/></svg></button>
         <button class="btn-round glass" id="layersBtn" title="Layers"><svg viewBox="0 0 16 16"><path d="m8 2 6 3.2-6 3.2-6-3.2z M2 8.3l6 3.2 6-3.2 M2 11.3l6 3.2 6-3.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
       </div>
       <div class="ov ov-layers card" id="layers" hidden></div>
-      <div class="ov ov-bl glass-card">
+      <div class="ov ov-bl">
+        <div class="glass-card scene-ctl" id="sceneCtl" hidden>
         <div class="srow"><span class="label">Clip</span><input type="range" id="clipZ" min="2" max="60" step="1" value="14"><span class="mono val" id="clipZv">14 m</span></div>
         <div class="srow"><span class="label">Opacity</span><input type="range" id="opac" min="0.05" max="1" step="0.05" value="0.85"><span class="mono val" id="opacv">0.85</span></div>
-        <div class="srow" title="Opacity of the rays: the strongest gets the upper value, the weakest drawn gets the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.25"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.8"></div><span class="mono val" id="rayOpv">0.25–0.80</span></div>
+        <div class="srow" title="Opacity of the rays: the strongest gets the upper value, the weakest drawn gets the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.25"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.9"></div><span class="mono val" id="rayOpv">0.25–0.90</span></div>
+        <div class="srow" title="Scales the width of every ray"><span class="label">Thickness</span><input type="range" id="thick" min="0.3" max="3" step="0.1" value="1"><span class="mono val" id="thickv">1.0×</span></div>
+        </div>
+        <button class="btn-round glass" id="sceneCtlBtn" title="Display: clip, opacity, rays, thickness"><svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h12" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="4.5" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/><circle cx="7" cy="11.5" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/></svg></button>
       </div>
       <div class="ov ov-br" id="legend"></div>
       <div class="ov ov-warn" id="warnBox" hidden></div>

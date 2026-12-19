@@ -43,7 +43,7 @@ export class SceneView {
     this.raycaster.params.Points = { threshold: 1 };
     this.labels = [];
     this.pathData = { A: null, B: null };
-    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.25, 0.8], thickness: 1 };
+    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.25, 0.9], thickness: 1, pick: 'link' };
     new ResizeObserver(() => this.resize()).observe(el);
     this._pointer();
     this.resize();
@@ -251,17 +251,17 @@ export class SceneView {
     if (!r) return;
     const rays = r.paths.rays;
     const relMin = Math.min(-10, r.settings.draw.rel_db ?? -40);
-    const [oLo, oHi] = this.opts.rayOpacity || [0.25, 0.8];
+    const [oLo, oHi] = this.opts.rayOpacity || [0.25, 0.9];
     const th = this.opts.thickness || 1;
     const NB = 10;                                                       // opacity levels by power relative to the strongest
     const level = rel => Math.max(0, Math.min(NB - 1, Math.floor((1 - Math.min(1, Math.max(0, rel / relMin))) * NB)));
     const alpha = k => oLo + (oHi - oLo) * k / (NB - 1);
-    // Width by power: the drawn rays share a total of W_MEAN px per ray in proportion to their power, between W_MIN and
-    // W_MAX, so that many rays of similar power stay thin and only the dominant ones get thick.
-    const W_MEAN = 1.3, W_MIN = 0.6, W_MAX = 5.0;
+    // Width by power: W_MEAN px for a ray holding the average power of the drawn rays, growing with the square root of its
+    // share (opacity already follows power), between W_MIN and W_MAX; many rays of similar power stay thin.
+    const W_MEAN = 1.3, W_MIN = 0.8, W_MAX = 3.0;
     const pw = rays.map(r => Math.pow(10, (r.rel_db ?? relMin) / 10));
     const ptot = pw.reduce((a, b) => a + b, 0) || 1;
-    const width = i => th * (this.opts.widthByPower ? Math.min(W_MAX, Math.max(W_MIN, W_MEAN * rays.length * pw[i] / ptot)) : 1.6);
+    const width = i => th * (this.opts.widthByPower ? Math.min(W_MAX, Math.max(W_MIN, W_MEAN * Math.sqrt(rays.length * pw[i] / ptot))) : 1.6);
     const bins = new Map();                                              // (width step, opacity level) -> segments
     for (let i = rays.length - 1; i >= 0; i--) {                       // weakest first, strongest drawn last
       const ray = rays[i];
@@ -416,12 +416,20 @@ export class SceneView {
         if (!best || c.renderOrder > best.order || (c.renderOrder === best.order && d < best.d)) best = { d, order: c.renderOrder, seg, which: vp.which };
       }
     }
-    if (best) return { kind: 'ray', ray: this.pathData[best.which].paths.rays[best.seg], which: best.which };
-    if (this.userMesh && this.userMesh.visible) {
-      const hits = this.raycaster.intersectObject(this.userMesh, false);
-      if (hits.length) return { kind: 'user', link: this.userLinks[hits[0].instanceId] };
+    let user = null;
+    if (this.userMesh && this.userMesh.visible) {                      // the nearest user within 12 px on screen
+      let bd = 12 * 12;
+      const v = new THREE.Vector3();
+      for (const l of this.userLinks) {
+        v.set(l.position[0], l.position[1], l.position[2]).project(this.camera);
+        if (v.z > 1) continue;
+        const sx = vx + (v.x + 1) / 2 * vw, sy = (1 - v.y) / 2 * rect.height;
+        const d2 = (sx - mx) ** 2 + (sy - my) ** 2;
+        if (d2 < bd) { bd = d2; user = { kind: 'user', link: l }; }
+      }
     }
-    return null;
+    const ray = best ? { kind: 'ray', ray: this.pathData[best.which].paths.rays[best.seg], which: best.which } : null;
+    return this.opts.pick === 'path' ? (ray || user) : (user || ray);      // Link mode: users before rays
   }
 
   _hover(e) {

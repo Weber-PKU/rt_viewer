@@ -191,7 +191,8 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 .ov { position: absolute; z-index: 2; }
 .ov-tl { left: 16px; top: 12px; pointer-events: none; }
 .ov-tr { right: 12px; top: 12px; display: flex; gap: 6px; align-items: center; }
-.ov-bl { left: 12px; bottom: 12px; padding: 6px 10px; width: 250px; }
+.ov-bl { left: 12px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.scene-ctl { padding: 6px 10px; width: 270px; }
 .ov-br { right: 12px; bottom: 12px; pointer-events: none; }
 .ov-warn { left: 50%; transform: translateX(-50%); top: 12px; max-width: 46%; }
 .ov-layers { right: 12px; top: 48px; padding: 8px 12px; width: 210px; }

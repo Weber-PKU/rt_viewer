@@ -67,7 +67,7 @@ function numInput(value, { min, max, step = 1, onChange }) {
 // ------------------------------------------------------------------------------------------- start
 async function init() {
   scene = new SceneView($('scene'), {
-    onPickUser: l => selectLink(l.id),
+    onPickUser: l => selectLink(l.id, false, true),          // a click in the scene keeps the view
     onHover: (hit, x, y) => sceneHover(hit, x, y),
     onClickRay: (ray, which) => { S.pinned = ray ? { ray, which } : null; scene._hlWhich = which; scene.highlight(ray); renderDetail(); },
   });
@@ -75,6 +75,7 @@ async function init() {
   attachHover($('modalBody'), $('chartTip'));
   $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
   pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], '3d', v => scene.setView(v));
+  pills($('pickMode'), [['link', 'Link'], ['path', 'Path']], 'link', v => scene.setOpts({ pick: v }));
   pills($('basis'), [['panel', 'Panel'], ['omni', 'Omni']], S.view.basis, v => { S.view.basis = v; S.settings.draw.basis = v; renderAll(); refresh(); });
   pills($('rate'), [[10, '10'], [50, '50'], [200, '200']], S.rate, v => { S.rate = +v; });
   $('frameBtn').onclick = () => scene.frameLink();
@@ -85,6 +86,10 @@ async function init() {
   clip.oninput = () => { paint(clip); $('clipZv').textContent = clip.value + ' m'; scene.setClip(+clip.value); };
   op.oninput = () => { paint(op); $('opacv').textContent = (+op.value).toFixed(2); scene.setOpacity(+op.value); };
   paint(clip); paint(op);
+  $('sceneCtlBtn').onclick = () => { $('sceneCtl').hidden = !$('sceneCtl').hidden; $('sceneCtlBtn').classList.toggle('on', !$('sceneCtl').hidden); };
+  const thick = $('thick');
+  thick.oninput = () => { paint(thick); $('thickv').textContent = (+thick.value).toFixed(1) + '×'; S.view.thickness = +thick.value; scene.setOpts({ thickness: +thick.value }); };
+  paint(thick);
   const lo = $('rayLo'), hi = $('rayHi');
   const rays = e => {
     let a = +lo.value, b = +hi.value;
@@ -100,7 +105,7 @@ async function init() {
   $('unpin').onclick = () => { S.pinned = null; scene.highlight(null); renderDetail(); };
   $('resetPaths').onclick = () => {                      // selection and drawing back to the defaults
     S.settings.filters = clone(S.defaults.filters); S.settings.draw = clone(S.defaults.draw);
-    S.view.colorBy = 'class'; S.view.widthByPower = true; S.view.thickness = 1;
+    S.view.colorBy = 'class'; S.view.widthByPower = true; S.view.thickness = 1; $('thick').value = 1; $('thick').oninput();
     scene.setOpts({ colorBy: 'class', widthByPower: true, thickness: 1 }); refresh();
   };
   $('resetContrib').onclick = () => {                    // every mechanism, interaction count and material included again
@@ -611,7 +616,6 @@ function renderPaths() {
     prow('Colour', pillsEl([['class', 'Mechanism'], ['power', 'Power']], S.view.colorBy, x => { S.view.colorBy = x; scene.setOpts({ colorBy: x }); renderLegend(); })),
     prow('Diffuse as', pillsEl([['rays', 'Rays'], ['points', 'Points']], d.diffuse_points ? 'points' : 'rays', x => { d.diffuse_points = x === 'points'; refresh(); })),
     h('div', { class: 'trow', title: 'Widths share a total that grows with the number of drawn rays, by power, between a lower and an upper limit' }, 'Width by power', toggle(S.view.widthByPower, x => { S.view.widthByPower = x; scene.setOpts({ widthByPower: x }); })),
-    prow('Thickness', ...slider({ min: 0.3, max: 3, step: 0.1, value: S.view.thickness, fmt: x => fmt(x, 1, '×'), onInput: x => { S.view.thickness = x; scene.setOpts({ thickness: x }); } })),
     h('div', { class: 'trow', title: 'Apply the strongest-N and threshold rule to the channel and metrics as well' }, 'Prune the channel too', toggle(!!f.prune_channel, x => { f.prune_channel = x; refresh(); })));
   const p = A.paths;
   box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} drawn of ${fmtInt(p.n_drawable)} with stored points (${fmtInt(p.n_selected)} selected); diffuse points are stored for the strongest paths of each link only.`));

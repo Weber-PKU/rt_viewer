@@ -1,0 +1,167 @@
+// Canvas charts: heatmaps and line charts with axes, colour bars and a hover read-out.
+import { seq, cyc, niceTicks, fmt, SEQ_STOPS, CYC_STOPS } from './util.js';
+
+const INK = '#191919', INK2 = '#5d5d5d', INK3 = '#9b9b9b', GRID = '#ececea', AXIS = '#c9c9c6';
+const MONO = '"JetBrains Mono", ui-monospace, Consolas, monospace';
+const SANS = 'Inter, system-ui, sans-serif';
+
+export function setup(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(10, canvas.clientWidth), hgt = Math.max(10, canvas.clientHeight);
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hgt * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(hgt * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, hgt);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hgt);
+  return { ctx, w, h: hgt };
+}
+
+function axes(ctx, box, xr, yr, o) {
+  const { x, y, w, h } = box;
+  ctx.font = `9.5px ${MONO}`; ctx.fillStyle = INK3; ctx.strokeStyle = GRID; ctx.lineWidth = 1;
+  const xt = o.xticks || niceTicks(xr[0], xr[1], Math.max(2, Math.floor(w / 58)));
+  const yt = o.yticks || niceTicks(yr[0], yr[1], Math.max(2, Math.floor(h / 30)));
+  const X = v => x + (v - xr[0]) / (xr[1] - xr[0]) * w;
+  const Y = v => y + h - (v - yr[0]) / (yr[1] - yr[0]) * h;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const v of xt) { const px = X(v); if (px < x - 0.5 || px > x + w + 0.5) continue; if (o.grid) { ctx.beginPath(); ctx.moveTo(px + 0.5, y); ctx.lineTo(px + 0.5, y + h); ctx.stroke(); } ctx.fillText(o.xfmt ? o.xfmt(v) : fmtTick(v), px, y + h + 3); }
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const v of yt) { const py = Y(v); if (py < y - 0.5 || py > y + h + 0.5) continue; if (o.grid) { ctx.beginPath(); ctx.moveTo(x, py + 0.5); ctx.lineTo(x + w, py + 0.5); ctx.stroke(); } ctx.fillText(o.yfmt ? o.yfmt(v) : fmtTick(v), x - 4, py); }
+  ctx.strokeStyle = AXIS; ctx.beginPath(); ctx.moveTo(x, y + h + 0.5); ctx.lineTo(x + w, y + h + 0.5); ctx.stroke();
+  ctx.font = `9.5px ${SANS}`; ctx.fillStyle = INK3;
+  if (o.xlabel) { ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText(o.xlabel, x + w, y + h + 25); }
+  if (o.ylabel) { ctx.save(); ctx.translate(x - 40, y); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(o.ylabel, 0, 0); ctx.restore(); }
+  return { X, Y };
+}
+const fmtTick = v => { const a = Math.abs(v); const s = a >= 1000 ? v.toFixed(0) : a >= 10 ? (+v.toFixed(1)).toString() : (+v.toFixed(2)).toString(); return s.replace('-', '−'); };
+
+// ------------------------------------------------------------------------------------------- heatmap
+// data: Float32Array rows*cols (row-major, row 0 drawn at the top unless o.originLower)
+export function heatmap(canvas, d, o = {}) {
+  const { ctx, w, h } = setup(canvas);
+  const cb = o.cbar !== false ? 34 : 0;
+  const ml = o.ml ?? 42;
+  const box = { x: ml, y: 6, w: w - ml - 8 - cb, h: h - 6 - 26 };
+  if (box.w < 10 || box.h < 10) return;
+  const { rows, cols } = d;
+  let vmin = o.vmin, vmax = o.vmax;
+  if (vmin === undefined || vmax === undefined) {
+    let mx = -Infinity; for (const v of d.data) if (isFinite(v) && v > mx) mx = v;
+    vmax = vmax ?? mx; vmin = vmin ?? (mx - (o.range ?? 30));
+  }
+  const cm = o.cmap === 'cyc' ? cyc : seq;
+  const off = document.createElement('canvas'); off.width = cols; off.height = rows;
+  const octx = off.getContext('2d'); const img = octx.createImageData(cols, rows);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const v = d.data[r * cols + c];
+    const col = cm(o.cmap === 'cyc' ? (v - vmin) / (vmax - vmin) : (v - vmin) / (vmax - vmin));
+    const rr = o.originLower ? rows - 1 - r : r;
+    const k = (rr * cols + c) * 4; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = isFinite(v) ? 255 : 0;
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = !!o.smooth;
+  ctx.drawImage(off, box.x, box.y, box.w, box.h);
+  const xr = o.x || [0, cols], yr = o.y || [0, rows];
+  const { X, Y } = axes(ctx, box, xr, yr, { ...o, grid: false });
+  if (o.vline !== undefined && o.vline !== null) {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; const px = X(o.vline);
+    ctx.beginPath(); ctx.moveTo(px, box.y); ctx.lineTo(px, box.y + box.h); ctx.stroke();
+    ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px, box.y); ctx.lineTo(px, box.y + box.h); ctx.stroke();
+  }
+  if (o.marks) for (const m of o.marks) {
+    ctx.strokeStyle = m.color || INK; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(m.x), Y(m.y), 4, 0, 2 * Math.PI); ctx.stroke();
+  }
+  if (cb) colourbar(ctx, { x: box.x + box.w + 8, y: box.y, w: 6, h: box.h }, vmin, vmax, o.cmap === 'cyc' ? CYC_STOPS : SEQ_STOPS, o.unit || 'dB', o.cmap === 'cyc');
+  canvas._hover = (mx, my) => {
+    if (mx < box.x || mx > box.x + box.w || my < box.y || my > box.y + box.h) return null;
+    const c = Math.min(cols - 1, Math.floor((mx - box.x) / box.w * cols));
+    let r = Math.min(rows - 1, Math.floor((my - box.y) / box.h * rows));
+    if (o.originLower) r = rows - 1 - r;
+    const v = d.data[r * cols + c];
+    return o.hover ? o.hover(r, c, v) : `${fmt(v, 1)} ${o.unit || 'dB'}`;
+  };
+  return { vmin, vmax };
+}
+
+function colourbar(ctx, b, vmin, vmax, stops, unit, cyclic) {
+  const g = ctx.createLinearGradient(0, b.y + b.h, 0, b.y);
+  stops.forEach((s, i) => g.addColorStop(i / (stops.length - 1), s));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 3); ctx.fill();
+  ctx.font = `9px ${MONO}`; ctx.fillStyle = INK3; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  if (cyclic) { ctx.fillText('π', b.x + b.w + 3, b.y + 4); ctx.fillText('−π', b.x + b.w + 3, b.y + b.h - 4); ctx.fillText('0', b.x + b.w + 3, b.y + b.h / 2); return; }
+  ctx.fillText(fmtTick(Math.round(vmax)), b.x + b.w + 3, b.y + 4);
+  ctx.fillText(fmtTick(Math.round(vmin)), b.x + b.w + 3, b.y + b.h - 4);
+  ctx.fillText(unit, b.x + b.w + 3, b.y + b.h / 2);
+}
+
+// ------------------------------------------------------------------------------------------- lines
+// series: [{y: array, x?: array, x0, dx, color, dash, width, fill, name, step}]
+export function lines(canvas, series, o = {}) {
+  const { ctx, w, h } = setup(canvas);
+  const ml = o.ml ?? 42;
+  const box = { x: ml, y: 8, w: w - ml - 10, h: h - 8 - 26 };
+  if (box.w < 10 || box.h < 10) return;
+  const xs = s => s.x || Array.from(s.y, (_, i) => s.x0 + (i + 0.5) * s.dx);
+  let ymax = -Infinity, ymin = Infinity;
+  for (const s of series) for (const v of s.y) if (isFinite(v)) { ymax = Math.max(ymax, v); ymin = Math.min(ymin, v); }
+  if (!isFinite(ymax)) { ymax = 0; ymin = -1; }
+  const ylim = o.ylim || [Math.max(ymin, ymax - (o.range ?? 50)), ymax + (o.pad ?? 3)];
+  if (ylim[1] - ylim[0] < 1e-6) { ylim[0] -= 1; ylim[1] += 1; }
+  const xr = o.x;
+  const { X, Y } = axes(ctx, box, xr, ylim, { ...o, grid: true });
+  ctx.save(); ctx.beginPath(); ctx.rect(box.x, box.y - 1, box.w, box.h + 1); ctx.clip();
+  for (const b of o.bands || []) { ctx.fillStyle = b.color; ctx.fillRect(X(b.x0), box.y, X(b.x1) - X(b.x0), box.h); }
+  for (const s of series) {
+    const x = xs(s);
+    ctx.beginPath(); let started = false;
+    for (let i = 0; i < s.y.length; i++) {
+      const v = s.y[i];
+      if (!isFinite(v) || v < ylim[0] - 200) { started = false; continue; }
+      const px = X(x[i]), py = Y(Math.max(v, ylim[0] - 1));
+      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+    }
+    if (s.fill) {
+      ctx.lineTo(X(x[x.length - 1]), box.y + box.h); ctx.lineTo(X(x[0]), box.y + box.h); ctx.closePath();
+      ctx.fillStyle = s.fill; ctx.fill();
+    } else {
+      ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1.5; ctx.setLineDash(s.dash || []); ctx.lineJoin = 'round'; ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+  for (const v of o.vlines || []) {
+    ctx.strokeStyle = v.color || INK2; ctx.lineWidth = 1; ctx.setLineDash(v.dash || [3, 3]);
+    ctx.beginPath(); ctx.moveTo(X(v.x) + 0.5, box.y); ctx.lineTo(X(v.x) + 0.5, box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    if (v.label) { ctx.font = `9px ${SANS}`; ctx.fillStyle = INK3; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(v.label, X(v.x) + 3, box.y + 1); }
+  }
+  ctx.restore();
+  canvas._hover = (mx, my) => {
+    if (mx < box.x || mx > box.x + box.w || my < box.y - 4 || my > box.y + box.h + 4) return null;
+    const xv = xr[0] + (mx - box.x) / box.w * (xr[1] - xr[0]);
+    const rows = [];
+    for (const s of series) {
+      if (!s.name) continue;
+      const x = xs(s); let best = 0, bd = Infinity;
+      for (let i = 0; i < x.length; i++) { const dd = Math.abs(x[i] - xv); if (dd < bd) { bd = dd; best = i; } }
+      rows.push(`<div class="row"><span style="width:10px;height:2px;background:${s.color};display:inline-block;${s.dash ? 'border-top:1px dashed ' + s.color + ';background:none' : ''}"></span><span class="k">${s.name}</span><span class="v">${fmt(s.y[best], 1)}</span></div>`);
+    }
+    return `<div class="t mono">${o.xname || 'x'} ${fmt(xv, o.xdigits ?? 1)}${o.xunit ? ' ' + o.xunit : ''}</div>${rows.join('')}`;
+  };
+  return { ylim };
+}
+
+// one hover tooltip for every canvas that defines canvas._hover
+export function attachHover(container, tip) {
+  container.addEventListener('mousemove', e => {
+    const c = e.target;
+    if (!(c instanceof HTMLCanvasElement) || !c._hover) { tip.hidden = true; return; }
+    const r = c.getBoundingClientRect();
+    const html = c._hover(e.clientX - r.left, e.clientY - r.top);
+    if (!html) { tip.hidden = true; return; }
+    tip.innerHTML = html; tip.hidden = false;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    tip.style.left = Math.min(window.innerWidth - tw - 8, e.clientX + 14) + 'px';
+    tip.style.top = Math.max(8, e.clientY - th - 10) + 'px';
+  });
+  container.addEventListener('mouseleave', () => { tip.hidden = true; });
+}

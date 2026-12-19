@@ -504,9 +504,10 @@ def coefficients(store: Store, lp: LinkPaths, rs: Resolved):
     return store.coef_cache.put(key, res)
 
 
-def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, device):
+def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, device, double: bool = True):
     """Per-path complex gains G [V, K] (K = Q*S*M, order: UE slant, BS slant, element), with the carrier phase
-    relative to tau_ref and the array phases of rtlib.synth; plus delays relative to tau_ref and Doppler [V]."""
+    relative to tau_ref and the array phases of rtlib.synth; plus delays relative to tau_ref and Doppler [V].
+    complex128 by default (the metrics and H0), complex64 with double=False."""
     import torch
     from rtlib.synth import element_positions
     fc = 3.5e9
@@ -519,22 +520,25 @@ def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, devi
     fd = lp.k_r[idx] @ rs.velocity / lam
     a = A[idx] * np.exp(-2j * np.pi * fc * dtau)[:, None, None]                            # [V, Q, S]
     V, Q, S = a.shape
-    a_t = torch.as_tensor(a.reshape(V, Q * S), device=device).to(torch.complex64)
-    ph_t = cis_cycles(torch.as_tensor(phase / (2 * np.pi), device=device))                 # [V, M]
+    a_t = torch.as_tensor(a.reshape(V, Q * S), device=device)
+    a_t = a_t.to(torch.complex128 if double else torch.complex64)
+    ph_t = cis_cycles(torch.as_tensor(phase / (2 * np.pi), device=device), double)          # [V, M]
     G = (a_t[:, :, None] * ph_t[:, None, :]).reshape(V, Q * S * pos.shape[0])
     return G, dtau, fd
 
 
-def cis_cycles(x):
-    """exp(j 2 pi x) as complex64 for a float64 tensor x in cycles: the integer part is removed in float64, so the
-    float32 trigonometry keeps full accuracy (a carrier phase of 1e3 cycles loses nothing)."""
+def cis_cycles(x, double: bool = False):
+    """exp(j 2 pi x) for a float64 tensor x in cycles, complex64 (or complex128 with double). The integer part is
+    removed in float64, so float32 trigonometry keeps its accuracy (a carrier phase of 1e3 cycles loses nothing)."""
     import torch
-    f = torch.remainder(x, 1.0).float() * (2 * np.pi)
+    f = torch.remainder(x, 1.0) * (2 * np.pi)
+    if not double:
+        f = f.float()
     return torch.complex(torch.cos(f), torch.sin(f))
 
 
 def cfr(G, dtau, fd, freqs, times, device, budget=6e7):
-    """H [T, F, K] = sum_p G[p, k] exp(-j 2 pi f dtau_p) exp(j 2 pi fd_p t), chunked over time (complex64 out).
+    """H [T, F, K] = sum_p G[p, k] exp(-j 2 pi f dtau_p) exp(j 2 pi fd_p t), chunked over time, in G's precision.
     The time factor multiplies the smaller of the frequency and port factors before the matrix product."""
     import torch
     V, K = G.shape
@@ -546,7 +550,9 @@ def cfr(G, dtau, fd, freqs, times, device, budget=6e7):
     fdt = torch.as_tensor(fd, device=device, dtype=torch.float64)
     f = torch.as_tensor(np.asarray(freqs, float), device=device, dtype=torch.float64)
     t = torch.as_tensor(np.asarray(times, float), device=device, dtype=torch.float64)
-    E = cis_cycles(-dt[:, None] * f[None, :])                                            # [V, F]
+    double = G.dtype == torch.complex128                                                  # sum in G's precision
+    out = out.to(G.dtype)
+    E = cis_cycles(-dt[:, None] * f[None, :], double)                                    # [V, F]
     static = bool((fdt == 0).all()) or T == 1 and float(t[0]) == 0.0
     if static:                                                                            # no Doppler: one product
         out[:] = (E.transpose(0, 1) @ G)[None]
@@ -559,7 +565,7 @@ def cfr(G, dtau, fd, freqs, times, device, budget=6e7):
         Ec, Gc = E[p0:p1], G[p0:p1]
         for t0 in range(0, T, tc):
             t1 = min(T, t0 + tc)
-            W = cis_cycles(t[t0:t1, None] * fdt[None, p0:p1])                             # [tc, pc]
+            W = cis_cycles(t[t0:t1, None] * fdt[None, p0:p1], double)                     # [tc, pc]
             if F <= K:
                 Y = W[:, :, None] * Ec[None]                                              # [tc, pc, F]
                 out[t0:t1] += torch.matmul(Y.transpose(1, 2), Gc)                         # [tc, F, K]
@@ -704,7 +710,7 @@ def panel_series(H_rbg, rs: Resolved, port, noise: dict):
     p_db = db(power)
     out = {"panel_power_db": p_db}
     if arr.num_rows == 4 and arr.num_cols == 8:
-        pm = panel_metrics(h)
+        pm = panel_metrics(h.to(torch.complex64))
         out["et2_loss_db"] = pm["et2_loss_db"]
         out["spatial_pr"] = pm["spatial_pr"]
     nprb = len(rs.freqs_prb)
@@ -794,6 +800,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     t0 = time.time()
     lp = store.link_paths(run, link["id"])
     tm["load_s"] = time.time() - t0
+    import torch
     with GPU_LOCK:
         if cancelled is not None and cancelled():
             raise Cancelled()
@@ -809,10 +816,12 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
                             int(s["draw"]["n"]), s["draw"]["rel_db"])
         t0 = time.time()
         dev = device()
-        G, dtau, fd = path_gains(lp, A, rs, ch_sel, dev)
-        H_rbg = cfr(G, dtau, fd, rs.freqs_rbg, rs.times, dev)                                 # [T, G, K]
+        G2, dtau, fd = path_gains(lp, A, rs, ch_sel, dev)                                    # complex128
+        H0 = cfr(G2, dtau, fd, rs.freqs_rbg, [0.0], dev)[0].cpu().numpy()                     # t = 0, as H.npy
+        G = G2.to(torch.complex64)                                                            # frames and views
+        del G2
+        H_rbg = cfr(G, dtau, fd, rs.freqs_rbg, rs.times, dev)                                 # [T, G, K], metrics
         series = panel_series(H_rbg, rs, s["port"], s["noise"])
-        H0 = H_rbg[0].cpu().numpy()
         out_h = None
         if want_h:
             arr = rs.bs_array

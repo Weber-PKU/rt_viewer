@@ -2,12 +2,17 @@
 
 Run from campus_rt:   python -s -m pytest viewer/tests -q
 Runs checked: $VIEWER_TEST_RUNS (comma-separated run ids under rt_runs/, or "all"), default campus_pku/dev/rf_test.
-$VIEWER_TEST_TOL sets the tolerance of the H.npy check (default 1e-4).
 
-1. At the run's settings, the 4 x 8 panel channel at the 14 RBG centres and t = 0 equals H.npy for every link.
-2. The power shares of the path classes (and of the interaction counts) add up to one, in both power bases.
-3. At other settings (panel, element, polarisation, orientation, speed, times, frequencies) the engine's sum over
-   paths equals rtlib.synth.synthesize on the same paths.
+1. The engine equals rtlib.synth.synthesize on the same loaded paths within 3e-6 (its complex64 sum, used for the
+   frames and views, within 2e-5), at the run's settings and at other
+   panels, elements, polarisations, orientations, speeds, frequency grids and reference delays. This is the check of
+   the engine; it depends neither on the Sionna version nor on the pack format.
+2. Provenance: at the run's settings, the 4 x 8 panel channel at the 14 RBG centres and t = 0 equals H.npy for every
+   link. Within 1e-4 when the run was traced with the local sionna-rt version and its raw files are not packed,
+   otherwise within 3e-3 (a different version evaluates the antenna patterns slightly differently, up to 1.4e-3 for
+   v04_example traced with 2.0.1, and pack format 1 keeps the diffuse part to about -50 dB). The case is printed.
+   $VIEWER_TEST_TOL overrides the tolerance.
+3. The power shares of the path classes (and of the interaction counts) add up to one, in both power bases.
 4. A changed station orientation or polarisation leaves the diffuse pass out of the channel.
 """
 from __future__ import annotations
@@ -30,8 +35,26 @@ ROOT = CAMPUS_RT / "rt_runs"
 STORE = E.Store(ROOT, cache_gb=float(os.environ.get("VIEWER_TEST_CACHE_GB", 4)))
 _env = os.environ.get("VIEWER_TEST_RUNS", "campus_pku/dev/rf_test")
 RUNS = sorted(STORE.runs) if _env == "all" else [r for r in _env.split(",") if r]
-TOL = float(os.environ.get("VIEWER_TEST_TOL", 1e-4))
 T0 = {"time": {"span_ms": 0.0}}                    # one instant, t = 0
+
+
+def provenance_tolerance(run):
+    """(tolerance, reason) of the H.npy check for this run."""
+    import importlib.metadata as md
+    import json
+    if os.environ.get("VIEWER_TEST_TOL"):
+        return float(os.environ["VIEWER_TEST_TOL"]), "set by VIEWER_TEST_TOL"
+    local, traced = md.version("sionna-rt"), run.info.get("sionna_rt")
+    packed = sorted({f.stem for f in (run.path / "raw").glob("*.json")
+                     if "pack" in json.loads(f.read_text(encoding="utf-8"))})
+    if traced == local and not packed:
+        return 1e-4, f"traced with the local sionna-rt {local}, raw files not packed"
+    why = []
+    if traced != local:
+        why.append(f"traced with sionna-rt {traced}, local {local}")
+    if packed:
+        why.append(f"packed raw files ({', '.join(packed)})")
+    return 3e-3, "; ".join(why)
 
 
 def _h0(resp):
@@ -43,15 +66,16 @@ def _h0(resp):
 def test_default_reproduces_stored_channel(run_id):
     run = STORE.run(run_id)
     assert run.H is not None, "run without H.npy"
+    tol, why = provenance_tolerance(run)
     errs = {}
     for lid in sorted(run.link):
         r = E.compute_link(STORE, run_id, lid, T0, want_h=False)
         ref = run.H_row(lid)
         errs[lid] = float(np.linalg.norm(_h0(r) - ref) / np.linalg.norm(ref))
     worst = sorted(errs.items(), key=lambda kv: -kv[1])[:5]
-    print(f"\n{run_id}: {len(errs)} links, relative error median {np.median(list(errs.values())):.2e}, "
-          f"max {worst[0][1]:.2e}; worst {worst}")
-    assert worst[0][1] < TOL, f"links beyond {TOL}: {[k for k, v in errs.items() if v >= TOL]}"
+    print(f"\n{run_id}: tolerance {tol:g} ({why}); {len(errs)} links, relative error median "
+          f"{np.median(list(errs.values())):.2e}, max {worst[0][1]:.2e}; worst {[(k, f'{v:.2e}') for k, v in worst]}")
+    assert worst[0][1] < tol, f"links beyond {tol}: {[k for k, v in errs.items() if v >= tol]}"
 
 
 @pytest.mark.parametrize("run_id", RUNS)
@@ -80,7 +104,7 @@ def _link_raw(run, lid, k):
 
 
 CASES = [
-    {},
+    {"time": {"span_ms": 20.0, "step_ms": 1.0}},
     {"motion": {"speed_kmh": 30.0, "heading_deg": 37.0}, "time": {"span_ms": 20.0, "step_ms": 5.0}, "tau_ref": "los"},
     {"bs": {"num_rows": 2, "num_cols": 4, "pattern": "dipole", "horizontal_spacing": 0.7},
      "ue": {"pattern": "hw_dipole", "polarization": "cross", "orientation_deg": [20, -10, 45]},
@@ -90,11 +114,12 @@ CASES = [
 ]
 
 
+@pytest.mark.parametrize("run_id", RUNS)
 @pytest.mark.parametrize("case", range(len(CASES)))
-def test_engine_equals_rtlib_synthesize(case):
+def test_engine_equals_rtlib_synthesize(case, run_id):
     import torch
     from rtlib.synth import synthesize
-    run = STORE.run(RUNS[0])
+    run = STORE.run(run_id)
     lid = sorted(run.link)[len(run.link) // 2]
     s = E.merge(E.DEFAULTS, CASES[case])
     rs = E.resolve(run, run.link[lid], s)
@@ -102,8 +127,9 @@ def test_engine_equals_rtlib_synthesize(case):
     A, excluded, _ = E.coefficients(STORE, lp, rs)
     keep = np.isfinite((np.abs(A) ** 2).sum((1, 2)))
     dev = E.device()
-    G, dtau, fd = E.path_gains(lp, A, rs, keep, dev)
+    G, dtau, fd = E.path_gains(lp, A, rs, keep, dev)                                    # complex128
     H = E.cfr(G, dtau, fd, rs.freqs_rbg, rs.times, dev).cpu().numpy()                  # [T, F, K]
+    H32 = E.cfr(G.to(torch.complex64), dtau, fd, rs.freqs_rbg, rs.times, dev).cpu().numpy()   # frames and views
     ref = 0
     for k in run.passes(run.link[lid]["bs"]):
         if k in excluded:
@@ -113,8 +139,11 @@ def test_engine_equals_rtlib_synthesize(case):
                                ue_orientations=rs.ue_ort[None], tau_ref=[rs.tau_ref], velocities=rs.velocity[None],
                                device="cuda" if torch.cuda.is_available() else "cpu").cpu().numpy()[0]
     err = np.linalg.norm(H - ref) / np.linalg.norm(ref)
-    print(f"\ncase {case}: H {H.shape}, excluded passes {excluded}, relative error {err:.2e}")
-    assert err < 1e-4
+    err32 = np.linalg.norm(H32 - ref) / np.linalg.norm(ref)
+    print(f"\n{run_id} link {lid} case {case}: H {H.shape}, {lp.n} paths, excluded passes {excluded}, "
+          f"relative error {err:.2e} (complex64 sum {err32:.2e})")
+    assert err < 3e-6
+    assert err32 < 2e-5
 
 
 def test_diffuse_left_out_when_station_changes():

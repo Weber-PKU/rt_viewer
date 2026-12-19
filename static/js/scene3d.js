@@ -325,8 +325,9 @@ export class SceneView {
   // ------------------------------------------------------------------ render
   _viewports() {
     const w = this.el.clientWidth, h = this.el.clientHeight;
-    if (this.compare === 'side') return [{ which: 'A', x: 0, w: Math.floor(w / 2), h, full: w }, { which: 'B', x: Math.floor(w / 2), w: w - Math.floor(w / 2), h, full: w }];
-    if (this.compare === 'split') { const sx = Math.round(this.split * w); return [{ which: 'A', x: 0, w: sx, h, scissor: true, full: w }, { which: 'B', x: sx, w: w - sx, h, scissor: true, full: w }]; }
+    // comparison: the reference (group B) on the left, the current state (group A) on the right
+    if (this.compare === 'side') return [{ which: 'B', x: 0, w: Math.floor(w / 2), h, full: w }, { which: 'A', x: Math.floor(w / 2), w: w - Math.floor(w / 2), h, full: w }];
+    if (this.compare === 'split') { const sx = Math.round(this.split * w); return [{ which: 'B', x: 0, w: sx, h, scissor: true, full: w }, { which: 'A', x: sx, w: w - sx, h, scissor: true, full: w }]; }
     return [{ which: 'A', x: 0, w, h, full: w }];
   }
 

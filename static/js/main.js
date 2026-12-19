@@ -6,7 +6,7 @@ import { SceneView } from './scene3d.js';
 
 // ------------------------------------------------------------------------------------------- state
 const S = {
-  runs: [], runA: null, runB: null, cmp: 'off', det: {}, linkId: null,
+  runs: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
   settings: null, defaults: null,
   resp: { A: null, B: null },
   view: { colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
@@ -47,6 +47,11 @@ function slider({ min, max, step, value, fmt: f = v => v, onInput, onChange, log
   inp.onchange = () => { onChange && onChange(fromPos(inp.value)); };
   return [inp, val];
 }
+function check(on, onChange, title) {
+  const c = h('input', { type: 'checkbox', class: 'ck', title: title || '' });
+  c.checked = on; c.onchange = () => onChange(c.checked);
+  return c;
+}
 function prow(label, ...ctl) { return h('div', { class: 'prow' }, h('span', {}, label), h('div', { class: 'ctl' }, ...ctl)); }
 function toggle(on, onChange) {
   const t = h('button', { class: 'toggle' + (on ? ' on' : '') });
@@ -68,7 +73,7 @@ async function init() {
   });
   attachHover($('charts'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
-  pills($('cmpMode'), [['off', 'Off'], ['side', 'Side by side'], ['split', 'Split']], S.cmp, v => { S.cmp = v; applyCompare(); });
+  $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
   pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], '3d', v => scene.setView(v));
   pills($('basis'), [['panel', 'Panel'], ['omni', 'Omni']], S.view.basis, v => { S.view.basis = v; S.settings.draw.basis = v; renderAll(); refresh(); });
   pills($('rate'), [[10, '10'], [50, '50'], [200, '200']], S.rate, v => { S.rate = +v; });
@@ -108,7 +113,7 @@ async function init() {
     if (e.key === ' ') { togglePlay(); e.preventDefault(); }
     if (e.key === 'Escape') { $('modal').hidden = true; }
   });
-  setupScrub(); setupSplit(); buildCharts();
+  setupScrub(); setupSplit(); setupSceneResize(); buildCharts();
   window.addEventListener('resize', debounce(() => renderCharts(), 120));
 
   const r = await get('/api/runs');
@@ -116,37 +121,70 @@ async function init() {
   const url = new URLSearchParams(location.search);
   const first = url.get('run') || (S.runs.find(x => x.id.includes('v04_example/t12_dry')) || S.runs[0] || {}).id;
   fillRunSelects(first);
-  if (url.get('cmp') && S.runs.some(r => r.id === url.get('cmp'))) {
-    S.runB = url.get('cmp'); $('runB').value = S.runB;
-    S.det.B = await get(`/api/run?id=${encodeURIComponent(S.runB)}`);
-    S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'side';
-    pills($('cmpMode'), [['off', 'Off'], ['side', 'Side by side'], ['split', 'Split']], S.cmp, v => { S.cmp = v; applyCompare(); });
-  }
   if (first) await loadRun(first, url.get('link') ? +url.get('link') : null);
-  if (S.runB) applyCompare();
+  const cmp = url.get('ref') || url.get('cmp');
+  if (cmp && S.runs.some(r => r.id === cmp)) {                 // a reference given in the address: that run, run settings
+    const d = await runDetails(cmp);
+    S.ref = { run: cmp, settings: clone(S.defaults), link: S.linkId, follow: true, name: d.summary.name };
+    S.det.B = d; S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'side';
+    renderRefChip(); applyCompare(); refresh();
+  }
+}
+
+// ------------------------------------------------------------------------------------------- reference
+const refLink = () => S.ref ? (S.ref.follow ? S.linkId : S.ref.link) : null;
+async function runDetails(id) {
+  if (!S.detCache[id]) S.detCache[id] = await get(`/api/run?id=${encodeURIComponent(id)}`);
+  return S.detCache[id];
+}
+function saveRef() {
+  S.ref = { run: S.runA, settings: clone(S.settings), link: S.linkId, follow: true, name: S.det.A.summary.name };
+  S.det.B = S.det.A;
+  if (S.cmp === 'off') S.cmp = 'side';
+  renderRefChip(); applyCompare(); refresh();
+}
+function clearRef() { S.ref = null; S.det.B = null; S.cmp = 'off'; renderRefChip(); applyCompare(); }
+const SETTING_GROUPS = [['bs', 'station'], ['ue', 'user'], ['motion', 'motion'], ['freq', 'grid'], ['time', 'frames'], ['tau_ref', 'phase ref.'], ['noise', 'noise'], ['port', 'ports'], ['filters', 'paths'], ['draw', 'drawing']];
+function refDiffs() {
+  if (!S.ref) return [];
+  const d = [];
+  if (S.ref.run !== S.runA) d.push('run');
+  if (!S.ref.follow && S.ref.link !== S.linkId) d.push('link');
+  for (const [k, name] of SETTING_GROUPS) if (JSON.stringify(S.ref.settings[k]) !== JSON.stringify(S.settings[k])) d.push(name);
+  return d;
+}
+function renderRefChip() {
+  const on = !!S.ref;
+  renderParamSummaries();
+  $('refChip').hidden = !on; $('cmpMode').hidden = !on;
+  $('refSave').textContent = on ? 'Replace' : 'Save reference';
+  pills($('cmpMode'), [['off', 'Off'], ['side', 'Side by side'], ['split', 'Split']], S.cmp, v => { S.cmp = v; applyCompare(); });
+  if (!on) return;
+  $('refText').textContent = S.ref.name;
+  const d = refDiffs();
+  $('refDiff').textContent = d.length ? 'differs: ' + d.join(', ') : 'same as current';
+  pills($('refLink'), [['follow', 'same link'], ['fixed', `link ${S.ref.link}`]], S.ref.follow ? 'follow' : 'fixed', v => { S.ref.follow = v === 'follow'; renderRefChip(); applyCompare(); refresh(); });
 }
 
 function fillRunSelects(sel) {
-  const A = $('runA'), B = $('runB');
-  A.innerHTML = ''; B.innerHTML = '';
-  B.append(h('option', { value: '' }, '—'));
+  const A = $('runA');
+  A.innerHTML = '';
   const groups = {};
   for (const r of S.runs) (groups[r.id.split('/').slice(0, -1).join('/')] ||= []).push(r);
   for (const [g, rs] of Object.entries(groups)) {
-    const og = h('optgroup', { label: g }), og2 = h('optgroup', { label: g });
-    for (const r of rs) { og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links`)); og2.append(h('option', { value: r.id }, r.name)); }
-    A.append(og); B.append(og2);
+    const og = h('optgroup', { label: g });
+    for (const r of rs) og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links`));
+    A.append(og);
   }
   A.value = sel;
   A.onchange = () => loadRun(A.value, S.linkId);
-  B.onchange = () => setRunB(B.value || null);
 }
 
 // ------------------------------------------------------------------------------------------- runs
 async function loadRun(id, keepLink) {
   busy(true, 'loading run');
   const d = await get(`/api/run?id=${encodeURIComponent(id)}`);
-  S.runA = id; S.det.A = d;
+  S.runA = id; S.det.A = d; S.detCache[id] = d;
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
   renderRunCard(d);
   buildLinkFilters(d);
@@ -155,29 +193,20 @@ async function loadRun(id, keepLink) {
   scene.setUsers(d.links, null);
   const ids = d.links.map(l => l.id);
   S.linkId = ids.includes(keepLink) ? keepLink : (S.linkId !== null && ids.includes(S.linkId) ? S.linkId : ids[0]);
-  if (S.runB && S.runB === id) { S.runB = null; $('runB').value = ''; }
   buildParams();
   renderLinkList();
   selectLink(S.linkId, true);
 }
 
-async function setRunB(id) {
-  S.runB = id;
-  if (id) S.det.B = await get(`/api/run?id=${encodeURIComponent(id)}&bs=${S.det.A.links.find(l => l.id === S.linkId)?.bs || ''}`);
-  if (id && S.cmp === 'off') { S.cmp = 'side'; pills($('cmpMode'), [['off', 'Off'], ['side', 'Side by side'], ['split', 'Split']], S.cmp, v => { S.cmp = v; applyCompare(); }); }
-  if (!id) { S.cmp = 'off'; pills($('cmpMode'), [['off', 'Off'], ['side', 'Side by side'], ['split', 'Split']], 'off', v => { S.cmp = v; applyCompare(); }); }
-  applyCompare(); updateUrl(); refresh();
-}
-
 function applyCompare() {
   if (S.runA) updateUrl();
-  const on = S.cmp !== 'off' && S.runB;
+  const on = S.cmp !== 'off' && !!S.ref;
   scene.setCompare(on ? S.cmp : 'off');
   $('splitHandle').hidden = !(on && S.cmp === 'split');
   $('charts').classList.toggle('cmp', !!on); $('centre').classList.toggle('cmp', !!on);
   $('tagA').hidden = $('tagB').hidden = !on;
   if (on) {
-    $('tagA').textContent = 'A · ' + S.det.A.summary.name; $('tagB').textContent = 'B · ' + (S.det.B ? S.det.B.summary.name : '');
+    $('tagA').textContent = 'Ref · ' + S.ref.name + (S.ref.follow ? '' : ' · link ' + S.ref.link); $('tagB').textContent = 'Current · ' + S.det.A.summary.name;
     const r = $('scene').getBoundingClientRect();
     $('splitHandle').style.left = (S.cmp === 'split' ? scene.split * r.width : r.width / 2) + 'px';
   }
@@ -275,7 +304,7 @@ function stepLink(k) {
 }
 
 function updateUrl() {
-  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}&link=${S.linkId}${S.runB ? '&cmp=' + encodeURIComponent(S.runB) + '&mode=' + S.cmp : ''}`);
+  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}&link=${S.linkId}${S.ref ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
 }
 
 function currentLink() { return S.det.A && S.det.A.links.find(l => l.id === S.linkId); }
@@ -390,7 +419,12 @@ function renderParamSummaries() {
   const s = S.settings, dflt = S.defaults, d = S.det.A; if (!d) return;
   const l = currentLink() || d.links[0];
   const st = d.stations.find(x => x.name === l.bs) || d.stations[0], p = st.panel;
-  const set = (k, txt, mod) => { const e = $('sum-' + k); if (e) { e.textContent = txt; e.classList.toggle('mod', !!mod); } };
+  const refKeys = { bs: ['bs'], ue: ['ue'], motion: ['motion'], freq: ['freq'], time: ['time', 'tau_ref'], noise: ['noise'], port: ['port'] };
+  const set = (k, txt, mod) => {
+    const e = $('sum-' + k); if (!e) return;
+    e.textContent = txt; e.classList.toggle('mod', !!mod);
+    if (S.ref && refKeys[k].some(q => JSON.stringify(S.ref.settings[q]) !== JSON.stringify(s[q]))) e.append(h('span', { class: 'neq', title: 'differs from the reference' }, '≠ ref'));
+  };
   const b = s.bs;
   const effBs = o => ({ r: o.num_rows ?? p.num_rows, c: o.num_cols ?? p.num_cols, vs: o.vertical_spacing ?? p.vertical_spacing, hs: o.horizontal_spacing ?? p.horizontal_spacing, pt: o.pattern ?? p.pattern, pol: o.polarization ?? p.polarization, o: o.orientation_deg });
   const effUe = o => ({ pt: o.pattern ?? d.system.ue.pattern, pol: o.polarization ?? d.system.ue.polarization, o: o.orientation_deg });
@@ -424,12 +458,16 @@ async function doRefresh() {
   const post = run => fetch('/api/link', { method: 'POST', body: body(run), signal: ctrl.signal, headers: { 'Content-Type': 'application/json' } })
     .then(r => r.json());
   try {
-    const wantB = S.runB && S.cmp !== 'off' && S.det.B && S.det.B.links.some(l => l.id === S.linkId);
-    const [a, b] = await Promise.all([post(S.runA), wantB ? post(S.runB) : Promise.resolve(null)]);
+    const rl = refLink();
+    const wantB = S.ref && S.cmp !== 'off' && S.det.B && S.det.B.links.some(l => l.id === rl);
+    const postRef = () => { const rs = S.ref.settings, rw = S.det.B.walks.find(w => w.links.includes(rl));
+      const st = rw ? { ...rs, time: { ...rs.time, span_ms: 0 }, tau_ref_link: rw.links[0] } : rs;
+      return fetch('/api/link', { method: 'POST', body: JSON.stringify({ run: S.ref.run, link: rl, settings: st }), signal: ctrl.signal, headers: { 'Content-Type': 'application/json' } }).then(r => r.json()); };
+    const [a, b] = await Promise.all([post(S.runA), wantB ? postRef() : Promise.resolve(null)]);
     if (my !== reqNo) return;
     if (a.error) throw new Error(a.error);
     S.resp.A = prep(a); S.resp.B = b && !b.error ? prep(b) : null;
-    S.missingB = S.runB && S.cmp !== 'off' && !wantB;
+    S.missingB = S.ref && S.cmp !== 'off' && !wantB;
     const T = a.resolved.times_s.length;
     if (S.frame >= T) S.frame = 0;
     const l = currentLink();
@@ -457,8 +495,9 @@ function renderAll() {
   const A = S.resp.A; if (!A) return;
   renderHero(); renderMetrics(); renderPaths(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail();
   const w = [...A.warnings];
-  if (S.missingB) w.push({ kind: 'missing', text: `Link ${S.linkId} is not in run B.` });
-  if (S.resp.B && S.resp.B.diffuse_excluded) w.push({ text: 'Run B: diffuse pass left out of the panel channel.' });
+  if (S.missingB) w.push({ kind: 'missing', text: `Link ${refLink()} is not in the reference run.` });
+  if (S.resp.B && S.resp.B.diffuse_excluded) w.push({ text: 'Reference: diffuse pass left out of the panel channel.' });
+  if (S.ref) renderRefChip();
   showWarn(w.filter(x => x.kind !== 'span'));
   $('pathHead').textContent = `${fmtInt(A.paths.n_drawn)} drawn`;
 }
@@ -478,7 +517,7 @@ function renderHero() {
   const los = om.has_los ? 'line of sight' : (l.los ? 'line of sight, no LOS path selected' : 'shadowed');
   $('heroSub').textContent = `${los} · ${fmt(l.d2d_m, 1)} m`;
   const c = A.counts.total;
-  $('heroRead').innerHTML = `<b>${fmtInt(c.sel)}</b> of ${fmtInt(c.all)} paths selected` + (S.resp.B ? ` · B <b>${fmt((S.resp.B.metrics.omni || {}).path_gain_db, 1)}</b> dB` : '');
+  $('heroRead').innerHTML = `<b>${fmtInt(c.sel)}</b> of ${fmtInt(c.all)} paths selected` + (S.resp.B ? ` · ref <b>${fmt((S.resp.B.metrics.omni || {}).path_gain_db, 1)}</b> dB` : '');
 }
 
 // ------------------------------------------------------------------------------------------- metrics
@@ -505,11 +544,11 @@ function renderMetrics() {
     for (const [k, f, u, d, title] of METRICS) g.append(h('div', { class: 'mrow', title }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, fmt(f(A), d), h('small', {}, u))));
     box.append(g);
   } else {
-    const tb = h('table', { class: 'mtable' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'A'), h('th', {}, 'B'), h('th', {}, 'B − A')));
+    const tb = h('table', { class: 'mtable' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'Ref'), h('th', {}, 'Current'), h('th', {}, 'Δ')));
     const rows = [['Path gain', r => r.metrics.omni?.path_gain_db, 'dB', 1], ...METRICS];
     for (const [k, f, u, d, title] of rows) {
       const a = f(A), b = f(B);
-      tb.append(h('tr', { title: title || '' }, h('td', {}, k + (u ? ` (${u})` : '')), h('td', {}, fmt(a, d)), h('td', {}, fmt(b, d)), h('td', { class: 'd' }, (a != null && b != null) ? fmt(b - a, d) : '—')));
+      tb.append(h('tr', { title: (title || '') + ' · Δ = current − reference' }, h('td', {}, k + (u ? ` (${u})` : '')), h('td', {}, fmt(b, d)), h('td', {}, fmt(a, d)), h('td', { class: 'd' }, (a != null && b != null) ? fmt(a - b, d) : '—')));
     }
     box.append(tb);
   }
@@ -561,6 +600,15 @@ function renderPaths() {
     h('div', { class: 'trow', title: 'Apply the strongest-N and threshold rule to the channel and metrics as well' }, 'Prune the channel too', toggle(!!f.prune_channel, x => { f.prune_channel = x; refresh(); })));
   const p = A.paths;
   box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} drawn of ${fmtInt(p.n_drawable)} with stored points (${fmtInt(p.n_selected)} selected); diffuse points are stored for the strongest paths of each link only.`));
+  if (S.ref && (JSON.stringify(S.ref.settings.filters) !== JSON.stringify(f) || JSON.stringify(S.ref.settings.draw) !== JSON.stringify(d))) {
+    const rf = S.ref.settings.filters, rd = S.ref.settings.draw;
+    const parts = [`mechanisms ${rf.classes.map(c => CLASS_SHORT[c]).join(', ') || 'none'}`];
+    if (rf.depths) parts.push(`interactions ${rf.depths.join(', ')}`);
+    if (rf.materials_off.length) parts.push(`without ${rf.materials_off.map(matName).join(', ')}`);
+    parts.push(`strongest ${fmtInt(rd.n)} within ${fmt(rd.rel_db, 0)} dB`);
+    if (rf.prune_channel) parts.push('channel pruned');
+    box.append(h('div', { class: 'note', style: { color: 'var(--accent)' } }, 'Reference selection: ' + parts.join(' · ') + '.'));
+  }
 }
 
 // ------------------------------------------------------------------------------------------- contribution
@@ -571,29 +619,33 @@ function renderContrib() {
   const shB = B ? B.shares[basis] : null;
   if (basis === 'panel' && !sh.defined) box.append(h('div', { class: 'note warn' }, 'Panel shares leave out the diffuse pass (not valid for these antenna settings).'));
   const stack = h('div', { class: 'stack' }, ...CLASSES.map(c => h('i', { class: f.classes.includes(c) ? '' : 'off', style: { flex: `${sh.class[c]} 1 0`, background: CLASS_COLOR[c] }, title: `${CLASS_NAME[c]} ${pct(sh.class[c], 2)}` })));
-  const list = h('div', { class: 'share-list' });
+  const list = h('div', { class: 'share-list' + (shB ? ' ab' : '') });
+  if (shB) list.append(h('span'), h('span'), h('span'), h('span', { class: 'v hd' }, 'cur'), h('span', { class: 'v2 hd' }, 'ref'));
+  const toggleClass = c => { f.classes = f.classes.includes(c) ? f.classes.filter(x => x !== c) : [...f.classes, c]; refresh(); };
   for (const c of CLASSES) {
     const off = !f.classes.includes(c);
-    list.append(h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), h('span', { class: off ? 'off' : '' }, CLASS_NAME[c]),
-      h('span', { class: 'v' + (off ? ' off' : '') }, pct(sh.class[c], 1)), h('span', { class: 'v2', title: 'run B' }, shB ? 'B ' + pct(shB.class[c], 1) : ''));
+    list.append(check(!off, () => toggleClass(c), `include ${CLASS_NAME[c].toLowerCase()} paths`), h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), h('span', { class: off ? 'off' : '' }, CLASS_NAME[c]),
+      h('span', { class: 'v' + (off ? ' off' : '') }, pct(sh.class[c], 1)), h('span', { class: 'v2', title: 'reference' }, shB ? pct(shB.class[c], 1) : ''));
   }
   box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Mechanism'), h('span', { class: 'r mini' }, `${basis === 'panel' ? 'through the panel' : 'omni'} · ${fmt(sh.total_db, 1)} dB total`)), stack, list);
   // interactions
   const dk = Object.keys(sh.depth);
   const mx = Math.max(...dk.map(k => sh.depth[k]), 1e-9);
   const dOn = d => f.depths === null || f.depths === undefined || f.depths.includes(+d);
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Interactions')), h('div', { class: 'cols' }, ...dk.map(k => h('div', { class: 'c' + (dOn(k) ? '' : ' off'), title: `${k} interactions: ${pct(sh.depth[k], 2)}${shB ? ' · B ' + pct(shB.depth[k], 2) : ''}` },
-    h('span', {}, pct(sh.depth[k], 0)), h('i', { style: { height: Math.max(1, sh.depth[k] / mx * 34) + 'px' } }), h('span', {}, k)))));
+  const toggleDepth = k => { const all = dk.map(Number), cur = f.depths ?? all; f.depths = dOn(k) ? cur.filter(x => x !== +k) : [...cur, +k].sort(); if (f.depths.length === all.length) f.depths = null; refresh(); };
+  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Interactions'), h('span', { class: 'r mini' }, 'tick to include')), h('div', { class: 'cols' }, ...dk.map(k => h('div', { class: 'c' + (dOn(k) ? '' : ' off'), title: `${k} interactions: ${pct(sh.depth[k], 2)}${shB ? ' · ref ' + pct(shB.depth[k], 2) : ''}` },
+    h('span', {}, pct(sh.depth[k], 0)), h('i', { style: { height: Math.max(1, sh.depth[k] / mx * 34) + 'px' } }), h('span', { class: 'ck' }, check(dOn(k), () => toggleDepth(k), `include paths with ${k} interactions`), k)))));
   // materials
   const mats = Object.entries(sh.material).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const hb = h('div', { class: 'hbars' });
   for (const [m, v] of mats) {
     const off = f.materials_off.includes(m);
-    hb.append(h('span', { class: 'k' + (off ? ' off' : ''), title: matName(m) }, matName(m)), h('span', { class: 'bar' }, h('i', { style: { width: Math.max(0.5, v * 100) + '%', background: '#6f6f6c' } }),
-      shB && shB.material[m] !== undefined ? h('i', { class: 'b', style: { width: Math.max(0.5, shB.material[m] * 100) + '%' }, title: 'B ' + pct(shB.material[m]) }) : null), h('span', { class: 'v' }, pct(v, 1)));
+    hb.append(check(!off, () => { f.materials_off = off ? f.materials_off.filter(x => x !== m) : [...f.materials_off, m]; refresh(); }, `include paths touching ${matName(m)}`),
+      h('span', { class: 'k' + (off ? ' off' : ''), title: matName(m) }, matName(m)), h('span', { class: 'bar' }, h('i', { style: { width: Math.max(0.5, v * 100) + '%', background: '#6f6f6c' } }),
+      shB && shB.material[m] !== undefined ? h('i', { class: 'b', style: { width: Math.max(0.5, shB.material[m] * 100) + '%' }, title: 'reference ' + pct(shB.material[m]) }) : null), h('span', { class: 'v' }, pct(v, 1)));
   }
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials'), h('span', { class: 'r mini' }, 'paths touching')), hb);
-  box.append(h('div', { class: 'note' }, `The selection holds ${pct(sh.selected, 1)} of the ${basis === 'panel' ? 'panel' : 'omni'} power${shB ? ` (B ${pct(shB.selected, 1)})` : ''}; channel views and metrics use the selection only.`));
+  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials')), h('div', { class: 'note', style: { marginTop: 0, marginBottom: '5px' } }, 'Power of the paths touching each material (overlapping, not additive).'), hb);
+  box.append(h('div', { class: 'note' }, `The selection holds ${pct(sh.selected, 1)} of the ${basis === 'panel' ? 'panel' : 'omni'} power${shB ? ` (reference ${pct(shB.selected, 1)})` : ''}; channel views and metrics use the selection only.`));
 }
 
 // ------------------------------------------------------------------------------------------- path detail
@@ -604,7 +656,7 @@ function sceneHover(hit, x, y) {
     tip.innerHTML = `<div class="t">Link ${l.id} · ${l.bs}</div><div class="mono">${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m · road ${l.road} · ${fmt(l.stored.path_gain_db, 1)} dB</div>`;
   } else {
     const r = hit.ray;
-    tip.innerHTML = `<div class="t" style="color:${CLASS_COLOR[CLASSES[r.cls]]}">${CLASS_NAME[CLASSES[r.cls]]}${hit.which === 'B' ? ' · B' : ''}</div>` +
+    tip.innerHTML = `<div class="t" style="color:${CLASS_COLOR[CLASSES[r.cls]]}">${CLASS_NAME[CLASSES[r.cls]]}${hit.which === 'B' ? ' · reference' : ''}</div>` +
       `<div class="mono">${seqText(r)}</div><div class="mono">${fmt(r.tau_ns, 1)} ns · ${fmt(r.rel_db, 1)} dB rel · ${fmt(S.view.basis === 'panel' ? r.p_panel_db : r.p_omni_db, 1)} dB</div>`;
   }
   tip.hidden = false;
@@ -618,7 +670,7 @@ function renderDetail() {
   card.hidden = !p;
   if (!p) return;
   const r = p.ray, box = $('detail');
-  $('detailHead').textContent = `${p.which === 'B' ? 'B · ' : ''}pass ${r.pass} · #${r.i}`;
+  $('detailHead').textContent = `${p.which === 'B' ? 'ref · ' : ''}pass ${r.pass} · #${r.i}`;
   box.innerHTML = '';
   const nodes = [h('span', { class: 'node' }, h('b', {}, 'BS'))];
   r.types.forEach((t, i) => { nodes.push(h('span', { class: 'arr' }, '→'), h('span', { class: 'node' }, h('b', {}, TYPE_NAME[t] || t), h('small', {}, r.materials[i] ? matName(r.materials[i]) : 'object ' + r.objects[i]))); });
@@ -742,6 +794,22 @@ function togglePlay() {
   playT = requestAnimationFrame(tick);
 }
 
+function setupSceneResize() {
+  const wrap = $('sceneWrap'), grip = $('sceneGrip');
+  const apply = hpx => { if (hpx) { wrap.style.flex = 'none'; wrap.style.height = hpx + 'px'; } else { wrap.style.flex = ''; wrap.style.height = ''; } };
+  apply(+localStorage.getItem('rtv.sceneH') || 0);
+  grip.addEventListener('pointerdown', e => {
+    grip.setPointerCapture(e.pointerId);
+    const y0 = e.clientY, h0 = wrap.getBoundingClientRect().height;
+    grip.onpointermove = ev => {
+      const hpx = Math.round(Math.max(260, Math.min(window.innerHeight * 1.5, h0 + ev.clientY - y0)));
+      apply(hpx); localStorage.setItem('rtv.sceneH', hpx);
+    };
+  });
+  grip.addEventListener('pointerup', () => { grip.onpointermove = null; renderCharts(); });
+  grip.addEventListener('dblclick', () => { localStorage.removeItem('rtv.sceneH'); apply(0); renderCharts(); });
+}
+
 function setupSplit() {
   const hd = $('splitHandle');
   hd.addEventListener('pointerdown', e => {
@@ -787,7 +855,7 @@ function canvasesFor(plot, n) {
   return [...plot.children];
 }
 
-function runs() { return S.resp.B ? [['A', S.resp.A], ['B', S.resp.B]] : [['A', S.resp.A]]; }
+function runs() { return S.resp.B ? [['Ref', S.resp.B], ['Current', S.resp.A]] : [['Current', S.resp.A]]; }   // reference first (left)
 
 function frameData(r) {
   const ch = r.channel; if (!ch) return null;
@@ -881,10 +949,10 @@ function spectrumSeries(r, key, dash) {
   CLASSES.forEach((c, ci) => {
     const y = new Float32Array(nb); let any = false;
     for (let i = 0; i < nb; i++) { const v = arr[ci * nb + i]; tot[i] += v; y[i] = v > 0 ? db10(v) : -Infinity; if (v > 0) any = true; }
-    if (any) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c] + (dash ? ' B' : ''), dash: dash ? [4, 3] : null, width: 1.4 });
+    if (any) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c] + (dash ? ' ref' : ''), dash: dash ? [4, 3] : null, width: 1.4 });
   });
   const ty = Float32Array.from(tot, v => v > 0 ? db10(v) : -Infinity);
-  out.unshift(dash ? { y: ty, x0, dx, color: '#191919', dash: [4, 3], width: 1, name: 'total B' } : { y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
+  out.unshift(dash ? { y: ty, x0, dx, color: '#191919', dash: [4, 3], width: 1, name: 'total ref' } : { y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
   return { series: out, x: [x0, x0 + nb * dx], label: sp.label };
 }
 
@@ -915,7 +983,7 @@ function drawChart(id, plot, sub, big = false) {
     sub.textContent = `${ds[0] ? ds[0].rows : ''} elements × ${mhz.length} PRBs · t = ${fmt(t, 1)} ms`;
     ds.forEach((d, i) => { if (!d) return; heatmap(cvs[i], d, cmpOpt(i, { vmax: mx, range: 30, x: [mhz[0], mhz[mhz.length - 1]], y: [d.rows + 0.5, 0.5], xlabel: 'frequency (MHz)', ylabel: 'element', yticks: [1, 8, 16, 24, 32].filter(v => v <= d.rows), hover: (rr, c, v) => `element ${rr + 1}, ${fmt(mhz[c], 2)} MHz: ${fmt(v, 1)} dB` })); tag(cvs[i], R[i][0]); });
   } else if (id === 'tf' && S.walk) {
-    const dets = R.map(([k]) => k === 'B' ? S.det.B : S.det.A);
+    const dets = R.map(([k]) => k === 'Ref' ? S.det.B : S.det.A);
     const ds = dets.map(walkTimeFreq); let mx = -Infinity; for (const d of ds) if (d) for (const v of d.data) if (isFinite(v) && v > mx) mx = v;
     const cvs = canvasesFor(plot, R.length), rbg = A.resolved.freqs_rbg_hz.map(f => f / 1e6), n = S.walk.links.length;
     sub.textContent = `stored channel (run settings) · element ${S.settings.port.m + 1} · ${n} steps × ${rbg.length} RBGs`;
@@ -930,7 +998,7 @@ function drawChart(id, plot, sub, big = false) {
     const key = id === 'pdp' ? 'delay' : id === 'dop' ? 'doppler' : S.view.angle;
     const [cv] = canvasesFor(plot, 1);
     let series = [], xr = null, label = '';
-    R.forEach(([k, r], i) => { const s = spectrumSeries(r, key, i === 1); series = series.concat(s.series); xr = xr ? [Math.min(xr[0], s.x[0]), Math.max(xr[1], s.x[1])] : s.x; label = s.label; });
+    R.forEach(([k, r], i) => { const s = spectrumSeries(r, key, k === 'Ref'); series = series.concat(s.series); xr = xr ? [Math.min(xr[0], s.x[0]), Math.max(xr[1], s.x[1])] : s.x; label = s.label; });
     const vl = [];
     if (key === 'aod_az') { const az = A.resolved.bs_orientation_deg[0]; vl.push({ x: ((az + 540) % 360) - 180, label: 'boresight' }, { x: ((az + 32.5 + 540) % 360) - 180, dash: [1, 3] }, { x: ((az - 32.5 + 540) % 360) - 180, dash: [1, 3] }); }
     if (key === 'aod_el') { vl.push({ x: -A.resolved.bs_orientation_deg[1], label: 'boresight' }); }
@@ -945,7 +1013,7 @@ function drawChart(id, plot, sub, big = false) {
     const bw = (S.settings.freq.num_prb || S.det.A.system.num_prb) * 12 * (S.settings.freq.scs_khz ? S.settings.freq.scs_khz * 1e3 : S.det.A.system.scs_hz);
     const val = (l, k) => { const m = l.stored || {}; if (k === 'snr_db') return m.panel_power_db == null ? NaN : nz.p_tot_dbm + m.panel_power_db + 10 * Math.log10(32) - (nz.noise_dbm_hz + nz.nf_db + nz.iot_db + 10 * Math.log10(bw)); return m[k] ?? NaN; };
     const xs = Array.from({ length: n }, (_, i) => walkDist(i));
-    const series = runs().map(([k, r], j) => { const det = j ? S.det.B : S.det.A; return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key) : NaN; }), color: j ? '#191919' : '#6a4ce2', dash: j ? [4, 3] : null, width: 1.6, name: k }; });
+    const series = runs().map(([k, r]) => { const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A; return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key) : NaN; }), color: isRef ? '#191919' : '#6a4ce2', dash: isRef ? [4, 3] : null, width: 1.6, name: k }; });
     let lo = Infinity, hi = -Infinity; for (const sr of series) for (const v of sr.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     sub.textContent = 'stored metrics along the walk (run settings)';
@@ -953,12 +1021,12 @@ function drawChart(id, plot, sub, big = false) {
   } else if (id === 'ser') {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series, T = A.resolved.times_s.map(x => x * 1e3);
-    const series = R.map(([k, r], i) => ({ x: T, y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: i ? '#191919' : '#6a4ce2', dash: i ? [4, 3] : null, width: 1.6, name: k }));
+    const series = R.map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? '#191919' : '#6a4ce2', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k }));
     const unit = { panel_power_db: 'dB', snr_db: 'dB', et2_loss_db: 'dB', spatial_pr: '' }[key];
     let lo = Infinity, hi = -Infinity; for (const s of series) for (const v of s.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     const bands = A.resolved.t_valid_s && A.resolved.t_valid_s * 1e3 < T[T.length - 1] ? [{ x0: A.resolved.t_valid_s * 1e3, x1: T[T.length - 1], color: 'rgba(246,196,143,0.25)' }] : [];
-    sub.textContent = `panel metric per frame at RBG centres${R.length > 1 ? ' · A solid, B dashed' : ''}`;
+    sub.textContent = `panel metric per frame at RBG centres${R.length > 1 ? ' · current solid, reference dashed' : ''}`;
     if (isFinite(lo)) lines(cv, series, { x: [T[0], Math.max(T[T.length - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'time (ms)', ylabel: unit, vlines: [{ x: t, dash: [], color: '#191919' }], bands, xname: 't', xunit: 'ms' });
     else { const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height); }
   }
@@ -986,7 +1054,7 @@ function buildLayers() {
 }
 
 // ------------------------------------------------------------------------------------------- export
-const stem = () => `${(S.runA || 'run').split('/').pop()}_link${S.linkId}${S.resp.B ? '_vs_' + S.runB.split('/').pop() : ''}`;
+const stem = () => `${(S.runA || 'run').split('/').pop()}_link${S.linkId}${S.resp.B ? '_vs_ref_' + S.ref.run.split('/').pop() + '_link' + refLink() : ''}`;
 function exportScene() { download(stem() + '_scene.png', scene.screenshot()); }
 function exportCharts() {
   const cards = [...document.querySelectorAll('#charts .chart')];
@@ -1011,13 +1079,13 @@ function strip(r) {
   return o;
 }
 function exportJson() {
-  const data = { exported: new Date().toISOString(), A: strip(S.resp.A), B: strip(S.resp.B) };
+  const data = { exported: new Date().toISOString(), current: strip(S.resp.A), reference: strip(S.resp.B) };
   download(stem() + '.json', new Blob([JSON.stringify(data)], { type: 'application/json' }));
 }
 function exportCsv() {
   const A = S.resp.A; if (!A) return;
   const rows = [['run', 'pass', 'index', 'class', 'interactions', 'sequence', 'tau_ns', 'p_panel_db', 'p_omni_db', 'rel_db', 'aod_az_deg', 'aod_el_deg', 'aoa_az_deg', 'aoa_el_deg', 'doppler_hz']];
-  for (const [k, r] of runs()) for (const p of r.paths.rays) rows.push([r.run, p.pass, p.i, CLASSES[p.cls], p.depth, '"' + seqText(p) + '"', p.tau_ns, p.p_panel_db, p.p_omni_db, p.rel_db, ...p.aod, ...p.aoa, p.fd_hz]);
+  for (const [k, r] of runs()) for (const p of r.paths.rays) rows.push([k === 'Ref' ? 'reference:' + r.run : r.run, p.pass, p.i, CLASSES[p.cls], p.depth, '"' + seqText(p) + '"', p.tau_ns, p.p_panel_db, p.p_omni_db, p.rel_db, ...p.aod, ...p.aoa, p.fd_hz]);
   const fr = [['run', 't_ms', 'panel_power_db', 'snr_db', 'et2_loss_db', 'spatial_pr']];
   for (const [k, r] of runs()) r.resolved.times_s.forEach((t, i) => fr.push([r.run, t * 1e3, ...['panel_power_db', 'snr_db', 'et2_loss_db', 'spatial_pr'].map(m => (r.metrics.panel[m] || [])[i] ?? '')]));
   const om = [['run', 'metric', 'value']];

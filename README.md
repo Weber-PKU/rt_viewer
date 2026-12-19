@@ -41,11 +41,11 @@ Comparison works against a saved reference and is off until one is saved. *Save 
 
 **Channel views** (centre). The 4 × 8 panel channel synthesised from the selected paths, element order as in Sionna (column by column, top row first). They sit in their own panel, which scrolls while the scene and the timeline stay in place. Each card has an enlarge button and a hover read-out. The line charts carry a row of check boxes that show or hide their curves (the total and each mechanism, or the reference and the current state); these change the display only, not the selection.
 - *Antenna domain*: magnitude or phase (relative to element 1) of the 4 × 8 panel at the centre PRB.
-- *Beam domain*: power of the 2D DFT of the panel, oversampled 4 times per dimension and averaged over the PRBs.
+- *Beam domain*: power of the 2D DFT of the panel, oversampled 1, 2, 4 or 8 times per dimension (default 4) and averaged over the PRBs.
 - *Antenna × frequency*: magnitude per element and PRB.
 - *Time × frequency*: magnitude of one element over all frames and PRBs, with the current frame marked.
 - *Power delay profile*: power per delay bin, one line per mechanism and the total shaded.
-- *Angular spectrum*: power per 2° of azimuth or elevation, of departure or arrival, per mechanism. Departure charts mark the boresight and the ±32.5° edges of the element beam.
+- *Angular spectrum*: power per 2° of azimuth of departure or arrival (AoD, AoA) or elevation of departure or arrival (EoD, EoA), per mechanism. Departure charts mark the boresight and the ±32.5° edges of the element beam.
 - *Doppler spectrum*: power per Doppler bin for the set speed and heading.
 - *Over frames*: panel power, SNR, eType II loss or participation ratio per frame.
 

@@ -322,3 +322,5 @@ input.ck:hover { border-color: var(--ink); }
 .seq .node b { font-weight: 500; }
 .seq .node small { color: var(--ink-3); display: block; font-size: 9.5px; }
 .seq .arr { color: var(--ink-3); }
+.chart .card-head .pills.sm button { padding: 1px 6px; font-size: 10.5px; }
+.chart .card-head .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

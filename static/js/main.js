@@ -10,7 +10,7 @@ const S = {
   settings: null, defaults: null,
   resp: { A: null, B: null },
   show: { total: true, los: true, specular: true, diffraction: true, diffuse: true, Ref: true, Current: true },
-  view: { colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
+  view: { beamO: 4, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, pinned: null, walkStep: null,
 };
@@ -824,13 +824,13 @@ function setupSplit() {
 // ------------------------------------------------------------------------------------------- channel views
 const CHARTS = [
   { id: 'ant', title: 'Antenna domain', ctl: () => pillsEl([['mag', '|h|'], ['phase', '∠h']], S.view.ant, v => { S.view.ant = v; renderCharts(); }) },
-  { id: 'beam', title: 'Beam domain' },
+  { id: 'beam', title: 'Beam domain', ctl: () => pillsEl([[1, '×1'], [2, '×2'], [4, '×4'], [8, '×8']], S.view.beamO, v => { S.view.beamO = +v; renderCharts(); }) },
   { id: 'af', title: 'Antenna × frequency' },
   { id: 'tf', title: 'Time × frequency' },
   { id: 'pdp', title: 'Power delay profile' },
-  { id: 'ang', title: 'Angular spectrum', ctl: () => selectEl([['aod_az', 'azimuth, departure'], ['aoa_az', 'azimuth, arrival'], ['aod_el', 'elevation, departure'], ['aoa_el', 'elevation, arrival']], S.view.angle, v => { S.view.angle = v; renderCharts(); }) },
+  { id: 'ang', title: 'Angular spectrum', ctl: () => { const s = selectEl([['aod_az', 'AoD'], ['aoa_az', 'AoA'], ['aod_el', 'EoD'], ['aoa_el', 'EoA']], S.view.angle, v => { S.view.angle = v; renderCharts(); }); s.title = 'AoD, AoA: azimuth of departure, of arrival. EoD, EoA: elevation of departure, of arrival'; return s; } },
   { id: 'dop', title: 'Doppler spectrum' },
-  { id: 'ser', title: 'Over frames', ctl: () => selectEl([['panel_power_db', 'panel power'], ['snr_db', 'SNR'], ['et2_loss_db', 'eType II loss'], ['spatial_pr', 'participation ratio']], S.view.series, v => { S.view.series = v; renderCharts(); }) },
+  { id: 'ser', title: 'Over frames', ctl: () => { const s = selectEl([['panel_power_db', 'power'], ['snr_db', 'SNR'], ['et2_loss_db', 'eType II'], ['spatial_pr', 'PR']], S.view.series, v => { S.view.series = v; renderCharts(); }); s.title = 'panel power, SNR, eType II loss or participation ratio'; return s; } },
 ];
 const chartEls = {};
 
@@ -984,18 +984,18 @@ function drawChart(id, plot, sub, big = false) {
     const [ds, mx] = shared(r => antennaGrid(r, S.view.ant));
     const cvs = canvasesFor(plot, R.length);
     const d0 = ds[0];
-    sub.textContent = d0 ? `${d0.rows} × ${d0.cols} · PRB ${d0.fPrb} · t = ${fmt(t, 1)} ms${S.view.ant === 'phase' ? ' · rel. to element 1' : ''}` : '';
+    sub.textContent = d0 ? `${d0.rows} × ${d0.cols} · PRB ${d0.fPrb} · ${fmt(t, 1)} ms${S.view.ant === 'phase' ? ' · rel. element 1' : ''}` : '';
     ds.forEach((d, i) => { if (!d) return; heatmap(cvs[i], d, cmpOpt(i, S.view.ant === 'phase' ? { cmap: 'cyc', vmin: -Math.PI, vmax: Math.PI, unit: 'rad', x: [0.5, d.cols + 0.5], y: [d.rows + 0.5, 0.5], xlabel: 'column', ylabel: 'row', xticks: [1, d.cols], yticks: [1, d.rows], hover: (rr, c, v) => `row ${rr + 1}, column ${c + 1} (element ${c * d.rows + rr + 1}): ${fmt(v, 2)} rad` }
       : { vmax: mx, range: 30, x: [0.5, d.cols + 0.5], y: [d.rows + 0.5, 0.5], xlabel: 'column', ylabel: 'row', xticks: [1, d.cols], yticks: [1, d.rows], hover: (rr, c, v) => `row ${rr + 1}, column ${c + 1} (element ${c * d.rows + rr + 1}): ${fmt(v, 1)} dB` })); tag(cvs[i], R[i][0]); });
   } else if (id === 'beam') {
-    const [ds, mx] = shared(r => beamDomain(r));
+    const [ds, mx] = shared(r => beamDomain(r, S.view.beamO));
     const cvs = canvasesFor(plot, R.length);
-    sub.textContent = `2D DFT, 4× oversampled · mean over ${A.resolved.freqs_prb_hz.length} PRBs · t = ${fmt(t, 1)} ms`;
+    sub.textContent = `2D DFT ×${S.view.beamO} · mean of ${A.resolved.freqs_prb_hz.length} PRBs · ${fmt(t, 1)} ms`;
     ds.forEach((d, i) => { if (!d) return; heatmap(cvs[i], d, cmpOpt(i, { vmax: mx, range: 30, originLower: true, x: [-0.5, 0.5], y: [-0.5, 0.5], xlabel: 'horizontal (cycles/element)', ylabel: 'vertical', hover: (rr, c, v) => `u ${fmt(c / d.cols - 0.5, 3)}, v ${fmt(rr / d.rows - 0.5, 3)}: ${fmt(v, 1)} dB` })); tag(cvs[i], R[i][0]); });
   } else if (id === 'af') {
     const [ds, mx] = shared(r => antFreq(r));
     const cvs = canvasesFor(plot, R.length);
-    sub.textContent = `${ds[0] ? ds[0].rows : ''} elements × ${mhz.length} PRBs · t = ${fmt(t, 1)} ms`;
+    sub.textContent = `${ds[0] ? ds[0].rows : ''} elements × ${mhz.length} PRBs · ${fmt(t, 1)} ms`;
     ds.forEach((d, i) => { if (!d) return; heatmap(cvs[i], d, cmpOpt(i, { vmax: mx, range: 30, x: [mhz[0], mhz[mhz.length - 1]], y: [d.rows + 0.5, 0.5], xlabel: 'frequency (MHz)', ylabel: 'element', yticks: [1, 8, 16, 24, 32].filter(v => v <= d.rows), hover: (rr, c, v) => `element ${rr + 1}, ${fmt(mhz[c], 2)} MHz: ${fmt(v, 1)} dB` })); tag(cvs[i], R[i][0]); });
   } else if (id === 'tf' && S.walk) {
     const dets = R.map(([k]) => k === 'Ref' ? S.det.B : S.det.A);
@@ -1020,9 +1020,9 @@ function drawChart(id, plot, sub, big = false) {
     if (key === 'aod_az') { const az = A.resolved.bs_orientation_deg[0]; vl.push({ x: ((az + 540) % 360) - 180, label: 'boresight' }, { x: ((az + 32.5 + 540) % 360) - 180, dash: [1, 3] }, { x: ((az - 32.5 + 540) % 360) - 180, dash: [1, 3] }); }
     if (key === 'aod_el') { vl.push({ x: -A.resolved.bs_orientation_deg[1], label: 'boresight' }); }
     if (key === 'doppler' && A.resolved.fd_max_hz) { vl.push({ x: A.resolved.fd_max_hz, dash: [1, 3] }, { x: -A.resolved.fd_max_hz, dash: [1, 3] }); }
-    sub.textContent = id === 'pdp' ? `${S.view.basis} power per ${fmt((xr[1] - xr[0]) / A.spectra.delay.bins, 1)} ns bin · first arrival ${fmt(A.spectra.delay.tau0_ns, 1)} ns`
-      : id === 'dop' ? (A.resolved.speed_mps > 0 ? `${S.view.basis} power · ${fmt(A.resolved.speed_mps * 3.6, 1)} km/h · ±${fmt(A.resolved.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz')
-        : `${S.view.basis} power per 2° · world frame`;
+    sub.textContent = id === 'pdp' ? `${S.view.basis} · ${fmt((xr[1] - xr[0]) / A.spectra.delay.bins, 1)} ns bins · first ${fmt(A.spectra.delay.tau0_ns, 0)} ns`
+      : id === 'dop' ? (A.resolved.speed_mps > 0 ? `${S.view.basis} · ${fmt(A.resolved.speed_mps * 3.6, 1)} km/h · ±${fmt(A.resolved.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz')
+        : `${S.view.basis} · 2° bins · world frame`;
     per.forEach((s, i) => lines(cvs[i], s.series, { x: xr, ylim, xlabel: label, ylabel: i === 0 ? 'dB' : '', ml: i === 0 ? 42 : 30, vlines: vl,
       title: R.length > 1 ? (R[i][0] === 'Ref' ? 'Reference' : 'Current') : null,
       xname: id === 'pdp' ? 'τ' : id === 'dop' ? 'f' : 'angle', xunit: id === 'pdp' ? 'ns' : id === 'dop' ? 'Hz' : '°' }));
@@ -1048,7 +1048,7 @@ function drawChart(id, plot, sub, big = false) {
     let lo = Infinity, hi = -Infinity; for (const s of series) for (const v of s.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     const bands = A.resolved.t_valid_s && A.resolved.t_valid_s * 1e3 < T[T.length - 1] ? [{ x0: A.resolved.t_valid_s * 1e3, x1: T[T.length - 1], color: 'rgba(246,196,143,0.25)' }] : [];
-    sub.textContent = 'panel metric per frame at RBG centres';
+    sub.textContent = 'per frame · RBG centres';
     if (isFinite(lo)) lines(cv, series, { x: [T[0], Math.max(T[T.length - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'time (ms)', ylabel: unit, vlines: [{ x: t, dash: [], color: '#191919' }], bands, xname: 't', xunit: 'ms' });
     else { const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height); }
   }

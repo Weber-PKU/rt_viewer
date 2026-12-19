@@ -1,10 +1,10 @@
 # RT viewer projects (`.rtviewer`, version 1)
 
-The viewer opens projects. A project is a folder that holds RT runs and a manifest named `.rtviewer`, which tells the viewer where the runs are, which formats they follow, and which rtlib reads them. Whoever produces the data (a person, a simulation pipeline or another agent) writes the runs and the manifest, and the viewer only reads them. The two sides therefore agree on this file and on the run formats it names, and nothing else.
+The viewer opens projects. A project is a folder that holds RT runs and a manifest named `.rtviewer`, which tells the viewer where the runs are, which formats they follow, and which rtlib reads them. Whoever produces the data (a person, a simulation pipeline or another agent) writes the runs and the manifest, and the viewer only reads them. The two sides therefore agree on this file, on the run formats it names and on the rtlib interface below, and nothing else.
 
 ## The manifest
 
-`.rtviewer` is a UTF-8 JSON file in the project folder. The campus_rt project uses:
+`.rtviewer` is a UTF-8 JSON object in the project folder. The campus_rt project uses:
 
 ```json
 {
@@ -19,39 +19,67 @@ The viewer opens projects. A project is a folder that holds RT runs and a manife
 }
 ```
 
-| Field | Required | Meaning |
-|---|---|---|
-| `rtviewer` | yes | Manifest version, 1. |
-| `runs` | yes | Folders, relative to the project folder, searched recursively for run folders. |
-| `library.rtlib` | yes | The folder that holds the `rtlib` package which reads these runs, relative to the project folder. |
-| `formats` | no | The run formats used, each with its specification document (relative path). |
-| `name` | no | Shown in the Project menu; also the key of the project in run ids. Default: the folder name. |
-| `description`, `maintainer` | no | What the project holds, and who answers questions about the data. |
-| `default_run` | no | The run opened first, as a path relative to a runs folder. |
+| Field | Required | Type | Meaning |
+|---|---|---|---|
+| `rtviewer` | yes | 1 | Manifest version. |
+| `runs` | yes | list of strings | Folders, relative to the project folder, searched recursively for run folders. |
+| `library.rtlib` | yes | string | The folder that holds the `rtlib` package which reads these runs, relative to the project folder. |
+| `formats` | no | object: format id → path | The run formats used, each with its specification document. |
+| `name` | no | string | Shown in the Project menu and used as the project key in run ids. Default: the folder name. |
+| `description`, `maintainer` | no | string | What the project holds, and who answers questions about the data. |
+| `default_run` | no | string | The run opened first, as a path relative to a runs folder. |
+
+A manifest with a missing or mistyped field is refused with the field named.
 
 ## Run folders and formats
 
-A run folder holds a `run.json` whose `format` field names its format. The viewer lists the runs whose format it reads and skips the others with a note in the server log, so it never guesses a layout. It reads one format at present:
+A run folder holds a `run.json` whose `format` field names its format. The viewer lists the runs whose format it reads and skips the others; the skipped folders and the reasons are shown in the Project menu and the server log, so the viewer never guesses a layout. It reads one format at present:
 
 | Format | Specification | Files the viewer uses |
 |---|---|---|
 | `campus_rt.rt_run/1` | `campus_rt/RUN_FORMAT.md` | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
 
-Inside the viewer a run is named `<project name>:<path below its runs folder>`, for example `campus_rt:campus_pku/v04_example/t12_dry`.
+Inside the viewer a run is named `<project key>:<path below its runs folder>`, for example `campus_rt:campus_pku/v04_example/t12_dry`. The project key is the manifest `name` made safe for URLs; when a project of that name is already open, the key gets a suffix derived from the folder path, so it stays the same across sessions. Two runs folders of one project that hold the same relative run path cannot both be listed; the second is skipped with the reason.
+
+What the viewer checks, and relies on, in a `campus_rt.rt_run/1` run:
+
+- `run.json` has `frequency_hz`, and every pass sidecar (`raw/<bs>_pass<k>.json`) has the same carrier.
+- Station names and link ids are unique, every link names an existing station, positions and orientations are three numbers.
+- The rows of `raw/<bs>_pass<k>` follow the order of that station's links in `links.json`, and the sidecar's `rx_positions` lists their positions; a station whose rows are not at their links' positions is refused.
+- A packed pass records `pack.format` in its sidecar, and only pack format 1 is read.
+- `H.npy`, if present, has one row per link in increasing link id, shape [links, RBGs, ports]; a file of another shape is ignored with a note.
+- Links of a walk carry `traj` (the walk) and `step` (their order in it).
+
+## The rtlib interface
+
+The physics belongs to the project. The viewer imports the project's own rtlib under a private module name, so a project keeps the rtlib its runs were written for and two projects pinned to different rtlib versions can be open side by side. Imports inside rtlib must therefore be relative (`from .devices import ArraySpec`). The viewer uses:
+
+| Module | What | Used for |
+|---|---|---|
+| `devices` | `ArraySpec(num_rows, num_cols, vertical_spacing, horizontal_spacing, pattern, polarization)` with `from_dict`, `to_dict`, `element()`, `num_slants` | antennas of the run and of the settings |
+| `rawpaths` | `RawPaths.load(stem)` returning `a [n, R, T, p]`, `tau`, `k_t`, `k_r`, `doppler`, `types`, `valid`, `meta`, `objects`, `vtx_idx`, `vtx`, `num_rx`; the constructor `RawPaths(a, tau, k_t, k_r, doppler, types, valid, meta)` | reading the passes; the omni metrics of a selection |
+| `synth` | `port_weights(traced, traced_orientation, real, real_orientations, k, direction)`, `element_positions(array, orientation, frequency_hz)`, `synthesize(...)` | per-path antenna terms, array phases, and the tests' reference |
+| `metrics` | `propagation_metrics(raw)`, `panel_metrics(H)`, `snr_db(power_db, p_tot_dbm, noise_dbm_hz, nf_db, iot_db, bw_hz)` | the metrics of the page |
+
+A project whose rtlib lacks one of these is refused when it is opened. The page shows the rtlib path, `__version__` and git commit of every run.
+
+The private module name isolates rtlib only. Its dependencies are those of the viewer's Python environment and are shared by all open projects: sionna-rt, mitsuba, drjit, torch and numpy (their versions are shown with the rtlib). campus_rt's `metrics.panel_metrics` also needs `eiwmac/csi_fb.py` from the eiw_mac code (`$EIW_CODE`, or `code/` next to campus_rt) and CUDA; without them the viewer shows the other metrics and warns that eType II loss and participation ratio are unavailable.
+
+## Trust
+
+Opening a project imports its rtlib, which runs with the permissions of the viewer. The viewer therefore opens projects only on request of its own page on this computer or of its command line, and from the page only those whose rtlib lies inside the project folder; a project whose `library.rtlib` points elsewhere must be given with `server.py --project <folder>`. Open only folders you trust.
 
 ## Versions
-
-The physics belongs to the project. The viewer imports each project's own rtlib under a private module name and takes from it the path decoding (`RawPaths.load`), the antenna and array terms (`rtlib.synth`) and the metrics (`rtlib.metrics`). A project therefore keeps the rtlib its runs were written for, two projects pinned to different rtlib versions can be open side by side, and the page shows the rtlib path, `__version__` and git commit of every run.
 
 Producers keep three rules.
 
 1. A change in what a file means or how it is laid out gets a new format id (`campus_rt.rt_run/2`) and its own specification document. Old runs keep their id, so their meaning stays fixed.
-2. An encoding that `RawPaths.load` decodes to the same arrays, such as pack format 1 for diffuse passes, keeps the format id and is recorded in the pass metadata (`pack`). The viewer's provenance check reads that record to set its tolerance.
+2. An encoding that `RawPaths.load` decodes to the same arrays, such as pack format 1 for diffuse passes, keeps the format id and is recorded in the pass metadata (`pack`). The viewer reads only the pack formats it knows, and its provenance check reads that record to set its tolerance.
 3. The manifest version changes only if the manifest fields change incompatibly.
 
 ## Working together
 
-- **Show new data.** Write the run folders under a runs folder of the project. The viewer rescans when the page reloads its run list (`/api/runs`). A new project is opened from the page (Project, +, then the folder path) or with `server.py --project <folder>`.
+- **Show new data.** Write the run folders under a runs folder of the project. The viewer rescans when the page reloads its run list (`/api/runs`); a run whose files changed is read again, and a removed run disappears. A new project is opened from the page (Project, +, then the folder path) or with `server.py --project <folder>`, and closed from the same menu.
 - **Point someone at a view.** Share the page address, which carries the run, the link and the reference run: `http://localhost:8765/?run=campus_rt:campus_pku/v04_example/t12_dry&link=101&ref=campus_rt:campus_pku/v04_example/t12_live`.
 - **Use the numbers in a script.** Request `POST /api/link` (see README.md) and read the JSON, or export JSON or CSV from the page.
 - **Ask.** Questions about the data go to the project's `maintainer`, and questions about the viewer to this repository's README.

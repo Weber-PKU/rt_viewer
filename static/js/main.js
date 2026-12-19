@@ -360,7 +360,7 @@ function buildParams() {
     prow('Element', selectEl([['tr38901', '38.901 sector'], ['iso', 'isotropic'], ['dipole', 'short dipole'], ['hw_dipole', 'half-wave dipole']], v(s.bs, 'pattern', panel.pattern), x => { s.bs.pattern = x === panel.pattern ? null : x; changed(); })),
     prow('Polarisation', pillsEl([['V', 'V'], ['H', 'H'], ['VH', 'VH'], ['cross', '±45']], v(s.bs, 'polarization', panel.polarization), x => { s.bs.polarization = x === panel.polarization ? null : x; changed(); })),
     h('div', { class: 'trow' }, 'Override orientation', toggle(!!bsOrt(), on => {
-      s.bs.orientation_deg = on ? st.orientation.map(r => +(r * 180 / Math.PI).toFixed(2)) : null; drawOrt(); changed();
+      s.bs.orientation_deg = on ? st.orientation.map(r => r * 180 / Math.PI) : null; drawOrt(); changed();   // exact angles: the diffuse pass stays valid until a slider moves
     })), ortBox,
   ], false);
   drawOrt();
@@ -962,8 +962,8 @@ function drawChart(id, plot, sub, big = false) {
   const mhz = A.resolved.freqs_prb_hz.map(f => f / 1e6);
   const shared = (fn) => { const ds = R.map(([, r]) => fn(r)); let mx = -Infinity; for (const d of ds) if (d) for (const v of d.data) if (isFinite(v) && v > mx) mx = v; return [ds, mx]; };
   const pair = R.length > 1;
-  const cmpOpt = (i, o) => pair ? { ...o, cbar: i === R.length - 1, ylabel: i === 0 ? o.ylabel : '', ml: i === 0 ? 42 : 24, yticks: i === 0 ? o.yticks : [] } : o;
-  const tag = (cv, k) => { if (R.length > 1) { const s = h('span', { class: 'ab', style: { left: (cv.offsetLeft + 38) + 'px' } }, k); plot.append(s); } };
+  const cmpOpt = (i, o) => pair ? { ...o, title: R[i][0] === 'Ref' ? 'Reference' : 'Current', cbar: i === R.length - 1, ylabel: i === 0 ? o.ylabel : '', ml: i === 0 ? 42 : 24, yticks: i === 0 ? o.yticks : [] } : o;
+  const tag = () => {};                                       // run labels are drawn by the heatmap itself (title)
   plot.querySelectorAll('.ab').forEach(e => e.remove());
   if (id === 'ant') {
     const [ds, mx] = shared(r => antennaGrid(r, S.view.ant));

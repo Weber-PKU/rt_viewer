@@ -42,8 +42,8 @@ const fmtTick = v => { const a = Math.abs(v); const s = a >= 1000 ? v.toFixed(0)
 export function heatmap(canvas, d, o = {}) {
   const { ctx, w, h } = setup(canvas);
   const cb = o.cbar !== false ? 34 : 0;
-  const ml = o.ml ?? 42;
-  const box = { x: ml, y: 6, w: w - ml - 8 - cb, h: h - 6 - 26 };
+  const ml = o.ml ?? 42, top = o.title ? 17 : 6;
+  const box = { x: ml, y: top, w: w - ml - 8 - cb, h: h - top - 26 };
   if (box.w < 10 || box.h < 10) return;
   const { rows, cols } = d;
   let vmin = o.vmin, vmax = o.vmax;
@@ -61,6 +61,12 @@ export function heatmap(canvas, d, o = {}) {
     const k = (rr * cols + c) * 4; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = isFinite(v) ? 255 : 0;
   }
   octx.putImageData(img, 0, 0);
+  if (o.title) {                                        // run label above the plot (comparison)
+    ctx.font = `500 9px ${SANS}`; ctx.fillStyle = INK2; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px';
+    ctx.fillText(o.title.toUpperCase(), box.x + box.w / 2, box.y - 5);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  }
   ctx.imageSmoothingEnabled = !!o.smooth;
   ctx.drawImage(off, box.x, box.y, box.w, box.h);
   const xr = o.x || [0, cols], yr = o.y || [0, rows];

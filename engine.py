@@ -15,7 +15,9 @@ time instants, because synthesize would hold a [paths x times x frequencies] arr
 Path classes (mutually exclusive, so their power shares add up to one):
     diffuse      at least one diffuse interaction
     diffraction  at least one diffraction and no diffuse interaction
-    specular     only specular reflections (refraction, off in every run so far, would also count here)
+    specular     only specular reflections and refractions (refraction occurs only in the transmission pass of
+                 campus_rt.rt_run/2 runs, raw/<bs>_pass3; its paths fall in this class or, with a diffraction,
+                 in the next)
     los          no interaction
 
 Selections. `filters` (mechanism, interaction count, material) give the selected paths. With
@@ -319,7 +321,7 @@ class Run:
         return None if H is None else H[self.h_index[link_id]]
 
     def passes(self, bs):
-        return [k for k in (1, 2) if (self.path / "raw" / f"{bs}_pass{k}.npz").exists()]
+        return [k for k in (1, 2, 3) if (self.path / "raw" / f"{bs}_pass{k}.npz").exists()]
 
     def system(self):
         s = self.info.get("system") or {}

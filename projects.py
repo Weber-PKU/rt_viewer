@@ -26,7 +26,8 @@ from pathlib import Path
 
 MANIFEST = ".rtviewer"
 MANIFEST_VERSION = 1
-SUPPORTED_FORMATS = {"campus_rt.rt_run/1"}           # run formats this viewer reads (engine.Run)
+SUPPORTED_FORMATS = {"campus_rt.rt_run/1", "campus_rt.rt_run/2"}   # run formats this viewer reads (engine.Run); /2 adds
+                                                                    # the transmission pass raw/<bs>_pass3
 RECENT = Path.home() / ".rtviewer" / "recent.json"
 # What the viewer takes from a project's rtlib (PROJECT_FORMAT.md, "The rtlib interface")
 REQUIRED = {"devices": ["ArraySpec"], "rawpaths": ["RawPaths"],

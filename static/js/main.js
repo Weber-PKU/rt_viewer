@@ -395,7 +395,7 @@ function renderRunCard(d) {
   const rows = [
     ['Scene', `${sc.version ?? '—'} · ${sc.detail ?? '—'} · ${sc.rt_dir || 'rt'}${sc.clutter ? ' · clutter' : ''}`],
     ['Materials', `library v${i.library_version ?? '—'} · overrides: ${ov}`],
-    ['Pass 1', pass(i.pass1, 1)], ['Pass 2', pass(i.pass2, 2)],
+    ['Pass 1', pass(i.pass1, 1)], ['Pass 2', pass(i.pass2, 2)], ...(i.pass3 ? [['Pass 3 (transmission)', pass(i.pass3, 3)]] : []),
     ['Sionna RT', `${i.sionna_rt || '—'}${ver.mitsuba ? ' · mitsuba ' + ver.mitsuba : ''}${ver.drjit ? ' · drjit ' + ver.drjit : ''}`],
     ['rtlib', `${lib.path || '—'}${lib.version ? ' · ' + lib.version : ''}${lib.commit ? ' · ' + lib.commit : ''}${env['sionna-rt'] ? ' · here sionna-rt ' + env['sionna-rt'] : ''}`],
     ['Code', i.code_version || '—'],

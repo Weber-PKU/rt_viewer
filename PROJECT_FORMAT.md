@@ -37,6 +37,7 @@ A run folder holds a `run.json` whose `format` field names its format. The viewe
 
 | Format | Specification | Files the viewer uses |
 |---|---|---|
+| `campus_rt.rt_run/2` | `campus_rt/RUN_FORMAT_2.md` | as `/1`, plus the transmission pass `raw/<bs>_pass3.npz/.json` (V/H ports, read like the first pass) |
 | `campus_rt.rt_run/1` | `campus_rt/RUN_FORMAT.md` | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
 
 Inside the viewer a run is named `<project key>:<path below its runs folder>`, for example `campus_rt:campus_pku/v04_example/t12_dry`. The project key is the manifest `name` made safe for URLs; when a project of that name is already open, the key gets a suffix derived from the folder path, so it stays the same across sessions. Two runs folders of one project that hold the same relative run path cannot both be listed; the second is skipped with the reason.

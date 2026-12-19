@@ -83,7 +83,7 @@
       <div class="ov ov-bl glass-card">
         <div class="srow"><span class="label">Clip</span><input type="range" id="clipZ" min="2" max="60" step="1" value="14"><span class="mono val" id="clipZv">14 m</span></div>
         <div class="srow"><span class="label">Opacity</span><input type="range" id="opac" min="0.05" max="1" step="0.05" value="0.85"><span class="mono val" id="opacv">0.85</span></div>
-        <div class="srow" title="Opacity of the rays: the strongest gets the upper value, the weakest drawn gets the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.15"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="1"></div><span class="mono val" id="rayOpv">0.15–1.00</span></div>
+        <div class="srow" title="Opacity of the rays: the strongest gets the upper value, the weakest drawn gets the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.25"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.8"></div><span class="mono val" id="rayOpv">0.25–0.80</span></div>
       </div>
       <div class="ov ov-br" id="legend"></div>
       <div class="ov ov-warn" id="warnBox" hidden></div>
@@ -118,11 +118,11 @@
       <div id="metrics" class="card-body"></div>
     </section>
     <section class="card" id="pathCard">
-      <div class="card-head"><span class="label">Paths</span><span class="head-val" id="pathHead"></span></div>
+      <div class="card-head"><span class="label">Paths</span><button class="btn-text sm" id="resetPaths" title="Back to the default path selection and drawing">Reset</button></div>
       <div id="paths" class="card-body"></div>
     </section>
     <section class="card" id="contribCard">
-      <div class="card-head"><span class="label">Contribution</span><div class="pills sm" id="basis"></div></div>
+      <div class="card-head"><span class="label">Contribution</span><div class="pills sm" id="basis"></div><button class="btn-text sm" id="resetContrib" title="Include every mechanism, interaction count and material again">Reset</button></div>
       <div id="contrib" class="card-body"></div>
     </section>
     <section class="card" id="detailCard" hidden>

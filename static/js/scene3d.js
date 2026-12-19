@@ -43,7 +43,7 @@ export class SceneView {
     this.raycaster.params.Points = { threshold: 1 };
     this.labels = [];
     this.pathData = { A: null, B: null };
-    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.15, 1] };
+    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.25, 0.8], thickness: 1 };
     new ResizeObserver(() => this.resize()).observe(el);
     this._pointer();
     this.resize();
@@ -251,32 +251,40 @@ export class SceneView {
     if (!r) return;
     const rays = r.paths.rays;
     const relMin = Math.min(-10, r.settings.draw.rel_db ?? -40);
-    const [oLo, oHi] = this.opts.rayOpacity || [0.15, 1];
-    const NB = 10;                                                       // power levels: width and opacity per level
+    const [oLo, oHi] = this.opts.rayOpacity || [0.25, 0.8];
+    const th = this.opts.thickness || 1;
+    const NB = 10;                                                       // opacity levels by power relative to the strongest
     const level = rel => Math.max(0, Math.min(NB - 1, Math.floor((1 - Math.min(1, Math.max(0, rel / relMin))) * NB)));
-    const width = k => this.opts.widthByPower ? 1.0 + 3.0 * k / (NB - 1) : 1.8;
     const alpha = k => oLo + (oHi - oLo) * k / (NB - 1);
-    const bins = Array.from({ length: NB }, () => ({ pos: [], col: [], seg: [] }));
+    // Width by power: the drawn rays share a total of W_MEAN px per ray in proportion to their power, between W_MIN and
+    // W_MAX, so that many rays of similar power stay thin and only the dominant ones get thick.
+    const W_MEAN = 1.3, W_MIN = 0.6, W_MAX = 5.0;
+    const pw = rays.map(r => Math.pow(10, (r.rel_db ?? relMin) / 10));
+    const ptot = pw.reduce((a, b) => a + b, 0) || 1;
+    const width = i => th * (this.opts.widthByPower ? Math.min(W_MAX, Math.max(W_MIN, W_MEAN * rays.length * pw[i] / ptot)) : 1.6);
+    const bins = new Map();                                              // (width step, opacity level) -> segments
     for (let i = rays.length - 1; i >= 0; i--) {                       // weakest first, strongest drawn last
       const ray = rays[i];
-      const b = bins[level(ray.rel_db ?? relMin)];
+      const k = level(ray.rel_db ?? relMin), wq = Math.round(width(i) * 4) / 4;
+      const key = wq + '|' + k;
+      if (!bins.has(key)) bins.set(key, { w: wq, k, pos: [], col: [], seg: [] });
+      const b = bins.get(key);
       const c = this._color(ray, relMin).map(v => v / 255);
       const p = ray.pts;
-      for (let k = 0; k + 5 < p.length; k += 3) {
-        b.pos.push(p[k], p[k + 1], p[k + 2], p[k + 3], p[k + 4], p[k + 5]);
+      for (let q = 0; q + 5 < p.length; q += 3) {
+        b.pos.push(p[q], p[q + 1], p[q + 2], p[q + 3], p[q + 4], p[q + 5]);
         b.col.push(...c, ...c); b.seg.push(i);
       }
     }
     const w = this.el.clientWidth, h = this.el.clientHeight;
-    bins.forEach((b, k) => {
-      if (!b.pos.length) return;
+    for (const b of [...bins.values()].sort((x, y) => x.k - y.k || x.w - y.w)) {
       const geo = new LineSegmentsGeometry(); geo.setPositions(b.pos); geo.setColors(b.col);
-      const mat = new LineMaterial({ linewidth: width(k), vertexColors: true, worldUnits: false, transparent: true,
-        opacity: alpha(k), depthTest: true, depthWrite: alpha(k) > 0.98 });
+      const mat = new LineMaterial({ linewidth: Math.max(0.3, b.w), vertexColors: true, worldUnits: false, transparent: true,
+        opacity: alpha(b.k), depthTest: true, depthWrite: alpha(b.k) > 0.98 });
       mat.resolution.set(w, h);
-      const ls = new LineSegments2(geo, mat); ls.userData = { seg: b.seg, which }; ls.renderOrder = 5 + k;
+      const ls = new LineSegments2(geo, mat); ls.userData = { seg: b.seg, which }; ls.renderOrder = 5 + b.k;
       g.add(ls);
-    });
+    }
     // diffuse scatter points, in the same power levels
     if (r.settings.draw.diffuse_points && r._scatter && r._scatter.n) {
       const n = r._scatter.n, pos = r._scatter.pos, rel = r._scatter.rel;

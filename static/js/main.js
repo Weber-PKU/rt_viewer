@@ -9,7 +9,7 @@ const S = {
   runs: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
   settings: null, defaults: null,
   resp: { A: null, B: null },
-  view: { beamO: 4, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
+  view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, pinned: null, walkStep: null,
 };
@@ -98,6 +98,14 @@ async function init() {
   $('nextLink').onclick = () => stepLink(1);
   $('play').onclick = togglePlay;
   $('unpin').onclick = () => { S.pinned = null; scene.highlight(null); renderDetail(); };
+  $('resetPaths').onclick = () => {                      // selection and drawing back to the defaults
+    S.settings.filters = clone(S.defaults.filters); S.settings.draw = clone(S.defaults.draw);
+    S.view.colorBy = 'class'; S.view.widthByPower = true; S.view.thickness = 1;
+    scene.setOpts({ colorBy: 'class', widthByPower: true, thickness: 1 }); refresh();
+  };
+  $('resetContrib').onclick = () => {                    // every mechanism, interaction count and material included again
+    S.settings.filters = { ...clone(S.defaults.filters), prune_channel: S.settings.filters.prune_channel }; refresh();
+  };
   $('resetParams').onclick = () => {                     // parameter values only: path selection, open groups and scroll stay
     for (const k of PARAM_KEYS) S.settings[k] = clone(S.defaults[k]);
     buildParams(); refresh();
@@ -506,7 +514,6 @@ function renderAll() {
   if (S.resp.B && S.resp.B.diffuse_excluded) w.push({ text: 'Reference: diffuse pass left out of the panel channel.' });
   if (S.ref) renderRefChip();
   showWarn(w.filter(x => x.kind !== 'span'));
-  $('pathHead').textContent = `${fmtInt(A.paths.n_drawn)} drawn`;
 }
 
 function showWarn(ws) {
@@ -603,7 +610,8 @@ function renderPaths() {
     prow('Strongest', nI, nV), prow('Threshold', tI, tV),
     prow('Colour', pillsEl([['class', 'Mechanism'], ['power', 'Power']], S.view.colorBy, x => { S.view.colorBy = x; scene.setOpts({ colorBy: x }); renderLegend(); })),
     prow('Diffuse as', pillsEl([['rays', 'Rays'], ['points', 'Points']], d.diffuse_points ? 'points' : 'rays', x => { d.diffuse_points = x === 'points'; refresh(); })),
-    h('div', { class: 'trow' }, 'Width by power', toggle(S.view.widthByPower, x => { S.view.widthByPower = x; scene.setOpts({ widthByPower: x }); })),
+    h('div', { class: 'trow', title: 'Widths share a total that grows with the number of drawn rays, by power, between a lower and an upper limit' }, 'Width by power', toggle(S.view.widthByPower, x => { S.view.widthByPower = x; scene.setOpts({ widthByPower: x }); })),
+    prow('Thickness', ...slider({ min: 0.3, max: 3, step: 0.1, value: S.view.thickness, fmt: x => fmt(x, 1, '×'), onInput: x => { S.view.thickness = x; scene.setOpts({ thickness: x }); } })),
     h('div', { class: 'trow', title: 'Apply the strongest-N and threshold rule to the channel and metrics as well' }, 'Prune the channel too', toggle(!!f.prune_channel, x => { f.prune_channel = x; refresh(); })));
   const p = A.paths;
   box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} drawn of ${fmtInt(p.n_drawable)} with stored points (${fmtInt(p.n_selected)} selected); diffuse points are stored for the strongest paths of each link only.`));

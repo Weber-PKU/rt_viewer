@@ -129,7 +129,7 @@ async function init() {
   if (cmp && S.runs.some(r => r.id === cmp)) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);
     S.ref = { run: cmp, settings: clone(S.defaults), link: S.linkId, follow: true, name: d.summary.name };
-    S.det.B = d; S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'side';
+    S.det.B = d; S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'off';
     renderRefChip(); applyCompare(); refresh();
   }
 }
@@ -143,7 +143,6 @@ async function runDetails(id) {
 function saveRef() {
   S.ref = { run: S.runA, settings: clone(S.settings), link: S.linkId, follow: true, name: S.det.A.summary.name };
   S.det.B = S.det.A;
-  if (S.cmp === 'off') S.cmp = 'side';
   renderRefChip(); applyCompare(); refresh();
 }
 function clearRef() { S.ref = null; S.det.B = null; S.cmp = 'off'; renderRefChip(); applyCompare(); }
@@ -201,19 +200,20 @@ async function loadRun(id, keepLink) {
   selectLink(S.linkId, true);
 }
 
+// With a reference the channel views and metrics always compare; Off / Side by side / Split acts on the 3D scene only.
 function applyCompare() {
   if (S.runA) updateUrl();
   const on = S.cmp !== 'off' && !!S.ref;
   scene.setCompare(on ? S.cmp : 'off');
   $('splitHandle').hidden = !(on && S.cmp === 'split');
-  $('charts').classList.toggle('cmp', !!on); $('centre').classList.toggle('cmp', !!on);
+  $('charts').classList.toggle('cmp', !!S.ref); $('centre').classList.toggle('cmp', !!S.ref);
   $('tagA').hidden = $('tagB').hidden = !on;
   if (on) {
     $('tagA').textContent = 'Ref · ' + S.ref.name + (S.ref.follow ? '' : ' · link ' + S.ref.link); $('tagB').textContent = 'Current · ' + S.det.A.summary.name;
     const r = $('scene').getBoundingClientRect();
     $('splitHandle').style.left = (S.cmp === 'split' ? scene.split * r.width : r.width / 2) + 'px';
   }
-  if (!on) { S.resp.B = null; scene.setPaths('B', null); }
+  if (!S.ref) { S.resp.B = null; scene.setPaths('B', null); }
   else if (!S.resp.B) refresh();
   renderAll();
 }
@@ -468,7 +468,7 @@ async function doRefresh() {
     .then(r => r.json());
   try {
     const rl = refLink();
-    const wantB = S.ref && S.cmp !== 'off' && S.det.B && S.det.B.links.some(l => l.id === rl);
+    const wantB = S.ref && S.det.B && S.det.B.links.some(l => l.id === rl);
     const postRef = () => { const rs = S.ref.settings, rw = S.det.B.walks.find(w => w.links.includes(rl));
       const st = rw ? { ...rs, time: { ...rs.time, span_ms: 0 }, tau_ref_link: rw.links[0] } : rs;
       return fetch('/api/link', { method: 'POST', body: JSON.stringify({ run: S.ref.run, link: rl, settings: st }), signal: ctrl.signal, headers: { 'Content-Type': 'application/json' } }).then(r => r.json()); };
@@ -476,7 +476,7 @@ async function doRefresh() {
     if (my !== reqNo) return;
     if (a.error) throw new Error(a.error);
     S.resp.A = prep(a); S.resp.B = b && !b.error ? prep(b) : null;
-    S.missingB = S.ref && S.cmp !== 'off' && !wantB;
+    S.missingB = S.ref && !wantB;
     const T = a.resolved.times_s.length;
     if (S.frame >= T) S.frame = 0;
     const l = currentLink();

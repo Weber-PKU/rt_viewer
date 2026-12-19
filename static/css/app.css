@@ -251,12 +251,6 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 .chart .card-head .ctl { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .chart .card-head .select.sm { padding: 1px 20px 1px 8px; font-size: 10.5px; max-width: 150px; }
 .chart .sub-title { padding: 0 10px; font-size: 10px; color: var(--ink-3); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.legend-row { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 2px 10px 0; font-size: 10px; color: var(--ink-2); }
-.legend-row label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
-.legend-row label.off { color: var(--ink-3); }
-.legend-row .ln { width: 12px; height: 2px; border-radius: 1px; }
-.legend-row .ln.dash { height: 0; border-top: 2px dashed; }
-.legend-row input.ck { width: 11px; height: 11px; }
 .chart .plot { flex: 1; min-height: 0; position: relative; display: flex; gap: 4px; padding: 0 4px 2px; }
 .chart .plot canvas { flex: 1; min-width: 0; width: 100%; height: 100%; display: block; }
 .chart .ab { position: absolute; top: 2px; font-size: 9px; letter-spacing: 0.12em; color: var(--ink-3); }

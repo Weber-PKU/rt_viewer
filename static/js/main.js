@@ -9,7 +9,6 @@ const S = {
   runs: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
   settings: null, defaults: null,
   resp: { A: null, B: null },
-  show: { total: true, los: true, specular: true, diffraction: true, diffuse: true, Ref: true, Current: true },
   view: { beamO: 4, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, pinned: null, walkStep: null,
@@ -841,23 +840,10 @@ function buildCharts() {
     const ctl = h('div', { class: 'ctl' }, c.ctl ? c.ctl() : null, exp);
     const sub = h('div', { class: 'sub-title' });
     const plot = h('div', { class: 'plot' });
-    const leg = h('div', { class: 'legend-row' });
-    const card = h('section', { class: 'card chart hm', 'data-id': c.id }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, c.title), ctl), sub, leg, plot);
+    const card = h('section', { class: 'card chart hm', 'data-id': c.id }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, c.title), ctl), sub, plot);
     exp.onclick = () => openModal(c);
     box.append(card);
-    chartEls[c.id] = { card, sub, plot, leg };
-  }
-}
-
-// a row of check boxes that show or hide the curves of the line charts (display only; the selection stays as it is)
-function legendRow(id, items) {
-  const leg = chartEls[id] && chartEls[id].leg; if (!leg) return;
-  leg.innerHTML = '';
-  leg.hidden = !items.length;
-  for (const [key, label, color, dashed] of items) {
-    const sw = h('i', { class: 'ln' + (dashed ? ' dash' : ''), style: { background: dashed ? 'none' : color, borderColor: color } });
-    const lab = h('label', { class: S.show[key] ? '' : 'off', title: `show or hide ${label}` }, check(S.show[key], v => { S.show[key] = v; renderCharts(); }), sw, label);
-    leg.append(lab);
+    chartEls[c.id] = { card, sub, plot };
   }
 }
 
@@ -963,10 +949,10 @@ function spectrumSeries(r, key, dash, rawOnly = false) {
   CLASSES.forEach((c, ci) => {
     const y = new Float32Array(nb); let any = false;
     for (let i = 0; i < nb; i++) { const v = arr[ci * nb + i]; tot[i] += v; y[i] = v > 0 ? db10(v) : -Infinity; if (v > 0) any = true; }
-    if (any && S.show[c]) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c] + (dash ? ' ref' : ''), dash: dash ? [4, 3] : null, width: 1.4 });
+    if (any) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c] + (dash ? ' ref' : ''), dash: dash ? [4, 3] : null, width: 1.4 });
   });
   const ty = Float32Array.from(tot, v => v > 0 ? db10(v) : -Infinity);
-  if (S.show.total) out.unshift(dash ? { y: ty, x0, dx, color: '#191919', dash: [4, 3], width: 1, name: 'total ref' } : { y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
+  out.unshift(dash ? { y: ty, x0, dx, color: '#191919', dash: [4, 3], width: 1, name: 'total ref' } : { y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
   let mx = -Infinity; for (const v of ty) if (isFinite(v) && v > mx) mx = v;
   return { series: out, x: [x0, x0 + nb * dx], label: sp.label, max: mx };
 }
@@ -1026,15 +1012,13 @@ function drawChart(id, plot, sub, big = false) {
     per.forEach((s, i) => lines(cvs[i], s.series, { x: xr, ylim, xlabel: label, ylabel: i === 0 ? 'dB' : '', ml: i === 0 ? 42 : 30, vlines: vl,
       title: R.length > 1 ? (R[i][0] === 'Ref' ? 'Reference' : 'Current') : null,
       xname: id === 'pdp' ? 'τ' : id === 'dop' ? 'f' : 'angle', xunit: id === 'pdp' ? 'ns' : id === 'dop' ? 'Hz' : '°' }));
-    legendRow(id, [['total', 'total', '#191919'], ...CLASSES.map(c => [c, CLASS_SHORT[c], CLASS_COLOR[c]])]);
   } else if (id === 'ser' && S.walk) {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series, n = S.walk.links.length, nz = S.settings.noise;
     const bw = (S.settings.freq.num_prb || S.det.A.system.num_prb) * 12 * (S.settings.freq.scs_khz ? S.settings.freq.scs_khz * 1e3 : S.det.A.system.scs_hz);
     const val = (l, k) => { const m = l.stored || {}; if (k === 'snr_db') return m.panel_power_db == null ? NaN : nz.p_tot_dbm + m.panel_power_db + 10 * Math.log10(32) - (nz.noise_dbm_hz + nz.nf_db + nz.iot_db + 10 * Math.log10(bw)); return m[k] ?? NaN; };
     const xs = Array.from({ length: n }, (_, i) => walkDist(i));
-    legendRow(id, R.length > 1 ? [['Ref', 'reference', '#191919', true], ['Current', 'current', '#6a4ce2']] : []);
-    const series = runs().filter(([k]) => R.length === 1 || S.show[k]).map(([k, r]) => { const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A; return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key) : NaN; }), color: isRef ? '#191919' : '#6a4ce2', dash: isRef ? [4, 3] : null, width: 1.6, name: k }; });
+    const series = runs().map(([k, r]) => { const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A; return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key) : NaN; }), color: isRef ? '#191919' : '#6a4ce2', dash: isRef ? [4, 3] : null, width: 1.6, name: k }; });
     let lo = Infinity, hi = -Infinity; for (const sr of series) for (const v of sr.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     sub.textContent = 'stored metrics along the walk (run settings)';
@@ -1042,13 +1026,12 @@ function drawChart(id, plot, sub, big = false) {
   } else if (id === 'ser') {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series, T = A.resolved.times_s.map(x => x * 1e3);
-    const series = R.filter(([k]) => R.length === 1 || S.show[k]).map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? '#191919' : '#6a4ce2', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k === 'Ref' ? 'reference' : 'current' }));
-    legendRow(id, R.length > 1 ? [['Ref', 'reference', '#191919', true], ['Current', 'current', '#6a4ce2']] : []);
+    const series = R.map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? '#191919' : '#6a4ce2', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k === 'Ref' ? 'reference' : 'current' }));
     const unit = { panel_power_db: 'dB', snr_db: 'dB', et2_loss_db: 'dB', spatial_pr: '' }[key];
     let lo = Infinity, hi = -Infinity; for (const s of series) for (const v of s.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     const bands = A.resolved.t_valid_s && A.resolved.t_valid_s * 1e3 < T[T.length - 1] ? [{ x0: A.resolved.t_valid_s * 1e3, x1: T[T.length - 1], color: 'rgba(246,196,143,0.25)' }] : [];
-    sub.textContent = 'per frame · RBG centres';
+    sub.textContent = `per frame · RBG centres${R.length > 1 ? ' · reference dashed' : ''}`;
     if (isFinite(lo)) lines(cv, series, { x: [T[0], Math.max(T[T.length - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'time (ms)', ylabel: unit, vlines: [{ x: t, dash: [], color: '#191919' }], bands, xname: 't', xunit: 'ms' });
     else { const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height); }
   }

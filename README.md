@@ -39,7 +39,7 @@ Comparison works against a saved reference and is off until one is saved. *Save 
 
 **Timeline** (centre). Play, playback rate (ms of channel time per second, or steps per second on a walk), and a scrubber. The frames come from one snapshot through the Doppler shift of every path, for the speed and heading set in *Motion*, which holds over about 0.25 m. The scrubber turns orange beyond that distance and the read-out warns. The current frame drives the user position, the antenna-domain, beam-domain and antenna × frequency views and the panel metrics.
 
-**Channel views** (centre). The 4 × 8 panel channel synthesised from the selected paths, element order as in Sionna (column by column, top row first). They sit in their own panel, which scrolls while the scene and the timeline stay in place. Each card has an enlarge button and a hover read-out. The line charts carry a row of check boxes that show or hide their curves (the total and each mechanism, or the reference and the current state); these change the display only, not the selection.
+**Channel views** (centre). The 4 × 8 panel channel synthesised from the selected paths, element order as in Sionna (column by column, top row first). They sit in their own panel, which scrolls while the scene and the timeline stay in place. Each card has an enlarge button and a hover read-out.
 - *Antenna domain*: magnitude or phase (relative to element 1) of the 4 × 8 panel at the centre PRB.
 - *Beam domain*: power of the 2D DFT of the panel, oversampled 1, 2, 4 or 8 times per dimension (default 4) and averaged over the PRBs.
 - *Antenna × frequency*: magnitude per element and PRB.

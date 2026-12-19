@@ -1,6 +1,7 @@
 """Data and channel engine of the RT viewer.
 
-Reads run folders of the format campus_rt.rt_run/1 (RUN_FORMAT.md) through rtlib.rawpaths.RawPaths.load and computes,
+Reads run folders of the format campus_rt.rt_run/1 (campus_rt/RUN_FORMAT.md) of the open projects (projects.py,
+PROJECT_FORMAT.md) through the project's rtlib (RawPaths.load) and computes,
 for one link and one set of viewer settings, everything the page shows: the paths split by class, depth and
 material, the power shares, the drawn rays, the channel of the real panel over frames and frequencies, and the
 metrics.
@@ -31,12 +32,15 @@ from pathlib import Path
 
 import numpy as np
 
-CAMPUS_RT = Path(__file__).resolve().parents[1]
-if str(CAMPUS_RT) not in sys.path:
-    sys.path.insert(0, str(CAMPUS_RT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import projects as P  # noqa: E402
 
-from rtlib.devices import C0, ArraySpec, wavelength  # noqa: E402
-from rtlib.rawpaths import DIFFRACTION, DIFFUSE, NONE, RawPaths  # noqa: E402
+C0 = 299792458.0
+NONE, SPECULAR, DIFFUSE, REFRACTION, DIFFRACTION = 0, 1, 2, 4, 8     # Sionna RT InteractionType (rtlib.rawpaths)
+
+
+def wavelength(frequency_hz: float) -> float:
+    return C0 / frequency_hz
 
 CLASSES = ("los", "specular", "diffraction", "diffuse")
 VALID_SPAN_M = 0.25            # Doppler frames from one snapshot hold over about this distance
@@ -127,7 +131,7 @@ class StationPass:
     meta: dict
 
     @classmethod
-    def from_raw(cls, r: RawPaths) -> "StationPass":
+    def from_raw(cls, r) -> "StationPass":
         n = r.num_rx
         cnt = r.valid.sum(1)
         off = np.concatenate([[0], np.cumsum(cnt)]).astype(np.int64)
@@ -158,9 +162,12 @@ class StationPass:
 class Run:
     """The index files of one run folder; the raw paths are loaded per station on demand (Store.raw)."""
 
-    def __init__(self, root: Path, path: Path):
+    def __init__(self, project: "P.Project", root: Path, path: Path):
         self.path = path
-        self.id = path.relative_to(root).as_posix()
+        self.project = project
+        self.lib = project.lib
+        self.rel = path.relative_to(root).as_posix()
+        self.id = f"{project.key}:{self.rel}"
         self.info = json.loads((path / "run.json").read_text(encoding="utf-8"))
         self.stations = {s["name"]: s for s in json.loads((path / "stations.json").read_text(encoding="utf-8"))}
         self.links = json.loads((path / "links.json").read_text(encoding="utf-8"))
@@ -205,26 +212,34 @@ class Run:
 
     def system(self):
         s = self.info.get("system", {})
-        return {"panel": s.get("panel", ArraySpec(4, 8, 0.5, 0.5, "tr38901", "V").to_dict()),
-                "ue": s.get("ue", ArraySpec().to_dict()), "num_prb": s.get("num_prb", 106),
+        AS = self.lib.ArraySpec
+        return {"panel": s.get("panel", AS(4, 8, 0.5, 0.5, "tr38901", "V").to_dict()),
+                "ue": s.get("ue", AS().to_dict()), "num_prb": s.get("num_prb", 106),
                 "scs_hz": s.get("scs_hz", 15e3), "rbg_size": s.get("rbg_size", 8)}
 
     def summary(self):
         i = self.info
-        return {"id": self.id, "name": i.get("name", self.path.name), "note": i.get("note", ""),
+        return {"id": self.id, "project": self.project.key, "path": self.rel, "format": i.get("format"),
+                "name": i.get("name", self.path.name), "note": i.get("note", ""),
                 "site": i.get("site"), "group": self.path.parent.name, "links": len(self.links),
                 "stations": list(self.stations), "created": i.get("created"), "sionna_rt": i.get("sionna_rt"),
                 "scene": i.get("scene"), "walk": bool(self.walks)}
 
 
-def discover(root: Path) -> dict:
-    """All run folders under root (those holding run.json and links.json)."""
+def discover(project: "P.Project") -> dict:
+    """The run folders under the project's run roots whose run.json names a format this viewer reads."""
     out = {}
-    for p in sorted(root.rglob("run.json")):
-        d = p.parent
-        if (d / "links.json").exists() and (d / "stations.json").exists():
+    for root in project.run_roots():
+        for p in sorted(root.rglob("run.json")):
+            d = p.parent
+            if not ((d / "links.json").exists() and (d / "stations.json").exists()):
+                continue
             try:
-                r = Run(root, d)
+                fmt = json.loads(p.read_text(encoding="utf-8")).get("format")
+                if fmt not in P.SUPPORTED_FORMATS:
+                    print(f"skipping {d}: format {fmt!r} not supported", flush=True)
+                    continue
+                r = Run(project, root, d)
                 out[r.id] = r
             except Exception as e:  # noqa: BLE001
                 print(f"skipping {d}: {e}", flush=True)
@@ -265,6 +280,7 @@ class LinkPaths:
     k_r: np.ndarray
     types: np.ndarray          # uint8 [P, dmax]
     objects: np.ndarray        # int32 [P, dmax] (-1 none)
+    lib: object = None         # the project's rtlib (projects.Lib)
 
     @property
     def n(self):
@@ -286,9 +302,11 @@ def _classify(types: np.ndarray) -> np.ndarray:
 class Store:
     """Caches: raw paths per (run, station, pass) bounded in bytes, link paths and antenna coefficients by count."""
 
-    def __init__(self, root: Path, cache_gb: float = 6.0):
-        self.root = Path(root)
-        self.runs = discover(self.root)
+    def __init__(self, project_dirs=(), cache_gb: float = 6.0):
+        self.projects: dict[str, P.Project] = {}
+        self.runs: dict[str, Run] = {}
+        for d in project_dirs:
+            self.open_project(d)
         self.raw_cache = LRU(cache_gb * 2 ** 30, lambda v: v.nbytes())
         self.link_cache = LRU(64)
         self.coef_cache = LRU(48)
@@ -296,11 +314,34 @@ class Store:
         self.load_lock = threading.Lock()
         self.key_locks = {}
 
-    def rescan(self):
-        new = discover(self.root)
+    def open_project(self, folder) -> "P.Project":
+        """Open a project folder (its .rtviewer manifest); reopening a folder rescans it."""
+        folder = Path(folder).resolve()
+        for pr in self.projects.values():
+            if pr.path == folder:
+                self._scan(pr)
+                return pr
+        pr = P.open_project(folder, set(self.projects))
+        self.projects[pr.key] = pr
+        self._scan(pr)
+        return pr
+
+    def close_project(self, key):
+        pr = self.projects.pop(key)
+        for rid in list(pr.runs):
+            self.runs.pop(rid, None)
+
+    def _scan(self, pr):
+        new = discover(pr)
         for k, v in new.items():
-            if k not in self.runs:
+            if k not in pr.runs:
+                pr.runs[k] = v
                 self.runs[k] = v
+        return pr
+
+    def rescan(self):
+        for pr in self.projects.values():
+            self._scan(pr)
         return self.runs
 
     def run(self, run_id) -> Run:
@@ -322,7 +363,7 @@ class Store:
             if r is None:
                 t0 = time.time()
                 self.loading[key] = t0
-                raw = RawPaths.load(run.path / "raw" / f"{bs}_pass{k}")
+                raw = run.lib.RawPaths.load(run.path / "raw" / f"{bs}_pass{k}")
                 shape = raw.a.shape
                 r = StationPass.from_raw(raw)
                 del raw
@@ -364,8 +405,8 @@ class Store:
             pp = PassPaths(k, r.a[sl], r.tau[sl].astype(np.float64), r.k_t[sl].astype(np.float64),
                            r.k_r[sl].astype(np.float64), r.doppler[sl].astype(np.float64), r.types[sl],
                            None if r.objects is None else r.objects[sl].astype(np.int32),
-                           ArraySpec.from_dict(r.meta["tx"]["ports"]), np.asarray(r.meta["tx"]["orientation"], float),
-                           ArraySpec.from_dict(r.meta["rx_ports"]), {j: v.astype(np.float64) for j, v in r.verts[i].items()})
+                           run.lib.ArraySpec.from_dict(r.meta["tx"]["ports"]), np.asarray(r.meta["tx"]["orientation"], float),
+                           run.lib.ArraySpec.from_dict(r.meta["rx_ports"]), {j: v.astype(np.float64) for j, v in r.verts[i].items()})
             parts.append(pp)
         dmax = max(p.types.shape[1] for p in parts)
         padt = lambda x, v=0: np.pad(x, [(0, 0), (0, dmax - x.shape[1])], constant_values=v)
@@ -381,7 +422,7 @@ class Store:
         lp = LinkPaths(run.id, link, run.stations[bs], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
                        matmask, np.concatenate([np.full(len(p.tau), p.k, np.int8) for p in parts]), omni,
                        np.concatenate([p.tau for p in parts]), np.concatenate([p.k_t for p in parts]),
-                       np.concatenate([p.k_r for p in parts]), types, objects)
+                       np.concatenate([p.k_r for p in parts]), types, objects, run.lib)
         return self.link_cache.put(key, lp)
 
 
@@ -422,6 +463,7 @@ class Resolved:
     times: np.ndarray
     tau_ref: float
     settings: dict
+    lib: object = None
 
 
 def resolve(run: Run, link: dict, s: dict) -> Resolved:
@@ -431,14 +473,15 @@ def resolve(run: Run, link: dict, s: dict) -> Resolved:
     for k in ("num_rows", "num_cols", "vertical_spacing", "horizontal_spacing", "pattern", "polarization"):
         if s["bs"].get(k) is not None:
             panel[k] = type(panel[k])(s["bs"][k]) if panel.get(k) is not None else s["bs"][k]
-    bs_array = ArraySpec.from_dict(panel)
+    AS = run.lib.ArraySpec
+    bs_array = AS.from_dict(panel)
     traced = np.asarray(st["orientation"], float)
     bs_ort = traced if s["bs"].get("orientation_deg") is None else np.radians(np.asarray(s["bs"]["orientation_deg"], float))
     ue = dict(sysd["ue"])
     for k in ("pattern", "polarization"):
         if s["ue"].get(k) is not None:
             ue[k] = s["ue"][k]
-    ue_elem = ArraySpec(1, 1, pattern=ue["pattern"], polarization=ue["polarization"])
+    ue_elem = AS(1, 1, pattern=ue["pattern"], polarization=ue["polarization"])
     ue_ort = np.asarray(link.get("ue_orientation", [0, 0, 0]), float)
     if s["ue"].get("orientation_deg") is not None:
         ue_ort = np.radians(np.asarray(s["ue"]["orientation_deg"], float))
@@ -456,7 +499,7 @@ def resolve(run: Run, link: dict, s: dict) -> Resolved:
         ue_pos = np.asarray(run.link[int(s["tau_ref_link"])]["position"], float)        # one reference per walk
     tau_ref = 0.0 if s["tau_ref"] == "absolute" else float(np.linalg.norm(bs_pos - ue_pos) / C0)
     return Resolved(bs_array, bs_ort, traced, ue_elem, ue_ort, np.array([v * math.cos(h), v * math.sin(h), 0.0]),
-                    prb_centres(nprb, scs), rbg_centres(nprb, scs, rbg), times, tau_ref, s)
+                    prb_centres(nprb, scs), rbg_centres(nprb, scs, rbg), times, tau_ref, s, run.lib)
 
 
 # ----------------------------------------------------------------------------------------------- channel
@@ -472,7 +515,7 @@ def diffuse_validity(pp: PassPaths, rs: Resolved):
 
 def pass_coefficients(pp: PassPaths, rs: Resolved) -> np.ndarray:
     """a_real [P, Q, S]: the path coefficient between real UE slant q and real BS slant s (rtlib.synth)."""
-    from rtlib.synth import port_weights
+    port_weights = rs.lib.synth.port_weights
     Wt = port_weights(pp.traced_tx, pp.traced_tx_ort, rs.bs_array.element(), rs.bs_ort, pp.k_t, "out")   # [P, S, T]
     Wr = port_weights(pp.traced_rx, np.zeros(3), rs.ue_elem, np.broadcast_to(rs.ue_ort, (len(pp.tau), 3)),
                       pp.k_r, "in")                                                                        # [P, Q, R]
@@ -509,7 +552,7 @@ def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, devi
     relative to tau_ref and the array phases of rtlib.synth; plus delays relative to tau_ref and Doppler [V].
     complex128 by default (the metrics and H0), complex64 with double=False."""
     import torch
-    from rtlib.synth import element_positions
+    element_positions = lp.lib.synth.element_positions
     fc = 3.5e9
     lam = wavelength(fc)
     idx = np.nonzero(sel)[0]
@@ -682,14 +725,14 @@ def counts(lp: LinkPaths, run: Run, sel):
 # ----------------------------------------------------------------------------------------------- metrics
 def omni_metrics(lp: LinkPaths, sel):
     """rtlib.metrics.propagation_metrics of the selected paths (V isotropic transmitter, as in metrics.json)."""
-    from rtlib.metrics import propagation_metrics
+    propagation_metrics = lp.lib.metrics.propagation_metrics
     if not sel.any():
         return None
     idx = np.nonzero(sel)[0]
     R = max(p.a.shape[1] for p in lp.passes)
     A = np.concatenate([np.pad(p.a[:, :, :1], [(0, 0), (0, R - p.a.shape[1]), (0, 0)]) for p in lp.passes])[idx]
     a = np.moveaxis(A, 0, -1)[None]                                                       # [1, R, 1, V]
-    raw = RawPaths(a, lp.tau[idx][None].astype(np.float32), lp.k_t[idx][None].astype(np.float32),
+    raw = lp.lib.RawPaths(a, lp.tau[idx][None].astype(np.float32), lp.k_t[idx][None].astype(np.float32),
                    lp.k_r[idx][None].astype(np.float32), np.zeros((1, len(idx)), np.float32), lp.types[idx][None],
                    np.ones((1, len(idx)), bool), {})
     m = propagation_metrics(raw)
@@ -700,7 +743,7 @@ def panel_series(H_rbg, rs: Resolved, port, noise: dict):
     """Panel power, eType II loss, participation ratio (rtlib.metrics.panel_metrics) and SNR (rtlib.metrics.snr_db)
     per frame, for one UE slant and BS slant of the panel; eType II and PR need the 4 x 8 panel."""
     import torch
-    from rtlib.metrics import panel_metrics, snr_db
+    panel_metrics, snr_db = rs.lib.metrics.panel_metrics, rs.lib.metrics.snr_db
     arr = rs.bs_array
     M = arr.num_rows * arr.num_cols
     Q, S = rs.ue_elem.num_slants, arr.num_slants

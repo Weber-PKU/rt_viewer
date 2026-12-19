@@ -133,10 +133,14 @@ async function init() {
   window.addEventListener('resize', debounce(() => renderCharts(), 120));
 
   const r = await get('/api/runs');
-  S.runs = r.runs;
+  S.runs = r.runs; S.projects = r.projects;
+  setupProjects();
   const url = new URLSearchParams(location.search);
-  const first = url.get('run') || (S.runs.find(x => x.id.includes('v04_example/t12_dry')) || S.runs[0] || {}).id;
+  const defRun = p => p && p.default_run && S.runs.find(x => x.project === p.key && x.path === p.default_run);
+  const first = (url.get('run') && S.runs.some(x => x.id === url.get('run')) ? url.get('run') : null)
+    || (defRun(S.projects[0]) || S.runs[0] || {}).id;
   fillRunSelects(first);
+  if (!first) showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]);
   if (first) await loadRun(first, url.get('link') ? +url.get('link') : null);
   const cmp = url.get('ref') || url.get('cmp');
   if (cmp && S.runs.some(r => r.id === cmp)) {                 // a reference given in the address: that run, run settings
@@ -179,11 +183,50 @@ function renderRefChip() {
   $('refDiff').textContent = d.length ? 'differs: ' + d.join(', ') : 'same as current';
 }
 
+// ------------------------------------------------------------------------------------------- projects
+function setupProjects() {
+  const sel = $('projSel');
+  const fill = () => {
+    sel.innerHTML = '';
+    for (const p of S.projects) sel.append(h('option', { value: p.key, title: p.path }, `${p.name} · ${p.runs} runs`));
+    const cur = S.runs.find(r => r.id === S.runA);
+    if (cur) sel.value = cur.project;
+  };
+  S.fillProjects = fill; fill();
+  sel.onchange = () => { const p = S.projects.find(x => x.key === sel.value); const r = S.runs.find(x => x.project === p.key && x.path === p.default_run) || S.runs.find(x => x.project === p.key); if (r) { fillRunSelects(r.id); loadRun(r.id, S.linkId); } };
+  const pop = $('projPop');
+  $('projOpenBtn').onclick = async () => {
+    pop.hidden = !pop.hidden; if (pop.hidden) return;
+    $('projMsg').textContent = ''; $('projPath').focus();
+    const pr = await get('/api/projects');
+    const box = $('projRecent'); box.innerHTML = '';
+    const open = new Set(pr.open.map(p => p.path));
+    for (const path of pr.recent.filter(p => !open.has(p))) { const row = h('div', { class: 'recent', title: 'open' }, h('span', {}, path), h('span', {}, 'recent')); row.onclick = () => { $('projPath').value = path; openProject(); }; box.append(row); }
+    for (const p of pr.open) box.append(h('div', { class: 'recent', title: p.path }, h('span', {}, p.path), h('span', {}, 'open')));
+  };
+  $('projGo').onclick = openProject;
+  $('projPath').onkeydown = e => { if (e.key === 'Enter') openProject(); if (e.key === 'Escape') pop.hidden = true; };
+}
+
+async function openProject() {
+  const path = $('projPath').value.trim(); if (!path) return;
+  $('projMsg').textContent = 'opening…';
+  const r = await fetch('/api/projects/open', { method: 'POST', body: JSON.stringify({ path }), headers: { 'Content-Type': 'application/json' } }).then(x => x.json());
+  if (r.error) { $('projMsg').textContent = r.error; return; }
+  const all = await get('/api/runs');
+  S.runs = all.runs; S.projects = all.projects;
+  const p = r.project, run = r.runs.find(x => x.path === p.default_run) || r.runs[0];
+  $('projPop').hidden = true;
+  if (run) { fillRunSelects(run.id); await loadRun(run.id, null); }
+  S.fillProjects();
+}
+
 function fillRunSelects(sel) {
   const A = $('runA');
   A.innerHTML = '';
   const groups = {};
-  for (const r of S.runs) (groups[r.id.split('/').slice(0, -1).join('/')] ||= []).push(r);
+  const proj = (S.runs.find(r => r.id === sel) || {}).project;
+  for (const r of S.runs.filter(r => !proj || r.project === proj)) (groups[r.path.split('/').slice(0, -1).join('/')] ||= []).push(r);
   for (const [g, rs] of Object.entries(groups)) {
     const og = h('optgroup', { label: g });
     for (const r of rs) og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links`));
@@ -198,6 +241,7 @@ async function loadRun(id, keepLink) {
   busy(true, 'loading run');
   const d = await get(`/api/run?id=${encodeURIComponent(id)}`);
   S.runA = id; S.det.A = d; S.detCache[id] = d;
+  if (S.fillProjects) S.fillProjects();
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
   renderRunCard(d);
   buildLinkFilters(d);

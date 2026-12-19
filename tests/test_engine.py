@@ -1,7 +1,8 @@
 """Checks of the viewer engine against the stored runs and rtlib.
 
-Run from campus_rt:   python -s -m pytest viewer/tests -q
-Runs checked: $VIEWER_TEST_RUNS (comma-separated run ids under rt_runs/, or "all"), default campus_pku/dev/rf_test.
+Run from rt_viewer:   python -s -m pytest tests -q -s
+Project: $RTVIEWER_TEST_PROJECT (a folder with a .rtviewer manifest), default ../campus_rt.
+Runs checked: $VIEWER_TEST_RUNS (comma-separated run paths of the project, or "all"), default campus_pku/dev/rf_test.
 
 1. The engine equals rtlib.synth.synthesize on the same loaded paths within 3e-6 (its complex64 sum, used for the
    frames and views, within 2e-5), at the run's settings and at other
@@ -27,14 +28,14 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 VIEWER = HERE.parent
-CAMPUS_RT = VIEWER.parent
 sys.path.insert(0, str(VIEWER))
 import engine as E  # noqa: E402
 
-ROOT = CAMPUS_RT / "rt_runs"
-STORE = E.Store(ROOT, cache_gb=float(os.environ.get("VIEWER_TEST_CACHE_GB", 4)))
+PROJECT = Path(os.environ.get("RTVIEWER_TEST_PROJECT", VIEWER.parent / "campus_rt"))   # a folder with a .rtviewer
+STORE = E.Store([PROJECT], cache_gb=float(os.environ.get("VIEWER_TEST_CACHE_GB", 4)))
+KEY = next(iter(STORE.projects))
 _env = os.environ.get("VIEWER_TEST_RUNS", "campus_pku/dev/rf_test")
-RUNS = sorted(STORE.runs) if _env == "all" else [r for r in _env.split(",") if r]
+RUNS = sorted(STORE.runs) if _env == "all" else [f"{KEY}:{r}" for r in _env.split(",") if r]
 T0 = {"time": {"span_ms": 0.0}}                    # one instant, t = 0
 
 
@@ -92,7 +93,7 @@ def test_class_shares_add_up_to_one(run_id):
 
 def _link_raw(run, lid, k):
     """rtlib RawPaths of one link and one pass, rebuilt from the engine's cache (for rtlib.synth.synthesize)."""
-    from rtlib.rawpaths import RawPaths
+    RawPaths = run.lib.RawPaths
     sp = STORE.station(run, run.link[lid]["bs"], k)
     i = run.rows[lid]
     sl = slice(sp.off[i], sp.off[i + 1])
@@ -118,8 +119,8 @@ CASES = [
 @pytest.mark.parametrize("case", range(len(CASES)))
 def test_engine_equals_rtlib_synthesize(case, run_id):
     import torch
-    from rtlib.synth import synthesize
     run = STORE.run(run_id)
+    synthesize = run.lib.synth.synthesize
     lid = sorted(run.link)[len(run.link) // 2]
     s = E.merge(E.DEFAULTS, CASES[case])
     rs = E.resolve(run, run.link[lid], s)

@@ -41,6 +41,10 @@ sub { font-size: 0.75em; }
 .brand .label { color: var(--ink); letter-spacing: 0.18em; }
 .brand-mark { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--c-los) 0 25%, var(--c-spec) 0 50%, var(--c-diffr) 0 75%, var(--c-diffuse) 0); }
 .hgroup { display: flex; align-items: center; gap: 8px; }
+.hgroup.proj { position: relative; }
+.pop { position: absolute; top: 34px; left: 0; z-index: 30; width: 420px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); }
+.pop .recent { display: flex; justify-content: space-between; gap: 8px; padding: 3px 6px; border-radius: 6px; cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); }
+.pop .recent:hover { background: var(--fill); color: var(--ink); }
 .spacer { flex: 1; }
 .ref-chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 3px; font-size: 11.5px; max-width: 560px; }
 .ref-tag { background: var(--ink); color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; }

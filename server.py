@@ -1,7 +1,9 @@
-"""Local web service of the RT viewer: serves the page (static/) and computes link views from stored RT runs.
+"""RT viewer: a local web service that serves the page (static/) and computes link views from stored RT runs.
 
-Usage (from campus_rt):  python -s viewer/server.py --root rt_runs --port 8765 [--cache-gb 6] [--no-warmup]
-Then open http://localhost:8765/.  API: see viewer/README.md.
+Usage:  python -s server.py [--project <folder> ...] [--port 8765] [--cache-gb 6] [--no-warmup]
+A project is a folder holding a .rtviewer manifest (PROJECT_FORMAT.md). Without --project the viewer reopens the
+projects of the last session (~/.rtviewer/recent.json), else the campus_rt project next to this folder.
+Then open http://localhost:8765/.  API: see README.md.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import engine  # noqa: E402
+import projects  # noqa: E402
 
 STATIC = HERE / "static"
 VERSION = str(int(time.time()))   # static URLs carry it, so a restarted server is never hidden by the browser cache
@@ -82,6 +85,7 @@ def run_details(store: engine.Store, run_id: str) -> dict:
                               "guard_config": m.get("guard_config")}
     group = run.path.parent
     siblings = [r.id for r in store.runs.values() if r.path.parent == group]
+    lib = run.lib.describe() if run.lib else None
     meta = {k: v for k, v in run.meta.items() if k not in ("materials", "job")}
     walk_h = None
     if run.walks and run.H is not None:                  # the stored channel of every walk step (time x frequency)
@@ -90,7 +94,8 @@ def run_details(store: engine.Store, run_id: str) -> dict:
     return {"summary": run.summary(), "info": run.info, "meta": meta, "stations": list(run.stations.values()),
             "links": links, "materials": list(mats.values()), "scene_files": scene, "passes": passes,
             "siblings": siblings, "walks": [{"bs": k[0], "traj": k[1], "links": v} for k, v in run.walks.items()],
-            "system": run.system(), "defaults": engine.DEFAULTS, "walk_H": walk_h}
+            "system": run.system(), "defaults": engine.DEFAULTS, "walk_H": walk_h,
+            "project": run.project.summary(), "library": lib}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -144,7 +149,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file(STATIC / rel, root=STATIC, cache=rel.startswith("vendor/"))
             if u.path == "/api/runs":
                 self.store.rescan()
-                return self._json({"root": str(self.store.root), "runs": [r.summary() for r in self.store.runs.values()]})
+                return self._json({"projects": [p.summary() for p in self.store.projects.values()],
+                                   "runs": [r.summary() for r in self.store.runs.values()]})
+            if u.path == "/api/projects":
+                return self._json({"open": [p.summary() for p in self.store.projects.values()], "recent": projects.recent()})
             if u.path == "/api/run":
                 run = self.store.run(q["id"])
                 self.store.preload(run, q.get("bs"))
@@ -176,6 +184,18 @@ class Handler(BaseHTTPRequestHandler):
                                           want_h=b.get("want_h", True), cancelled=self._client_gone)
                 out["timing"]["server_s"] = time.time() - t0
                 return self._json(out)
+            if u.path == "/api/projects/open":                   # body {path}: a folder holding a .rtviewer manifest
+                try:
+                    pr = self.store.open_project(b["path"])
+                except (projects.ProjectError, OSError) as e:
+                    return self._error(400, str(e))
+                projects.remember(pr.path)
+                return self._json({"project": pr.summary(), "runs": [r.summary() for r in pr.runs.values()]})
+            if u.path == "/api/projects/close":                  # body {key}
+                pr = self.store.projects[b["key"]]
+                self.store.close_project(b["key"])
+                projects.forget(pr.path)
+                return self._json({"ok": True})
             if u.path == "/api/preload":
                 self.store.preload(self.store.run(b["run"]), b.get("bs"))
                 return self._json({"ok": True})
@@ -213,14 +233,22 @@ def warmup(store: engine.Store):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--root", default="rt_runs", help="folder holding <site>/<group>/<run>/ run folders")
+    ap.add_argument("--project", action="append", default=[], help="project folder holding a .rtviewer manifest (repeatable)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--cache-gb", type=float, default=6.0, help="memory for loaded station passes")
     ap.add_argument("--no-warmup", action="store_true")
     a = ap.parse_args()
-    store = engine.Store(Path(a.root), a.cache_gb)
-    print(f"{len(store.runs)} runs under {Path(a.root).resolve()}: " + ", ".join(store.runs), flush=True)
+    store = engine.Store((), a.cache_gb)
+    folders = a.project or projects.recent() or [p for p in [HERE.parent / "campus_rt"] if (p / projects.MANIFEST).exists()]
+    for f in folders:
+        try:
+            pr = store.open_project(f)
+            projects.remember(pr.path)
+            print(f"project {pr.key} ({pr.path}): {len(pr.runs)} runs, rtlib {pr.lib.path} "
+                  f"{pr.lib.version or ''} {pr.lib.commit or ''}", flush=True)
+        except (projects.ProjectError, OSError) as e:
+            print(f"cannot open project {f}: {e}", flush=True)
     Handler.store = store
     if not a.no_warmup:
         threading.Thread(target=warmup, args=(store,), daemon=True).start()

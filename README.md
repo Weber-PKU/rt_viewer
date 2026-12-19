@@ -1,22 +1,24 @@
 # RT viewer
 
-A local web page for inspecting Sionna RT runs link by link and frame by frame. It shows the scene in 3D, the stations and their orientation, the paths by mechanism, and the channel that the selected paths produce through the real panel. Every view is computed from the stored paths (`raw/<bs>_pass<k>`) when it is asked for, so antenna, frequency grid, motion and path selection can all be changed without tracing again. The runs follow [RUN_FORMAT.md](../RUN_FORMAT.md).
+A local web page for inspecting Sionna RT runs link by link and frame by frame. It shows the scene in 3D, the stations and their orientation, the paths by mechanism, and the channel that the selected paths produce through the real panel. Every view is computed from the stored paths (`raw/<bs>_pass<k>`) when it is asked for, so antenna, frequency grid, motion and path selection can all be changed without tracing again.
+
+The viewer is a program of its own and keeps no data. It opens *projects*: folders that hold RT runs and a `.rtviewer` manifest naming the runs folders, their formats and the rtlib that reads them ([PROJECT_FORMAT.md](PROJECT_FORMAT.md)). The campus_rt simulation (`../campus_rt`, runs in the format of `campus_rt/RUN_FORMAT.md`) is one such project.
 
 ## Start
 
-From `campus_rt`, with the `eiwmac` environment (numpy, torch with CUDA, mitsuba, sionna-rt):
+From this folder, with the `eiwmac` environment (numpy, torch with CUDA, mitsuba, sionna-rt):
 
 ```
-python -s viewer/server.py --root rt_runs --port 8765
+python -s server.py --project ../campus_rt --port 8765
 ```
 
-Then open <http://localhost:8765/>. Options: `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`.
+Then open <http://localhost:8765/>. Without `--project` the server reopens the projects of the last session (`~/.rtviewer/recent.json`), else `../campus_rt`. Further projects can be opened from the page (Project, +, then the folder path). Options: `--project` (repeatable), `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`.
 
 At start the server compiles the antenna-pattern kernels on the smallest run (about 3 s). Opening a run loads its stations in the background, the station of the current link first. A diffuse pass takes 2–5 s per station to load and about 0.3 GB in memory, a v04_example run about 1.5 GB in all. After that, a link change at the run's settings answers in 0.2–1 s for 100,000–200,000 paths. A change of the path selection takes about as long, because every view is recomputed from the selected paths. The address bar keeps the run, the link and the reference run (`?run=…&link=…&ref=…&mode=side|split`), so a view can be reopened or shared.
 
 ## What the page shows
 
-**Header.** The run (`Run`), the comparison (`Compare`) and export.
+**Header.** The project (`Project`, with + to open another project folder), the run (`Run`), the comparison (`Compare`) and export.
 
 Comparison works against a saved reference and is off until one is saved. *Save reference* freezes the current run, parameters and path selection. Then change anything, such as the run (dry against live trunks), a parameter (another panel or orientation) or the path selection (diffuse off), and the page compares the current state with the reference while all panels keep showing the current state. The reference chip names what differs (`differs: run, paths`). The reference is always evaluated on the current link, so stepping through the links compares the two states link by link. *Replace* saves the current state as the new reference and × drops it. Off / *Side by side* / *Split* act on the 3D scene only and start at Off: *Side by side* splits the scene into two synchronised views, the reference on the left, and *Split* shows the reference left and the current state right of a draggable divider. Whatever the scene shows, with a reference saved every channel view shows the reference and the current state side by side on one colour scale or one y-axis, and *Over frames* draws the reference dashed on the same axis. The metrics become a table Ref, Current and Δ (current − reference). Parameter groups that differ from the reference are marked ≠ ref, and the *Paths* card states the reference's selection. The scene draws the buildings of the current run for both.
 
@@ -73,8 +75,11 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 
 | Request | Returns |
 |---|---|
-| `GET /api/runs` | `runs`: id (`<site>/<group>/<run>`), name, note, group, links, stations, created, sionna_rt, scene |
-| `GET /api/run?id=<run>[&bs=<station>]` | `info` (run.json), `meta` (meta.json without the job), `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top per pass), `siblings` (runs of the same group), `walks`, `system`, `defaults`. Starts loading the run's stations in the background, `bs` first. |
+| `GET /api/runs` | `projects` (key, name, path, formats, rtlib path, version and commit) and `runs`: id (`<project>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene |
+| `GET /api/projects` | the open projects and the recently opened folders |
+| `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open; error 400 with the reason otherwise |
+| `POST /api/projects/close` | body `{key}` |
+| `GET /api/run?id=<run>[&bs=<station>]` | `info` (run.json), `meta` (meta.json without the job), `project`, `library` (rtlib path, version, commit), `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top per pass), `siblings` (runs of the same group), `walks`, `system`, `defaults`. Starts loading the run's stations in the background, `bs` first. |
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh |
 | `POST /api/link` | body `{run, link, settings, want_h}`, see below |
 | `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
@@ -115,8 +120,9 @@ The response of `/api/link`:
 ## Tests
 
 ```
-python -s -m pytest viewer/tests -q -s                                   # dev/rf_test
-VIEWER_TEST_RUNS=all python -s -m pytest viewer/tests -q -s -k default   # every run under rt_runs
+python -s -m pytest tests -q -s                                   # dev/rf_test of ../campus_rt
+VIEWER_TEST_RUNS=all python -s -m pytest tests -q -s              # every run of the project
+RTVIEWER_TEST_PROJECT=<folder> python -s -m pytest tests -q -s    # another project
 ```
 
 `tests/test_engine.py` holds two separate checks of the channel, plus two of the bookkeeping.
@@ -133,7 +139,9 @@ The channel at t = 0 (`H0`, the counterpart of `H.npy`) is summed in complex128,
 | File | Content |
 |---|---|
 | `server.py` | HTTP server (standard library): static files and the API |
+| `projects.py` | the `.rtviewer` manifest, the per-project rtlib import, recent projects |
 | `engine.py` | run discovery, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
+| `PROJECT_FORMAT.md` | the project convention shared with the producers of the data |
 | `static/index.html`, `static/css/app.css` | page layout and style |
 | `static/js/main.js` | page state, requests, panels, channel views, timeline, export |
 | `static/js/scene3d.js` | the 3D scene (three.js) |

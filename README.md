@@ -4,6 +4,24 @@ A local web page for inspecting Sionna RT runs link by link and frame by frame. 
 
 The viewer is a program of its own and keeps no data. It opens *projects*: folders that hold RT runs and a `.rtviewer` manifest naming the runs folders, their formats and the rtlib that reads them ([PROJECT_FORMAT.md](PROJECT_FORMAT.md)). The campus_rt simulation (`../campus_rt`, runs in the format of `campus_rt/RUN_FORMAT.md`) is one such project.
 
+## Showcase
+
+**3D link view and synthesized channel panels** — Link 101 (station J, 29.0 m line of sight, 204,987 paths) in `t12_live` at 3.50 GHz (4 × 8 panel, 106 PRBs). Rays are coloured by mechanism (LOS, specular, diffraction, diffuse); the left panel shows run provenance, link filters and antenna parameters, the right panel shows metrics, path filters and power shares, and the bottom pane renders antenna, beam, antenna × frequency and time × frequency views from the stored paths.
+
+![3D link view with rays coloured by mechanism and synthesized channel views](screenshots/01_link_3d_t12_live.png)
+
+**Reference comparison (path-selection ablation)** — Synchronised side-by-side 3D views, paired heatmaps on shared colour scales, and a `REF / CURRENT / Δ` metrics table comparing all 204,987 paths (reference) against the same link with diffuse paths switched off (6,172 paths), isolating the diffuse contribution to eType II loss (−3.76 dB to −4.48 dB) and participation ratio (3.39 to 2.95).
+
+![Side-by-side reference comparison with diffuse paths switched off](screenshots/02_reference_compare_diffuse_off.png)
+
+**Plan view, power colouring and diffuse scatter points** — Top-down view of the same link with rays coloured by power relative to the strongest path (−34 dB to 0 dB) and diffuse paths rendered as scatter points rather than full polylines (71 rays and 29 scatter points drawn).
+
+![Plan view with rays coloured by relative power and diffuse paths shown as scatter points](screenshots/03_plan_power_colour_diffuse_points.png)
+
+**Cross-run comparison (material change)** — Comparing `t12_live` (live-wood trunks, reference) against `t12_dry` (ITU dry-wood trunks, current) on link 101 with a 14 m height clip. Side-by-side power delay profiles and azimuth-of-departure spectra expose the propagation shift directly: delay spread drops from 76.8 ns to 29.2 ns and K-factor rises from 7.3 dB to 13.1 dB.
+
+![Cross-run comparison of live-wood and dry-wood trunks with side-by-side delay and angular spectra](screenshots/06_reference_live_vs_current_dry.png)
+
 ## Start
 
 From this folder, with the `eiwmac` environment (numpy, torch with CUDA, mitsuba, sionna-rt):

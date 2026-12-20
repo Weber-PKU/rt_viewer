@@ -861,12 +861,14 @@ const METRICS = [
 ];
 
 // Tracked worlds: the first and third pass are counted per ms, the diffuse paths are the preview's strongest ones.
+// The label is short; the explanation is in the tooltip.
 function diffuseText(A) {
   const t = A.track; if (!t || !t.diffuse_kept) return null;
   const share = t.kept_share && t.kept_share.pass2;
-  return `${fmtInt(t.diffuse_kept)} shown (preview at ${t.preview_tick} ms${share != null ? `, ${pct(share, 1)} of diffuse power` : ''})`;
+  return `preview${share != null ? `, ${pct(share, 0)}` : ''}`;
 }
-const diffuseNote = A => `Diffuse paths: ${diffuseText(A)}. The metrics, the contribution, the channel and the counts of interactions and materials include only these diffuse paths; the other mechanisms are the complete per-ms paths.`;
+const diffuseTip = A => `Per-ms diffuse paths are not stored. These ${fmtInt(A.track.diffuse_kept)} are the strongest ones of the preview at ${A.track.preview_tick} ms`
+  + `${A.track.kept_share.pass2 != null ? `, ${pct(A.track.kept_share.pass2, 1)} of the diffuse power` : ''}. The metrics, contribution, channel and counts include only these diffuse paths; the other mechanisms are the complete per-ms paths.`;
 
 function renderMetrics() {
   const A = S.resp.A, B = S.resp.B, box = $('metrics');
@@ -888,9 +890,8 @@ function renderMetrics() {
     box.append(tb);
   }
   const cnt = A.counts.class, dt = diffuseText(A);
-  box.append(h('div', { class: 'mcounts' }, ...CLASSES.map(c => h('span', { title: `${CLASS_NAME[c]}: ${cnt[c].sel} in the channel of ${cnt[c].all}` },
-    h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), CLASS_SHORT[c], c === 'diffuse' && dt ? [h('b', {}, fmtInt(cnt[c].all)), h('small', { class: 'dim' }, ' (preview)')] : h('b', {}, fmtInt(cnt[c].all))))));
-  if (dt) box.append(h('div', { class: 'note' }, `Diffuse: ${dt}. These metrics include only the preview's diffuse paths, not per-ms ones.`));
+  box.append(h('div', { class: 'mcounts' }, ...CLASSES.map(c => h('span', { title: c === 'diffuse' && dt ? diffuseTip(A) : `${CLASS_NAME[c]}: ${cnt[c].sel} in the channel of ${cnt[c].all}` },
+    h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), CLASS_SHORT[c], h('b', {}, fmtInt(cnt[c].all)), c === 'diffuse' && dt ? h('small', { class: 'dim' }, ` (${dt})`) : null))));
   const sm = A.stored_metrics;
   if (sm && sm.path_gain_db !== undefined) {
     box.append(h('div', { class: 'note' }, `Stored for this link (run defaults, all paths): path gain ${fmt(sm.path_gain_db, 1)} dB, panel ${fmt(sm.panel_power_db, 1)} dB, eType II ${fmt(sm.et2_loss_db, 2)} dB.`));
@@ -922,7 +923,7 @@ function renderContrib() {
     box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} rays${p.n_points ? ` and ${fmtInt(p.n_points)} scatter points` : ''} drawn of ${fmtInt(p.n_drawable)} paths with stored points (${fmtInt(p.n_selected)} ${f.prune_channel ? 'in the channel' : 'selected'}); diffuse points are stored for the strongest paths of each link only.`));
     if (A.track) {
       const t = A.track, d = t.preview_distance_ms;
-      box.append(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of the ${fmtInt(t.paths_per_ms)} per-ms paths have points and the rest are counted but not drawn. `));
+      box.append(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of ${fmtInt(t.paths_per_ms)} per-ms paths have points; the rest are counted, not drawn.`));
     }
     if (p.basis_note) box.append(h('div', { class: 'note warn' }, 'Drawing ' + p.basis_note + '.'));
     if (S.ref) {
@@ -942,12 +943,11 @@ function renderContrib() {
   for (const c of CLASSES) {
     const off = !f.classes.includes(c);
     list.append(check(!off, () => toggleClass(c), `include ${CLASS_NAME[c].toLowerCase()} paths`), h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }),
-      h('span', { class: off ? 'off' : '', title: `${CLASS_NAME[c]}: ${fmtInt(cnt.class[c].all)} paths, ${fmtInt(cnt.class[c].sel)} in the channel` }, CLASS_NAME[c],
-        h('span', { class: 'cnt' }, c === 'diffuse' && diffuseText(A) ? `${fmtInt(cnt.class[c].all)} shown (preview)` : kfmt(cnt.class[c].all))),
+      h('span', { class: off ? 'off' : '', title: c === 'diffuse' && diffuseText(A) ? diffuseTip(A) : `${CLASS_NAME[c]}: ${fmtInt(cnt.class[c].all)} paths, ${fmtInt(cnt.class[c].sel)} in the channel` }, CLASS_NAME[c],
+        h('span', { class: 'cnt' }, kfmt(cnt.class[c].all) + (c === 'diffuse' && diffuseText(A) ? ` (${diffuseText(A)})` : ''))),
       h('span', { class: 'v' + (off ? ' off' : '') }, pct(sh.class[c], 1)), h('span', { class: 'v2', title: 'reference' }, shB ? pct(shB.class[c], 1) : ''));
   }
   const slant = A.resolved.power_basis.panel;
-  if (diffuseText(A)) list.append(h('div', { class: 'note', style: { gridColumn: '1 / -1', margin: '3px 0 0' } }, diffuseNote(A)));
   box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Mechanism'), h('span', { class: 'r mini', title: basis === 'panel' ? 'power of each path through one panel element and the user antenna, for the slant pair of Ports' : 'isotropic antennas' },
     `${basis === 'panel' ? 'through the panel' + (slant ? ` (${slant})` : '') : 'omni'} · ${fmt(sh.total_db, 1)} dB total`)), stack, list);
   // interactions

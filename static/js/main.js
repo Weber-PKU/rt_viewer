@@ -7,6 +7,7 @@ import { $, h, esc, fmt, fmtInt, pct, db10, debounce, decode, download, CLASSES,
 import { heatmap, lines, empty as emptyChart, attachHover } from './charts.js';
 import { antennaGrid, beamDomain, antFreq, binFreq, binRange, isEmpty, nearest, arcLength } from './dsp.js';
 import { SceneView } from './scene3d.js';
+import { initRunPanel, openRunPanel } from './runpanel.js';
 import * as THREE from 'three';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 
@@ -94,6 +95,9 @@ function numInput(value, { min, max, step = 1, onChange }) {
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
+  initRunPanel({ getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings,
+    getJson, postJson });
+  $('runPanelBtn').addEventListener('click', e => { e.stopPropagation(); openRunPanel('overview'); });
   scene = new SceneView($('scene'), {
     onPickUser: l => selectLink(l.id, false, true),          // a click in the scene keeps the view
     onHover: (hit, x, y) => sceneHover(hit, x, y),
@@ -179,6 +183,7 @@ async function init() {
   fillRunSelects(first);
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
   await loadRun(first, url.get('link') ? +url.get('link') : null, url.get('tick') !== null ? +url.get('tick') : null);
+  if (['overview', 'health', 'export'].includes(url.get('panel'))) openRunPanel(url.get('panel'));   // e.g. &panel=export
   const cmp = url.get('ref') || url.get('cmp');
   if (cmp && S.runs.some(r => r.id === cmp && !r.track) && !isTrack()) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);

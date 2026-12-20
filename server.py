@@ -265,6 +265,12 @@ class Handler(BaseHTTPRequestHandler):
             if not name.endswith(".ply"):
                 raise HttpError(404, "only the .ply files of the radio mesh are served")
             return self._file(run.path / "scene" / name, root=run.path / "scene", cache=True)
+        if u.path == "/api/exports":                         # export jobs of this server process
+            import export
+            return self._json({"jobs": export.jobs()})
+        if u.path == "/api/run/health":                      # tracked runs: monitor summary, time per stage, sizes
+            run = self.store.run(self._need(q, "id"))
+            return self._json(run_health(run))
         if u.path == "/api/status":
             c = self.store.raw_cache.snapshot()
             return self._json({"cache_mib": c["used"] / 2 ** 20, "budget_mib": c["budget"] / 2 ** 20,
@@ -310,6 +316,17 @@ class Handler(BaseHTTPRequestHandler):
             pr = self.store.close_project(self._need(b, "key"))
             projects.forget(pr.path)
             return self._json({"ok": True})
+        if u.path in ("/api/export/estimate", "/api/export/start", "/api/export/cancel"):
+            import export
+            if u.path == "/api/export/cancel":
+                return self._json(export.cancel(self._need(b, "id")))
+            spec = self._need(b, "spec")
+            if not isinstance(spec, dict) or "run" not in spec:
+                raise HttpError(400, "spec must be an object with a run")
+            if u.path == "/api/export/estimate":
+                return self._json(export.estimate(self.store, spec))
+            run = self.store.run(spec["run"])
+            return self._json(export.start(self.store, spec, run.project.path).summary())
         if u.path == "/api/preload":
             self.store.preload(self.store.run(self._need(b, "run")), b.get("bs"))
             return self._json({"ok": True})
@@ -323,6 +340,43 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(404, "no such file")
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self._send(200, path.read_bytes(), ctype, cache=cache)
+
+
+def run_health(run) -> dict:
+    """What the run's own records say about it: sizes on disk, time per stage and, for tracked runs, the monitor."""
+    path = Path(run.path)
+    sizes = {}
+    for d in ("paths", "chains", "preview", "raw", "snapshots", "scene", "world"):
+        q = path / d
+        if q.is_dir():
+            sizes[d] = sum(f.stat().st_size for f in q.rglob("*") if f.is_file())
+    info = json.loads((path / "run.json").read_text()) if (path / "run.json").exists() else {}
+    out = {"run": run.id, "format": info.get("format"), "sizes": sizes, "seconds": info.get("seconds"),
+           "seconds_total": info.get("seconds_total", info.get("seconds_total_last_session")),
+           "sessions": info.get("sessions"), "gpu_peak_mib": info.get("gpu_peak_mib"),
+           "complete": info.get("complete"), "sionna_rt": info.get("sionna_rt"), "code_version": info.get("code_version"),
+           "host": info.get("host"), "created": info.get("created")}
+    for key, rel in (("progress", "progress.json"), ("check", "check/check.json")):   # tools/track_run.py, track_check.py
+        f = path / rel
+        if f.exists():
+            try:
+                out[key] = json.loads(f.read_text())
+            except ValueError:
+                out[key] = None
+    mon = path / "monitor.jsonl"
+    if mon.exists():
+        rows = [json.loads(x) for x in mon.read_text().splitlines() if x.strip()]
+        gap = [r for r in rows if r.get("check") == "store_gap"]
+        lvs = [r for r in rows if r.get("check") == "launch_vs_solved"]
+        links = len(json.loads((path / "links.json").read_text())) if (path / "links.json").exists() else None
+        out["monitor"] = {
+            "store_gap": {"checks": len(gap), "alarms": sum(len(r.get("alarm", [])) for r in gap),
+                          "worst": max((r["share_max"] for r in gap), default=None),
+                          "median_of_medians": float(np.median([r["share_median"] for r in gap])) if gap else None},
+            "launch_vs_solved": {"checks": len(lvs), "worst": max((r["missed_share_max"] for r in lvs), default=None),
+                                 "median_of_max": float(np.median([r["missed_share_max"] for r in lvs])) if lvs else None},
+            "links": links, "miss_alarm": info.get("miss_alarm")}
+    return out
 
 
 def warmup(store: engine.Store):

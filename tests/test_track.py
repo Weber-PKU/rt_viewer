@@ -105,3 +105,28 @@ def test_bad_requests(svc):
         engine.compute_link(svc.store, RUN, 9999, {}, tick=0)
     with pytest.raises(engine.BadRequest):
         engine.compute_link(svc.store, RUN, 0)                    # a tracked run needs a tick
+
+
+def test_health_and_export_of_a_tracked_run(svc, tmp_path):
+    """The Run panel's records (server.run_health) and an export writes H [tick, RBG, port] and the path tables."""
+    import json
+    import export
+    import server
+    store = svc.store
+    run = store.run(RUN)
+    h = server.run_health(run)
+    assert h["format"] == "campus_rt.rt_run/4" and h["sizes"]["paths"] > 0 and "monitor" in h
+    est = export.estimate(store, {"run": RUN, "links": [0, 1], "t0_ms": 0, "t1_ms": 10, "step_ms": 5})
+    assert (est["ticks"], est["links"], est["F"], est["K"]) == (3, 2, 14, 32)
+    job = export.start(store, {"run": RUN, "name": "t", "links": [1], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
+                               "paths": True}, tmp_path)
+    for _ in range(600):
+        if job.status in ("done", "error"):
+            break
+        time.sleep(0.1)
+    assert job.status == "done", job.error
+    H = np.load(job.out / "H_link1.npy")
+    meta = json.loads((job.out / "export.json").read_text())
+    assert H.shape == (3, 14, 32) and np.isfinite(H).all() and meta["ticks_ms"] == [0, 5, 10]
+    z = np.load(job.out / "paths_link1.npz")
+    assert set(np.unique(z["tick"])) <= {0, 5, 10} and len(z["chain"]) > 0

@@ -380,3 +380,4 @@ input.ck:hover { border-color: var(--ink); }
 .rp-jobs { margin-top: 12px; border-top: 1px solid #ececf2; padding-top: 8px; }
 .rp-job { margin: 6px 0; }
 #runPanelBtn { margin-left: auto; }
+.rp-cmd { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 11px; margin-top: 6px; }

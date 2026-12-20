@@ -156,7 +156,9 @@ function exportTab(body) {
     t1: h('input', { class: 'input num', type: 'number', value: tr ? tr.time.stop_ms : 0 }),
     step: h('input', { class: 'input num', type: 'number', value: 1, min: 1 }),
     freq: h('select', { class: 'select' }, h('option', { value: 'rbg' }, 'RBG centres'), h('option', { value: 'prb' }, 'PRB centres')),
-    diffuse: h('select', { class: 'select' }, h('option', { value: 'none' }, 'leave out'), h('option', { value: 'preview' }, 'preview paths (nearest 100 ms preview)')),
+    diffuse: h('select', { class: 'select' }, h('option', { value: 'none' }, 'leave out'),
+      h('option', { value: 'preview' }, 'preview paths (nearest 100 ms preview)'),
+      tr ? h('option', { value: 'full' }, 'full: re-solved from the scatterer set (GPU, weber.3)') : ''),
     paths: h('input', { type: 'checkbox' }),
     settings: h('select', { class: 'select' }, h('option', { value: 'current' }, 'current Parameters'), h('option', { value: 'run' }, 'the run\'s system (as stored)')),
   };
@@ -170,12 +172,18 @@ function exportTab(body) {
     tr ? row('Ticks', h('span', {}, form.t0, ' to ', form.t1, ' ms, every ', form.step, ' ms')) : '',
     row('Frequency', form.freq),
     row('Antennas', form.settings, `current: panel ${b.num_rows}×${b.num_cols} ${esc(b.pattern)} ${esc(b.polarization)}, UE ${esc(u.pattern)} ${esc(u.polarization)}, ${f.num_prb} PRB in RBGs of ${f.rbg_size}; change them in Parameters`),
-    row('Diffuse', form.diffuse, 'the full diffuse pass is re-solved from the scatterer set by campus_rt (GPU, sionna-rt weber.3); not here'),
+    row('Diffuse', form.diffuse, 'full runs campus_rt\'s tools/track_export.py on this computer\'s GPU; "Server commands" gives the same export for a server'),
     tr ? row('Path tables', h('label', {}, form.paths, ' also save the stored per-ms paths of each link')) : '');
   const est = h('div', { class: 'note' });
   const go = h('button', { class: 'btn-text' }, 'Start export');
   const chk = h('button', { class: 'btn-text' }, 'Estimate');
-  body.append(h('div', { class: 'rp-row' }, chk, go, est));
+  const srvBtn = h('button', { class: 'btn-text' }, 'Server commands');
+  const srvTxt = h('textarea', { class: 'rp-cmd', readonly: true, hidden: true, rows: 9 });
+  body.append(h('div', { class: 'rp-row' }, chk, go, tr ? srvBtn : '', est), srvTxt);
+  srvBtn.onclick = async () => {
+    try { const r = await ctx.postJson('/api/export/server', { spec: spec() }); srvTxt.value = r.text; srvTxt.hidden = false; srvTxt.select(); }
+    catch (e) { est.textContent = e.message; }
+  };
   const jobs = h('div', { class: 'rp-jobs' }); body.appendChild(jobs);
   const spec = () => {
     const s = { run: det.summary.id, name: form.name.value, freq: form.freq.value, diffuse: form.diffuse.value,
@@ -186,7 +194,9 @@ function exportTab(body) {
   };
   chk.onclick = async () => {
     try { const e = await ctx.postJson('/api/export/estimate', { spec: spec() });
-      est.textContent = `${fmtInt(e.links)} links × ${fmtInt(e.ticks)} ticks × ${e.F} freqs × ${e.K} ports: H ${gb(e.bytes_H)}`; }
+      est.textContent = `${fmtInt(e.links)} links × ${fmtInt(e.ticks)} ticks × ${e.F} freqs × ${e.K} ports: H ${gb(e.bytes_H)}` +
+        (form.diffuse.value === 'full' ? (e.full.ok ? `; full diffuse here: about ${Math.round(e.ticks * e.links * 0.2)}–${Math.round(e.ticks * e.links * 0.6)} s on the GPU`
+          : `; full diffuse not available here: ${e.full.reason}`) : ''); }
     catch (e) { est.textContent = e.message; }
   };
   go.onclick = async () => {

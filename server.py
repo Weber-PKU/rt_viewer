@@ -316,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
             pr = self.store.close_project(self._need(b, "key"))
             projects.forget(pr.path)
             return self._json({"ok": True})
-        if u.path in ("/api/export/estimate", "/api/export/start", "/api/export/cancel"):
+        if u.path in ("/api/export/estimate", "/api/export/start", "/api/export/cancel", "/api/export/server"):
             import export
             if u.path == "/api/export/cancel":
                 return self._json(export.cancel(self._need(b, "id")))
@@ -324,7 +324,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(spec, dict) or "run" not in spec:
                 raise HttpError(400, "spec must be an object with a run")
             if u.path == "/api/export/estimate":
-                return self._json(export.estimate(self.store, spec))
+                return self._json({**export.estimate(self.store, spec), "full": export.full_available()})
+            if u.path == "/api/export/server":
+                return self._json(export.server_commands(self.store, spec))
             run = self.store.run(spec["run"])
             return self._json(export.start(self.store, spec, run.project.path).summary())
         if u.path == "/api/preload":

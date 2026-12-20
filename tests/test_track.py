@@ -130,3 +130,31 @@ def test_health_and_export_of_a_tracked_run(svc, tmp_path):
     assert H.shape == (3, 14, 32) and np.isfinite(H).all() and meta["ticks_ms"] == [0, 5, 10]
     z = np.load(job.out / "paths_link1.npz")
     assert set(np.unique(z["tick"])) <= {0, 5, 10} and len(z["chain"]) > 0
+
+
+def test_campus_rt_export_script_equals_the_viewer(svc, tmp_path):
+    """campus_rt's tools/track_export.py (rtlib.synth) gives the viewer's H for the stored passes and the preview, so
+    its full-diffuse exports are on the same footing; server_commands names the script."""
+    import json
+    import subprocess
+    import sys
+    import export
+    store = svc.store
+    run = store.run(RUN)
+    for d in ("none", "preview"):
+        spec = {"run": RUN, "name": d, "links": [3, 40], "t0_ms": 0, "t1_ms": 10, "step_ms": 5, "diffuse": d}
+        job = export.start(store, spec, tmp_path / "v")
+        for _ in range(600):
+            if job.status in ("done", "error"):
+                break
+            time.sleep(0.1)
+        assert job.status == "done", job.error
+        sp = tmp_path / f"spec_{d}.json"
+        sp.write_text(json.dumps({**export.script_spec(spec, [0, 5, 10], [3, 40]), "device": "cpu"}))
+        r = subprocess.run([sys.executable, "-s", str(export.CAMPUS_RT / "tools" / "track_export.py"), str(run.path), str(sp),
+                            str(tmp_path / f"s_{d}")], capture_output=True, text=True, cwd=str(export.CAMPUS_RT))
+        assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
+        for lid in (3, 40):
+            a = np.load(job.out / f"H_link{lid}.npy"); b = np.load(tmp_path / f"s_{d}" / f"H_link{lid}.npy")
+            assert np.sum(np.abs(a - b) ** 2) <= 1e-10 * np.sum(np.abs(a) ** 2)
+    assert "track_export.py" in export.server_commands(store, {"run": RUN, "links": [3]})["text"]

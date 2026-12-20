@@ -497,6 +497,10 @@ class Service:
         tx = lambda n: AS.from_dict(ports.get(f"pass{n}") or ports["pass1"])
         rx = AS(1, 1, 0.5, 0.5, "iso", "VH")                 # the UE side is traced upright, V and H
         ort = np.asarray(st["orientation"], float)
+        # traced orientation of each pass (RUN_FORMAT_4.md): passes 1 and 3 upright at the station (orientation 0),
+        # the diffuse pass at the station's real orientation; stations.json may state it (traced_orientation)
+        tro = st.get("traced_orientation") or {}
+        ort_of = lambda n: np.asarray(tro.get(f"pass{n}", ort if n == 2 else [0.0, 0.0, 0.0]), float)
         ptick = info.preview_tick(tick)
         pv = self.preview_file(info, bs, ptick)
         parts = []
@@ -506,7 +510,7 @@ class Service:
                 if n == 1:
                     parts.append(engine.PassPaths(1, np.zeros((0, 2, 2), np.complex64), np.zeros(0), np.zeros((0, 3)),
                                                   np.zeros((0, 3)), np.zeros(0), np.zeros((0, 1), np.uint8),
-                                                  np.zeros((0, 1), np.int32), tx(1), ort, rx, False, {},
+                                                  np.zeros((0, 1), np.int32), tx(1), ort_of(1), rx, False, {},
                                                   np.zeros(0, np.int64)))
                 continue
             verts = {}
@@ -521,7 +525,7 @@ class Service:
                     verts = {int(j): pts[m] for m, j in enumerate(hit)}
             parts.append(engine.PassPaths(
                 n, r["a"], r["tau"].astype(np.float64), r["k_t"].astype(np.float64), r["k_r"].astype(np.float64),
-                r["fd"].astype(np.float64), r["types"], r["objects"].astype(np.int32), tx(n), ort, rx, False, verts,
+                r["fd"].astype(np.float64), r["types"], r["objects"].astype(np.int32), tx(n), ort_of(n), rx, False, verts,
                 r["chain"]))
         if "p2_link" in pv and "pass2" in ports:             # the diffuse pass: the preview's strongest paths
             rows = np.flatnonzero(pv["p2_link"] == lid)
@@ -529,7 +533,7 @@ class Service:
                 parts.append(engine.PassPaths(
                     2, pv["p2_a"][rows], pv["p2_tau"][rows].astype(np.float64), pv["p2_k_t"][rows].astype(np.float64),
                     pv["p2_k_r"][rows].astype(np.float64), np.zeros(len(rows)), pv["p2_types"][rows],
-                    pv["p2_objects"][rows].astype(np.int32), tx(2), ort, rx, True, self._points(pv, 2, rows),
+                    pv["p2_objects"][rows].astype(np.int32), tx(2), ort_of(2), rx, True, self._points(pv, 2, rows),
                     pv["p2_chain"][rows]))
         return engine.assemble(info, link, parts, tick)
 

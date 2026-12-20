@@ -10,13 +10,20 @@ An export runs in a background thread of the viewer process and writes one folde
     paths_link<id>.npz   (tracked runs, optional) the stored per-ms paths of the link at each exported tick: tick,
                          pass, chain, a, tau, fd, k_t, k_r, types, objects
 Diffuse paths: "none" leaves the diffuse pass out; "preview" uses the paths the run stores for viewing (tracked runs:
-the preview at the nearest preview tick, which is not the full diffuse pass). Full diffuse paths are re-solved from
-the scatterer set by campus_rt's export on a GPU, not here.
+the preview at the nearest preview tick, which is not the full diffuse pass); "full" re-solves the diffuse pass from
+the run's scatterer set at every exported tick with campus_rt's tools/track_export.py, run here as a subprocess in an
+environment with sionna-rt 2.2.1+weber.3 and a GPU (RTV_WEBER3_PYTHON, default the venv sionna_weber3) from the
+campus_rt checkout (RTV_CAMPUS_RT, default ../campus_rt). That script synthesises every pass with rtlib.synth, which
+gives the same H as this viewer (bit-identical for the stored passes). server_commands() writes the same export as
+commands for a server.
 """
 from __future__ import annotations
 
 import json
 import math
+import os
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -25,6 +32,21 @@ from pathlib import Path
 import numpy as np
 
 import engine
+
+CAMPUS_RT = Path(os.environ.get("RTV_CAMPUS_RT", Path(__file__).resolve().parent.parent / "campus_rt"))
+WEBER3_PY = Path(os.environ.get("RTV_WEBER3_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
+                                ("Scripts/python.exe" if os.name == "nt" else "bin/python")))
+
+
+def full_available() -> dict:
+    """Whether a full diffuse export can run here, and why not."""
+    script = CAMPUS_RT / "tools" / "track_export.py"
+    why = None
+    if not WEBER3_PY.exists():
+        why = f"no Python with sionna-rt weber.3 at {WEBER3_PY} (set RTV_WEBER3_PYTHON)"
+    elif not script.exists():
+        why = f"no campus_rt export script at {script} (set RTV_CAMPUS_RT)"
+    return {"ok": why is None, "reason": why, "python": str(WEBER3_PY), "campus_rt": str(CAMPUS_RT)}
 
 _JOBS: dict[str, "Job"] = {}
 _LOCK = threading.Lock()
@@ -93,12 +115,87 @@ def start(store, spec: dict, project_dir: Path) -> Job:
     name = "".join(c if c.isalnum() or c in "-_" else "_" for c in (spec.get("name") or "export"))[:40]
     out = Path(project_dir) / "exports" / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}"
     jid = out.name
+    if spec.get("diffuse") == "full":
+        if not tracked_run(run):
+            raise engine.BadRequest("full diffuse export is for tracked runs (campus_rt.rt_run/4)")
+        fa = full_available()
+        if not fa["ok"]:
+            raise engine.BadRequest(fa["reason"])
     job = Job(jid, spec, out)
     job.total = len(ticks) * len(links)
     with _LOCK:
         _JOBS[jid] = job
+    if spec.get("diffuse") == "full":
+        threading.Thread(target=_run_full, args=(job, run, ticks, links), daemon=True).start()
+        return job
     threading.Thread(target=_run, args=(store, job, run, ticks, links), daemon=True).start()
     return job
+
+
+def tracked_run(run) -> bool:
+    return getattr(run, "kind", None) == "track"
+
+
+def script_spec(spec: dict, ticks, links) -> dict:
+    s = spec.get("settings") or {}
+    return {"links": links, "t0_ms": ticks[0], "t1_ms": ticks[-1], "step_ms": int(spec.get("step_ms", 1)),
+            "freq": spec.get("freq", "rbg"), "diffuse": spec.get("diffuse", "full"), "paths": bool(spec.get("paths")),
+            "settings": {k: s.get(k) for k in ("bs", "ue", "freq", "tau_ref") if s.get(k) is not None}}
+
+
+def _run_full(job: Job, run, ticks, links):
+    """campus_rt's tools/track_export.py in the weber.3 environment; progress from its progress.json."""
+    try:
+        job.status = "running"
+        job.out.mkdir(parents=True, exist_ok=True)
+        (job.out / "spec.json").write_text(json.dumps(script_spec(job.spec, ticks, links), indent=1))
+        log = open(job.out / "export.log", "w")
+        p = subprocess.Popen([str(WEBER3_PY), "-s", str(CAMPUS_RT / "tools" / "track_export.py"), str(run.path),
+                              str(job.out / "spec.json"), str(job.out)], cwd=str(CAMPUS_RT), stdout=log,
+                             stderr=subprocess.STDOUT)
+        while p.poll() is None:
+            if job.cancel:
+                p.kill(); job.status = "cancelled"; job.t_end = time.time(); return
+            try:
+                pr = json.loads((job.out / "progress.json").read_text())
+                job.done, job.total = pr["done"], pr["total"]
+            except (OSError, ValueError, KeyError):
+                pass
+            time.sleep(1.0)
+        log.close()
+        if p.returncode != 0:
+            tail = (job.out / "export.log").read_text(errors="replace").strip().splitlines()[-3:]
+            raise RuntimeError(f"track_export.py exited with {p.returncode}: {' / '.join(tail)}")
+        job.done = job.total
+        job.status = "done"; job.t_end = time.time()
+    except Exception as e:                                   # reported to the panel
+        job.status = "error"; job.error = f"{type(e).__name__}: {e}"; job.t_end = time.time()
+
+
+def server_commands(store, spec: dict) -> dict:
+    """The same export as commands for a server that holds the run (TRACK_PIPELINE.md)."""
+    run = store.run(spec["run"])
+    ticks, links = _ticks(run, spec), _links(run, spec)
+    sp = script_spec({**spec, "diffuse": spec.get("diffuse") or "full"}, ticks, links)
+    prov = {}
+    pf = Path(run.project.path) / "PROVENANCE.json"
+    if pf.exists():
+        prov = json.loads(pf.read_text())
+    name = "".join(c if c.isalnum() or c in "-_" else "_" for c in (spec.get("name") or "export"))[:40]
+    info = json.loads((Path(run.path) / "run.json").read_text())
+    srv = prov.get("server") or {}
+    rdir = srv.get("run_dir") or f"/data1/weber/rt_projects/{info['name']}/runs/{info.get('site', 'campus_pku')}/{info['name']}"
+    alias = srv.get("alias", "sionna48")
+    out = f"{Path(rdir).parent.parent.parent.as_posix()}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{name}"
+    js = json.dumps(sp)
+    lines = [f"# on {alias} (code {info.get('code_version')}), from ~/campus_rt; run at {rdir}" +
+             ("" if srv else " (assumed: this project records no server folder)"),
+             "# the script refuses if the checkout's scene or world differ from the run's copies",
+             f"mkdir -p {out} && cat > {out}/spec.json <<'EOF'", js, "EOF",
+             f"CUDA_VISIBLE_DEVICES=1 ~/venvs/sionna_weber3/bin/python -s tools/track_export.py {rdir} {out}/spec.json {out}",
+             "# then, locally in Git Bash:",
+             f"scp -r {alias}:{out} \"{Path(run.project.path).as_posix()}/exports/\""]
+    return {"text": "\n".join(lines)}
 
 
 def jobs() -> list:
@@ -127,7 +224,7 @@ def _run(store, job: Job, run, ticks, links):
             svc = track.service(store)
         diffuse = spec.get("diffuse", "none")
         if diffuse not in ("none", "preview"):
-            raise engine.BadRequest("diffuse must be 'none' or 'preview' (full diffuse paths are re-solved by campus_rt's export)")
+            raise engine.BadRequest("diffuse must be 'none', 'preview' or 'full'")
         want_paths = bool(spec.get("paths", False)) and tracked
         freq_kind = spec.get("freq", "rbg")
         meta = {"format": "rt_viewer.export/1", "run": spec["run"], "run_path": str(run.path), "links": links,
@@ -164,7 +261,7 @@ def _run(store, job: Job, run, ticks, links):
                     meta.setdefault("F", int(h.shape[0])); meta.setdefault("K", int(h.shape[1]))
                     meta.setdefault("freqs_hz", [float(x) for x in freqs])
                     meta.setdefault("resolved", {"bs": rs.settings["bs"], "ue": rs.settings["ue"], "freq": rs.settings["freq"],
-                                                 "tau_ref": "per link: links.json tau_ref_s" if tracked else rs.settings.get("tau_ref")})
+                                                 "tau_ref": rs.settings.get("tau_ref"), "tau_ref_s_first_link_tick": rs.tau_ref})
                 H[ti] = h
                 if want_paths:
                     for n in (1, 3):

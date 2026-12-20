@@ -156,7 +156,7 @@ async function init() {
   const url = new URLSearchParams(location.search);
   const defRun = p => p && p.default_run && S.runs.find(x => x.project === p.key && x.path === p.default_run);
   const first = (url.get('run') && S.runs.some(x => x.id === url.get('run')) ? url.get('run') : null)
-    || (defRun(S.projects[0]) || S.runs[0] || {}).id;
+    || (defRun(S.projects[0]) || S.runs.find(x => !x.track) || S.runs[0] || {}).id;      // tracked worlds open on /track
   fillRunSelects(first);
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
   await loadRun(first, url.get('link') ? +url.get('link') : null);
@@ -330,7 +330,7 @@ function fillRunSelects(sel) {
   for (const r of S.runs.filter(r => !proj || r.project === proj)) (groups[r.path.split('/').slice(0, -1).join('/')] ||= []).push(r);
   for (const [g, rs] of Object.entries(groups)) {
     const og = h('optgroup', { label: g });
-    for (const r of rs) og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links`));
+    for (const r of rs) og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links${r.track ? ' · tracked world' : ''}`));
     A.append(og);
   }
   if (sel) A.value = sel;
@@ -340,6 +340,8 @@ function fillRunSelects(sel) {
 // ------------------------------------------------------------------------------------------- runs
 // A newer call supersedes an older one: its result is dropped, and the scene keeps the newest buildings only.
 async function loadRun(id, keepLink) {
+  const info = S.runs.find(x => x.id === id);
+  if (info && info.track) { location.href = `/track?run=${encodeURIComponent(id)}&link=${keepLink ?? ''}`; return; }   // campus_rt.rt_run/4
   const gen = ++S.runGen;
   busy(true, 'loading run');
   let d;

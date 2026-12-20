@@ -79,6 +79,20 @@ When frames × PRBs × ports exceed 700,000, the views keep every second (or n-t
 
 **Contribution** (right). Power shares by mechanism and by number of interactions over all paths of the link, so that a mechanism switched off shows how much it carried. Every row has a check box that includes or excludes the mechanism, interaction count or material, the same selection as the chips of the *Paths* card. For materials the card shows the power of the paths touching each material. A path touching two materials counts in both, so these shares overlap and do not add up to one. *Panel* weighs every path with one real panel element and the user antenna for the slant pair of *Ports*, which is what the scheduler sees (LESSONS 31). *Omni* uses isotropic antennas. The note gives the share of the power that the selection (or the pruned channel) holds. *Reset* includes every mechanism, interaction count and material again.
 
+## Tracked worlds (`campus_rt.rt_run/4`)
+
+A `/4` run holds one world window in which every path is tracked at 1 ms ([RUN_FORMAT_4.md](../campus_rt/RUN_FORMAT_4.md)). It opens on its own page, `/track?run=<run>&link=<id>&tick=<ms>`; choosing a tracked run in the run menu of the main page goes there, and the run menu of that page lists every run of the project.
+
+- **Time.** A slider, step buttons (±1, ±10, ±100 ms), a tick field, play and the arrow keys move through the window at 1 ms. At each tick the agents (pedestrians, cyclists, cars) and the UEs stand at their poses, read from `world/traj.npz` by the documented rule (cubic Hermite on 10 ms knots). The UE tracks can be shown.
+- **Link.** The link list is station × UE. The table holds the link's strongest paths at the tick: class (line of sight, specular, diffraction, transmission), order and interaction letters (R reflection, T transmission, D diffraction), objects by name, power, delay and Doppler. The total power covers every path of the tick, not only the rows shown. Power is the mean over the two transmit ports of the power summed over the two receive ports, the omni power of `rtlib.metrics`.
+- **Geometry.** Per-ms paths carry no interaction points, so the scene draws the paths of the preview nearest in time and the page names that tick. Paths of the table that the preview lacks are listed without geometry (open dot). Preview paths absent at the current tick are drawn grey, so a path that switches on or off shows in the scene. A click on a row pins its path.
+- **Power over time.** For the selected link, the total power, the power per class and the strongest path against time over the whole window, with a marker at the tick; a click or drag on the plot moves the time. *Strongest paths* adds the five paths with the most energy, and a pinned row adds its own curve. The server reads the link's blocks in a background thread, so the plot fills while it works; the first view of a link costs one decode per block (about 1 s per 1 s block), later views come from the cache.
+- **Diffuse.** Per-ms diffuse paths are not stored. The panel shows the diffuse paths of the preview, their count, their power and `kept_power_share`. They are not part of the total power above. In the scene they are points (rays on request).
+
+Not offered: the panel channel (`rtlib.synth`) of the per-ms paths. The viewer's channel code takes one block of stored paths per link, so it needs a separate path from the per-ms store.
+
+Memory. A block holds one station's links for `block_ms`. The server decodes it once per link, pass and block and keeps it compactly (about 70 bytes per path and tick) in a cache of 1.5 GiB, so stepping through a block stays fast.
+
 ## How the channel is computed
 
 For each path, `rtlib.synth.port_weights` maps the traced port matrix to the real station element and user element, and `rtlib.synth.element_positions` adds the synthetic-array phase of every panel element at the run's carrier. These are the per-path terms of `rtlib.synth.synthesize`. The engine (`engine.py`) then sums the paths on the GPU in chunks over paths and frames, because `synthesize` would hold a paths × frames × frequencies array (several GB for 100,000 diffuse paths and 100 frames). It computes only what the views use: the RBG centres for the metrics, the PRBs for the views (frames thinned when frames × PRBs × ports exceeds 700,000), and one element for time × frequency. A request whose outputs would exceed 1.5 GB on the GPU is refused with the reason. At the run's settings the result equals `H.npy` (see Tests).
@@ -104,6 +118,11 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open |
 | `POST /api/projects/close` | body `{key}` |
 | `GET /api/run?id=<run>[&bs=<station>]` | `summary`, `info` (run.json), `meta` (meta.json without the job and materials), `project`, `library` (rtlib path, version, commit, environment), `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top and pack per pass), `siblings` (runs of the same group), `walks`, `walk_H` (the stored channel of the walk steps and the run's RBG frequencies), `system`, `defaults`, `notes`. Starts loading the run's stations in the background, `bs` first. |
+| `GET /api/track/run?id=<run>` | a `/4` run: `summary` (with `time`), `info`, `stations`, `links`, `ues`, `agents` (class and parts), `scene_files`, `ue_tracks`, `passes`, `project`, `library` |
+| `POST /api/track/frame` | body `{run, tick, link, top}`: the agents and UEs present at the tick and, with a link, its paths (`link.rows` strongest first, `total_db`, `class_db`, `n_paths`, `preview_tick`, `now_db`) |
+| `POST /api/track/preview` | body `{run, link, tick}`: the preview nearest to the tick, with the paths of the first and third pass and their points, the diffuse paths and `kept_share` |
+| `POST /api/track/series` | body `{run, link, kind, keys, from}`: the state of the power-over-time job of a link (`total` or `paths`) and its samples from index `from` as base64 float32; poll until `status` is `done` |
+| `GET /api/track/mesh?run=<run>&part=<name>` | a PLY of `scene/agents/` |
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
 | `POST /api/link` | body `{run, link, settings, want_h}`, see below |
 | `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
@@ -144,6 +163,8 @@ The response of `/api/link`:
 
 ## Tests
 
+`tests/test_track.py` checks the `/4` reader on the pilot run: frames against `rtlib.trackrun`, the preview tick rule, the pose rule and the power-over-time series.
+
 ```
 python -s -m pytest tests -q -s -p no:cacheprovider                          # dev/rf_test of ../campus_rt, about 15 s
 VIEWER_TEST_RUNS=all python -s -m pytest tests -q -s -p no:cacheprovider     # every run of the project, about 5 min
@@ -167,9 +188,11 @@ The channel at t = 0 (`H0`, the counterpart of `H.npy`) is summed in complex128,
 |---|---|
 | `server.py` | HTTP server (standard library): static files, the API, the same-origin rules |
 | `projects.py` | the `.rtviewer` manifest, the per-project rtlib import and its checks, recent projects |
+| `track.py` | `campus_rt.rt_run/4` runs: world poses, decoded blocks and previews with their caches, frames, power-over-time jobs |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
 | `PROJECT_FORMAT.md` | the project convention shared with the producers of the data |
 | `static/index.html`, `static/css/app.css` | page layout and style |
+| `static/track.html`, `static/js/track.js`, `static/css/track.css` | the page of tracked worlds |
 | `static/js/main.js` | page state, requests, panels, channel views, timeline, export |
 | `static/js/dsp.js` | the computations of the channel views (beam domain, antenna grids), also run by the tests |
 | `static/js/scene3d.js` | the 3D scene (three.js) |

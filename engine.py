@@ -362,9 +362,15 @@ def discover(project: "P.Project", existing: dict | None = None):
                 fmt = json.loads(p.read_text(encoding="utf-8")).get("format")
                 if fmt not in P.SUPPORTED_FORMATS:
                     raise DataError(f"format {fmt!r} not supported (this viewer reads {sorted(P.SUPPORTED_FORMATS)})")
-                st = _stamp(d)
-                old = existing.get(rid)
-                r = old if (old is not None and old.stamp == st and old.path == d) else Run(project, root, d, st)
+                if fmt == "campus_rt.rt_run/4":                  # a tracked world: its own reader (track.py)
+                    import track
+                    st = track._stamp(d)
+                    old = existing.get(rid)
+                    r = old if (old is not None and old.stamp == st and old.path == d) else track.TrackInfo(project, root, d, st)
+                else:
+                    st = _stamp(d)
+                    old = existing.get(rid)
+                    r = old if (old is not None and old.stamp == st and old.path == d) else Run(project, root, d, st)
                 out[rid] = r
                 where[rid] = d
             except Exception as e:  # noqa: BLE001
@@ -447,6 +453,7 @@ class Store:
         self.load_lock = threading.Lock()
         self.key_locks = {}
         self.preloading = set()
+        self.track = None                                # track.Service, created on first use (track.service)
         for d in project_dirs:
             self.open_project(d, allow_outside_lib=allow_outside_lib)
 
@@ -481,6 +488,8 @@ class Store:
             return
         for c in (self.raw_cache, self.link_cache, self.coef_cache):
             c.drop(lambda k: k[0] in uids)
+        if self.track is not None:
+            self.track.purge(uids)
         with self.load_lock:
             for k in [k for k in self.key_locks if k[0] in uids]:
                 self.key_locks.pop(k, None)
@@ -1250,6 +1259,8 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         if cancelled is not None and cancelled():
             raise Cancelled()
     run = store.run(run_id)
+    if getattr(run, "kind", None) == "track":
+        raise BadRequest(f"{run_id} is a tracked world run (campus_rt.rt_run/4): open it on the /track page")
     try:
         link = run.link[int(link_id)]
     except (KeyError, TypeError, ValueError):

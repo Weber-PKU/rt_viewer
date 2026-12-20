@@ -31,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import engine  # noqa: E402
 import projects  # noqa: E402
+import track  # noqa: E402
 
 STATIC = HERE / "static"
 VERSION = str(int(time.time()))   # static URLs carry it, so a restarted server is never hidden by the browser cache
@@ -226,6 +227,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             html = (STATIC / "index.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
             return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if u.path == "/track":                               # tracked world runs (campus_rt.rt_run/4)
+            html = (STATIC / "track.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
         if u.path.startswith("/static/"):
             rel = unquote(u.path[len("/static/"):])
             if rel.split("/", 1)[0].isdigit():
@@ -239,9 +243,19 @@ class Handler(BaseHTTPRequestHandler):
             prs, _ = self.store.snapshot()
             return self._json({"open": [p.summary() for p in prs], "recent": projects.recent(),
                                "can_open": self._may_open()})
+        if u.path == "/api/track/run":
+            return self._json(track.service(self.store).run(self._need(q, "id")).details())
+        if u.path == "/api/track/mesh":                      # one agent part of a /4 run (scene/agents/<part>.ply)
+            run = track.service(self.store).run(self._need(q, "run"))
+            part = Path(self._need(q, "part")).name
+            if not part.endswith(".ply"):
+                part += ".ply"
+            return self._file(run.path / "scene" / "agents" / part, root=run.path / "scene" / "agents", cache=True)
         if u.path == "/api/run":
             rid = self._need(q, "id")
             run = self.store.run(rid)
+            if getattr(run, "kind", None) == "track":
+                raise HttpError(400, f"{rid} is a tracked world run (campus_rt.rt_run/4): open it on the /track page")
             self.store.preload(run, q.get("bs"))
             return self._json(run_details(self.store, rid))
         if u.path == "/api/scene":
@@ -273,6 +287,15 @@ class Handler(BaseHTTPRequestHandler):
                                       want_h=bool(b.get("want_h", True)), cancelled=self._client_gone)
             out["timing"]["server_s"] = time.time() - t0
             return self._json(out)
+        if u.path == "/api/track/frame":                     # world at a tick and, with a link, its paths at that tick
+            return self._json(track.service(self.store).frame(self._need(b, "run"), self._need(b, "tick"), b.get("link"),
+                                                              int(b.get("top") or track.TOP_ROWS)))
+        if u.path == "/api/track/preview":                   # the preview paths (with points) nearest to a tick
+            return self._json(track.service(self.store).preview(self._need(b, "run"), self._need(b, "link"),
+                                                                self._need(b, "tick")))
+        if u.path == "/api/track/series":                    # power over time of a link (a background job; poll with from)
+            return self._json(track.service(self.store).series(self._need(b, "run"), self._need(b, "link"),
+                                                               b.get("kind") or "total", b.get("keys"), int(b.get("from") or 0)))
         if u.path in ("/api/projects/open", "/api/projects/close") and not self._may_open():
             raise HttpError(403, "opening and closing projects is off for a server reachable from other hosts "
                                  "(start it with --allow-remote-projects)")
@@ -309,6 +332,7 @@ def warmup(store: engine.Store):
     """Compile the antenna-pattern kernels and initialise CUDA on the smallest run, so the first link is fast."""
     try:
         _, runs = store.snapshot()
+        runs = [r for r in runs if getattr(r, "kind", None) != "track"]
         runs = sorted(runs, key=lambda r: sum(f.stat().st_size for f in (r.path / "raw").glob("*.npz")))
         if runs:
             r = runs[0]

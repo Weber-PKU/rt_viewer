@@ -33,10 +33,11 @@ A manifest with a missing or mistyped field is refused with the field named.
 
 ## Run folders and formats
 
-A run folder holds a `run.json` whose `format` field names its format. The viewer lists the runs whose format it reads and skips the others; the skipped folders and the reasons are shown in the Project menu and the server log, so the viewer never guesses a layout. It reads one format at present:
+A run folder holds a `run.json` whose `format` field names its format. The viewer lists the runs whose format it reads and skips the others; the skipped folders and the reasons are shown in the Project menu and the server log, so the viewer never guesses a layout. It reads these formats:
 
 | Format | Specification | Files the viewer uses |
 |---|---|---|
+| `campus_rt.rt_run/4` | `campus_rt/RUN_FORMAT_4.md` | a tracked world, opened on the `/track` page: `run.json`, `links.json`, `stations.json`, `objects.json`, `scene/`, `scene/agents/*.ply`, `world/agents.json`, `world/traj.npz`, `chains/`, `paths/`, `preview/`, read through `rtlib.trackrun.TrackRun` (the viewer decodes blocks itself with `TrackRun.link_store` and `rtlib.trackstore`) |
 | `campus_rt.rt_run/2` | `campus_rt/RUN_FORMAT_2.md` | as `/1`, plus the transmission pass `raw/<bs>_pass3.npz/.json` (V/H ports, read like the first pass) |
 | `campus_rt.rt_run/1` | `campus_rt/RUN_FORMAT.md` | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
 
@@ -62,7 +63,7 @@ The physics belongs to the project. The viewer imports the project's own rtlib u
 | `synth` | `port_weights(traced, traced_orientation, real, real_orientations, k, direction)`, `element_positions(array, orientation, frequency_hz)`, `synthesize(...)` | per-path antenna terms, array phases, and the tests' reference |
 | `metrics` | `propagation_metrics(raw)`, `panel_metrics(H)`, `snr_db(power_db, p_tot_dbm, noise_dbm_hz, nf_db, iot_db, bw_hz)` | the metrics of the page |
 
-A project whose rtlib lacks one of these is refused when it is opened. The page shows the rtlib path, `__version__` and git commit of every run.
+A project whose rtlib lacks one of these is refused when it is opened. Runs of `campus_rt.rt_run/4` also need `trackrun.TrackRun` (with `link_store`, `chains`) and `trackstore`; without them the run is listed but fails when opened, with the reason. The page shows the rtlib path, `__version__` and git commit of every run.
 
 The private module name isolates rtlib only. Its dependencies are those of the viewer's Python environment and are shared by all open projects: sionna-rt, mitsuba, drjit, torch and numpy (their versions are shown with the rtlib). campus_rt's `metrics.panel_metrics` also needs `eiwmac/csi_fb.py` from the eiw_mac code (`$EIW_CODE`, or `code/` next to campus_rt) and CUDA; without them the viewer shows the other metrics and warns that eType II loss and participation ratio are unavailable.
 

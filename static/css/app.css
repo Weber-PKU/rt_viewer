@@ -198,7 +198,8 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 #scene { position: absolute; inset: 0; }
 #scene canvas { display: block; }
 .ov { position: absolute; z-index: 2; }
-.ov-tl { left: 12px; top: 10px; pointer-events: none; background: rgba(255,255,255,0.78); backdrop-filter: blur(4px); border-radius: 8px; padding: 5px 9px 6px; }
+.ov-tl { left: 12px; top: 10px; pointer-events: none; background: rgba(255,255,255,0.78); backdrop-filter: blur(4px); border-radius: 8px; padding: 4px 8px 5px; }
+.ov-tl .label { font-size: 9px; }
 .ov-tr { right: 12px; top: 12px; display: flex; gap: 6px; align-items: center; }
 .ov-bl { left: 12px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .scene-ctl { padding: 6px 10px; width: 360px; max-height: calc(46vh - 60px); overflow-y: auto; scrollbar-width: thin; }
@@ -211,10 +212,10 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 .ov-layers { right: 12px; top: 48px; padding: 8px 12px; width: 210px; }
 .glass-card { background: rgba(255,255,255,0.86); border: 1px solid var(--line); border-radius: var(--r); backdrop-filter: blur(6px); }
 .hero-row { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; }
-.hero-num { font-family: var(--mono); font-size: 34px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.hero-unit { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); }
-.hero-sub { font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--ink); margin-top: 5px; }
-.hero-read { margin-top: 5px; color: var(--ink-2); font-size: 11.5px; }
+.hero-num { font-family: var(--mono); font-size: 24px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.hero-unit { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+.hero-sub { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--ink); margin-top: 3px; }
+.hero-read { margin-top: 3px; color: var(--ink-2); font-size: 10px; }
 .hero-read b { color: var(--ink); font-weight: 500; }
 .legend { display: flex; flex-direction: column; gap: 3px; background: rgba(255,255,255,0.86); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 10.5px; color: var(--ink-2); }
 .legend .li { display: flex; align-items: center; gap: 6px; }

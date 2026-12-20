@@ -104,6 +104,9 @@ def _link_raw(run, lid, k):
     a = np.moveaxis(sp.a[sl], 0, -1)[None]
     meta = dict(sp.meta)
     meta["rx_orientations"] = [run.link[lid].get("ue_orientation", [0, 0, 0])]
+    # one receiver: keep its own traced velocity (the station's meta lists every receiver's)
+    if "rx_velocities" in meta:
+        meta["rx_velocities"] = [meta["rx_velocities"][i]]
     return RawPaths(a, sp.tau[sl][None], sp.k_t[sl][None], sp.k_r[sl][None], sp.doppler[sl][None], sp.types[sl][None],
                     np.ones((1, sl.stop - sl.start), bool), meta)
 

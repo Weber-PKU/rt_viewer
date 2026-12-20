@@ -1,6 +1,7 @@
 """Data and channel engine of the RT viewer.
 
-Reads run folders of the format campus_rt.rt_run/1 (campus_rt/RUN_FORMAT.md) of the open projects (projects.py,
+Reads run folders of the format campus_rt.rt_run/1 (campus_rt/RUN_FORMAT.md; /2 and the tracked worlds of /4, see track.py,
+read the same way) of the open projects (projects.py,
 PROJECT_FORMAT.md) through the project's rtlib (RawPaths.load) and computes,
 for one link and one set of viewer settings, everything the page shows: the paths split by class, depth and
 material, the power shares, the drawn rays, the channel of the real panel over frames and frequencies, and the
@@ -396,6 +397,7 @@ class PassPaths:
     traced_rx: object
     diffuse_pass: bool         # traced with diffuse reflection (its polarisation and orientation then hold)
     verts: dict = field(default_factory=dict)   # local path index -> interaction points [k, 3]
+    chain: np.ndarray | None = None             # tracked runs: chain id of each path (the path's identity over time)
 
 
 @dataclass
@@ -416,6 +418,7 @@ class LinkPaths:
     objects: np.ndarray        # int32 [P, dmax] (-1 none)
     lib: object = None         # the project's rtlib (projects.Lib)
     frequency_hz: float = 3.5e9
+    tick: int | None = None    # tracked runs: the tick these paths belong to
 
     @property
     def n(self):
@@ -426,6 +429,25 @@ class LinkPaths:
                   (p.objects.nbytes if p.objects is not None else 0) +
                   sum(v.nbytes + 100 for v in p.verts.values()) for p in self.passes)
         return per + self.k_t.nbytes * 2 + self.tau.nbytes * 2 + self.matsets.nbytes + self.types.nbytes * 9 + 1024
+
+
+def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths:
+    """The LinkPaths of one link from its passes (PassPaths): classes, depths, materials, omni power, concatenated arrays."""
+    bs = link["bs"]
+    dmax = max(max(p.types.shape[1] for p in parts), 1)
+    padt = lambda x, v=0: np.pad(x, [(0, 0), (0, dmax - x.shape[1])], constant_values=v)
+    types = np.concatenate([padt(p.types) for p in parts])
+    objects = np.concatenate([padt(p.objects, -1) if p.objects is not None
+                              else np.full((len(p.tau), dmax), -1, np.int32) for p in parts])
+    mats = np.where(objects >= 0, run.obj_mat[np.clip(objects, 0, len(run.obj_mat) - 1)], -1)
+    matsets = np.zeros((len(types), len(run.materials)), bool)
+    rr, cc = np.nonzero(mats >= 0)
+    matsets[rr, mats[rr, cc]] = True
+    omni = np.concatenate([(np.abs(p.a[:, :, 0]) ** 2).sum(1) for p in parts]).astype(np.float64)
+    return LinkPaths(run.uid, link, run.stations[bs], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
+                     matsets, np.concatenate([np.full(len(p.tau), p.k, np.int8) for p in parts]), omni,
+                     np.concatenate([p.tau for p in parts]), np.concatenate([p.k_t for p in parts]).reshape(-1, 3),
+                     np.concatenate([p.k_r for p in parts]).reshape(-1, 3), types, objects, run.lib, run.frequency_hz, tick)
 
 
 def _classify(types: np.ndarray) -> np.ndarray:
@@ -647,21 +669,7 @@ class Store:
                 run.lib.ArraySpec.from_dict(m["rx_ports"]),
                 bool((m.get("trace") or {}).get("diffuse_reflection", bool((r.types == DIFFUSE).any()))),
                 {j: v.astype(np.float64) for j, v in r.verts[i].items()}))
-        dmax = max(max(p.types.shape[1] for p in parts), 1)
-        padt = lambda x, v=0: np.pad(x, [(0, 0), (0, dmax - x.shape[1])], constant_values=v)
-        types = np.concatenate([padt(p.types) for p in parts])
-        objects = np.concatenate([padt(p.objects, -1) if p.objects is not None
-                                  else np.full((len(p.tau), dmax), -1, np.int32) for p in parts])
-        mats = np.where(objects >= 0, run.obj_mat[np.clip(objects, 0, len(run.obj_mat) - 1)], -1)
-        matsets = np.zeros((len(types), len(run.materials)), bool)
-        rr, cc = np.nonzero(mats >= 0)
-        matsets[rr, mats[rr, cc]] = True
-        omni = np.concatenate([(np.abs(p.a[:, :, 0]) ** 2).sum(1) for p in parts]).astype(np.float64)
-        lp = LinkPaths(run.uid, link, run.stations[bs], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
-                       matsets, np.concatenate([np.full(len(p.tau), p.k, np.int8) for p in parts]), omni,
-                       np.concatenate([p.tau for p in parts]), np.concatenate([p.k_t for p in parts]).reshape(-1, 3),
-                       np.concatenate([p.k_r for p in parts]).reshape(-1, 3), types, objects, run.lib, run.frequency_hz)
-        return self.link_cache.put(key, lp)
+        return self.link_cache.put(key, assemble(run, link, parts))
 
 
 # ----------------------------------------------------------------------------------------------- settings
@@ -867,7 +875,7 @@ def pass_coefficients(pp: PassPaths, rs: Resolved) -> np.ndarray:
 def coefficients(store: Store, lp: LinkPaths, rs: Resolved):
     """Per-path real-antenna coefficients of all passes [P, Q, S] (NaN rows for an excluded diffuse pass) and notes.
     Only the diffuse-validity rule excludes a pass; any other failure of the antenna terms is an error."""
-    key = (lp.run_uid, lp.link["id"], tuple(sorted(rs.bs_array.element().to_dict().items())),
+    key = (lp.run_uid, lp.link["id"], lp.tick, tuple(sorted(rs.bs_array.element().to_dict().items())),
            tuple(np.round(rs.bs_ort, 9)), tuple(sorted(rs.ue_elem.to_dict().items())), tuple(np.round(rs.ue_ort, 9)))
     hit = store.coef_cache.get(key)
     if hit is not None:
@@ -1218,7 +1226,8 @@ def drawn_paths(lp: LinkPaths, run: Run, sel, pw: dict, d: dict, rs: Resolved):
         ob = [int(o) for o, t in zip(lp.objects[j], lp.types[j]) if t != 0]
         mats = [names[run.obj_mat[o]] if 0 <= o < len(run.obj_mat) and run.obj_mat[o] >= 0 else None for o in ob]
         kt, kr = lp.k_t[j], lp.k_r[j]
-        out.append({"i": int(j), "pass": int(pp.k), "cls": int(lp.cls[j]), "depth": int(lp.depth[j]),
+        out.append({"i": int(j), "pass": int(pp.k), "chain": None if pp.chain is None else int(pp.chain[jl]),
+                    "cls": int(lp.cls[j]), "depth": int(lp.depth[j]),
                     "types": ty, "objects": ob, "materials": mats,
                     "pts": [round(float(x), 3) for x in poly.reshape(-1)],
                     "tau_ns": float(lp.tau[j] * 1e9), "p_panel_db": _f(db(pw["panel"][j])),
@@ -1251,7 +1260,7 @@ class Cancelled(Exception):
 
 
 def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None = None, want_h: bool = True,
-                 cancelled=None):
+                 cancelled=None, tick=None):
     t_all = time.time()
     tm = {}
 
@@ -1259,15 +1268,27 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         if cancelled is not None and cancelled():
             raise Cancelled()
     run = store.run(run_id)
-    if getattr(run, "kind", None) == "track":
-        raise BadRequest(f"{run_id} is a tracked world run (campus_rt.rt_run/4): open it on the /track page")
-    try:
-        link = run.link[int(link_id)]
-    except (KeyError, TypeError, ValueError):
-        raise NotFound(f"{run_id} has no link {link_id!r}") from None
+    tracked = getattr(run, "kind", None) == "track"
+    svc = None
+    if tracked:                                  # a tracked world: the link as it stands at one tick
+        import track
+        svc = track.service(store)
+        if tick is None:
+            raise BadRequest(f"{run_id} is a tracked world run (campus_rt.rt_run/4): the request needs a tick")
+        tick = run.check_tick(tick)
+        link = svc.link_at(run, link_id, tick)
+    else:
+        try:
+            link = run.link[int(link_id)]
+        except (KeyError, TypeError, ValueError):
+            raise NotFound(f"{run_id} has no link {link_id!r}") from None
     if settings is not None and not isinstance(settings, dict):
         raise BadRequest("settings must be an object")
     s = merge(DEFAULTS, settings or {})
+    if tracked:                                  # one instant; the UE moves as the world says
+        s["time"] = {**s["time"], "span_ms": 0.0}
+        s["motion"] = {"speed_kmh": link["speed_mps"] * 3.6, "heading_deg": link["heading_deg"]}
+        s["tau_ref_link"] = None
     rs = resolve(run, link, s)
     arr = rs.bs_array
     M = arr.num_rows * arr.num_cols
@@ -1283,7 +1304,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
                          f"use fewer frames, PRBs or panel elements")
     check()
     t0 = time.time()
-    lp = store.link_paths(run, link["id"])
+    lp = svc.link_paths(run, link, tick) if tracked else store.link_paths(run, link["id"])
     tm["load_s"] = time.time() - t0
     import torch
     with GPU_LOCK:
@@ -1359,4 +1380,5 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         "counts": counts(lp, run, sel, filt), "shares": sh, "spectra": sp,
         "metrics": {"omni": om, "panel": series}, "paths": dr,
         "channel": out_h, "H0": b64(H0), "timing": tm,
+        **({"track": svc.link_track(run, link, tick, lp)} if tracked else {}),
     }

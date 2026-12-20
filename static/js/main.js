@@ -7,16 +7,25 @@ import { $, h, esc, fmt, fmtInt, pct, db10, debounce, decode, download, CLASSES,
 import { heatmap, lines, empty as emptyChart, attachHover } from './charts.js';
 import { antennaGrid, beamDomain, antFreq, binFreq, binRange, isEmpty, nearest, arcLength } from './dsp.js';
 import { SceneView } from './scene3d.js';
+import * as THREE from 'three';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 
 // ------------------------------------------------------------------------------------------- state
 const S = {
   runs: [], projects: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
   settings: null, defaults: null,
   resp: { A: null, B: null }, refState: null,
-  view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false },
+  view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false, pot: 'cls' },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, walkRate: 2, pinned: null, walk: null, pending: false, runGen: 0,
+  tick: 0, trackRate: 100, series: new Map(),      // tracked worlds (campus_rt.rt_run/4): the world time, power-over-time jobs
 };
+// A tracked world run (campus_rt.rt_run/4) reads in the same layout: its timeline is the world time of one window, and a
+// response holds one instant (the link at the current tick).
+const isTrack = () => !!(S.det.A && S.det.A.track);
+const TR = () => S.det.A.track;
+let agentGroup, trackGroup, agentObjs = new Map(), trackLines = new Map();
+const partGeo = new Map();
 const clone = o => JSON.parse(JSON.stringify(o));
 async function getJson(url, opts) {
   const r = await fetch(url, opts);
@@ -29,6 +38,7 @@ const postJson = (url, body, signal) => getJson(url, { method: 'POST', body: JSO
 
 let scene;
 const tip = $('sceneTip');
+const AGENT_COLOR = { body: '#6f86a6', rider: '#6f86a6', cycle: '#4d4d4d', shell: '#8d939b', windows: '#a9c9dd', cabin: '#8d939b' };
 
 // ------------------------------------------------------------------------------------------- small UI factories
 function pills(el, options, value, onChange) {
@@ -87,14 +97,17 @@ async function init() {
   scene = new SceneView($('scene'), {
     onPickUser: l => selectLink(l.id, false, true),          // a click in the scene keeps the view
     onHover: (hit, x, y) => sceneHover(hit, x, y),
-    onClickRay: (ray, which) => { S.pinned = ray ? { ray, which } : null; scene.highlight(ray, which || 'A'); renderDetail(); },
+    onClickRay: (ray, which) => { S.pinned = ray ? { ray, which } : null; scene.highlight(ray, which || 'A'); renderDetail(); drawPot(); },
   });
+  agentGroup = new THREE.Group(); trackGroup = new THREE.Group();
+  scene.scene.add(agentGroup, trackGroup);
   attachHover($('charts'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
   $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
   pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], '3d', v => scene.setView(v));
   pills($('pickMode'), [['link', 'Link'], ['path', 'Path']], 'link', v => scene.setOpts({ pick: v }));
   setBasisPills();
+  buildDrawControls();
   $('frameBtn').onclick = () => scene.frameLink();
   $('layersBtn').onclick = () => { $('layers').hidden = !$('layers').hidden; $('layersBtn').classList.toggle('on', !$('layers').hidden); };
   buildLayers();
@@ -119,15 +132,12 @@ async function init() {
   $('prevLink').onclick = () => stepLink(-1);
   $('nextLink').onclick = () => stepLink(1);
   $('play').onclick = togglePlay;
-  $('unpin').onclick = () => { S.pinned = null; scene.highlight(null); renderDetail(); };
+  $('unpin').onclick = () => { S.pinned = null; scene.highlight(null); renderDetail(); drawPot(); };
   $('resetPaths').onclick = () => {                      // selection and drawing back to the defaults
     S.settings.filters = clone(S.defaults.filters); S.settings.draw = clone(S.defaults.draw);
     S.view.basis = S.settings.draw.basis; setBasisPills();
     S.view.colorBy = 'class'; S.view.widthByPower = true; S.view.thickness = 1; $('thick').value = 1; $('thick').oninput();
-    scene.setOpts({ colorBy: 'class', widthByPower: true, thickness: 1 }); refresh();
-  };
-  $('resetContrib').onclick = () => {                    // every mechanism, interaction count and material included again
-    S.settings.filters = { ...clone(S.defaults.filters), prune_channel: S.settings.filters.prune_channel }; refresh();
+    scene.setOpts({ colorBy: 'class', widthByPower: true, thickness: 1 }); buildDrawControls(); refresh();
   };
   $('resetParams').onclick = () => {                     // parameter values only: path selection, open groups and scroll stay
     for (const k of PARAM_KEYS) S.settings[k] = clone(S.defaults[k]);
@@ -142,12 +152,21 @@ async function init() {
   document.querySelectorAll('.collapsible').forEach(el => el.onclick = () => { el.classList.toggle('closed'); $(el.dataset.target).hidden = el.classList.contains('closed'); });
   document.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-    if (e.key === 'ArrowRight') { stepLink(1); e.preventDefault(); }
-    if (e.key === 'ArrowLeft') { stepLink(-1); e.preventDefault(); }
+    if (isTrack()) {                                     // a tracked world: left and right step the world time, up and down the links
+      const big = e.ctrlKey || e.altKey ? 100 : e.shiftKey ? 10 : 1;
+      if (e.key === 'ArrowRight') { setTick(S.tick + big); e.preventDefault(); }
+      if (e.key === 'ArrowLeft') { setTick(S.tick - big); e.preventDefault(); }
+      if (e.key === 'ArrowDown') { stepLink(1); e.preventDefault(); }
+      if (e.key === 'ArrowUp') { stepLink(-1); e.preventDefault(); }
+    } else {
+      if (e.key === 'ArrowRight') { stepLink(1); e.preventDefault(); }
+      if (e.key === 'ArrowLeft') { stepLink(-1); e.preventDefault(); }
+    }
     if (e.key === ' ') { togglePlay(); e.preventDefault(); }
     if (e.key === 'Escape') closeModal();
   });
-  setupScrub(); setupSplit(); setupSceneResize(); buildCharts(); setRatePills();
+  setupScrub(); setupSplit(); setupSceneResize(); buildCharts(); setRatePills(); setupSteps();
+  $('tickIn').onchange = () => setTick(+$('tickIn').value);
   window.addEventListener('resize', debounce(() => { renderCharts(); if (!$('modal').hidden) drawModal(); }, 120));
 
   const r = await get('/api/runs');
@@ -156,12 +175,12 @@ async function init() {
   const url = new URLSearchParams(location.search);
   const defRun = p => p && p.default_run && S.runs.find(x => x.project === p.key && x.path === p.default_run);
   const first = (url.get('run') && S.runs.some(x => x.id === url.get('run')) ? url.get('run') : null)
-    || (defRun(S.projects[0]) || S.runs.find(x => !x.track) || S.runs[0] || {}).id;      // tracked worlds open on /track
+    || (defRun(S.projects[0]) || S.runs[0] || {}).id;
   fillRunSelects(first);
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
-  await loadRun(first, url.get('link') ? +url.get('link') : null);
+  await loadRun(first, url.get('link') ? +url.get('link') : null, url.get('tick') !== null ? +url.get('tick') : null);
   const cmp = url.get('ref') || url.get('cmp');
-  if (cmp && S.runs.some(r => r.id === cmp)) {                 // a reference given in the address: that run, run settings
+  if (cmp && S.runs.some(r => r.id === cmp && !r.track) && !isTrack()) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);
     S.ref = { run: cmp, settings: clone(S.defaults), name: d.summary.name };
     S.det.B = d; S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'off';
@@ -179,7 +198,7 @@ async function runDetails(id, fresh = false) {
   return S.detCache[id];
 }
 function saveRef() {
-  if (!S.resp.A) return;
+  if (!S.resp.A || isTrack()) return;
   S.ref = { run: S.runA, settings: clone(S.settings), name: S.det.A.summary.name };
   S.det.B = S.det.A; S.refState = null;
   renderRefChip(); applyCompare(); renderLinkList(); refresh();
@@ -339,9 +358,7 @@ function fillRunSelects(sel) {
 
 // ------------------------------------------------------------------------------------------- runs
 // A newer call supersedes an older one: its result is dropped, and the scene keeps the newest buildings only.
-async function loadRun(id, keepLink) {
-  const info = S.runs.find(x => x.id === id);
-  if (info && info.track) { location.href = `/track?run=${encodeURIComponent(id)}&link=${keepLink ?? ''}`; return; }   // campus_rt.rt_run/4
+async function loadRun(id, keepLink, tick = null) {
   const gen = ++S.runGen;
   busy(true, 'loading run');
   let d;
@@ -353,14 +370,18 @@ async function loadRun(id, keepLink) {
   S.runA = id; S.det.A = d;
   if (S.fillProjects) S.fillProjects();
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
-  S.resp.A = null; S.pinned = null; scene.highlight(null);
+  S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map(); S.walk = null;
+  if (d.track) { if (S.ref) clearRef(); S.tick = clamp(tick ?? d.track.time.start_ms, d.track.time.start_ms, d.track.time.stop_ms); }
+  setTrackMode(!!d.track);
+  if (d.track) trackReadout();
   renderRunCard(d);
   buildLinkFilters(d);
   const matOf = f => { const stem = f.replace(/\.ply$/, ''); const m = d.materials.find(m => m.objects.some(o => o.name.endsWith(stem))); return m ? m.key : stem; };
   scene.loadScene(id, d.scene_files, matOf);
-  scene.setUsers(d.links);
+  if (d.track) { buildTracks(d); buildAgents(d); scene.setUsers([]); } else { clearWorld(); scene.setUsers(d.links); }
   const ids = d.links.map(l => l.id);
   S.linkId = ids.includes(keepLink) ? keepLink : (S.linkId !== null && ids.includes(S.linkId) ? S.linkId : ids[0]);
+  buildDrawControls();
   buildParams();
   renderLinkList();
   selectLink(S.linkId, true);
@@ -382,7 +403,34 @@ function applyCompare() {
   renderAll();
 }
 
+function renderTrackRunCard(d) {
+  const i = d.info, T = d.track.time, sy = d.system || {}, lib = d.library || {}, sc = i.scene || {};
+  const cnt = c => d.track.agents.filter(a => a.class === c).length;
+  const pn = ['', 'first', 'diffuse', 'third'];
+  const rows = [
+    ['Window', `${T.start_ms}–${T.stop_ms} ms · ${fmtInt(T.stop_ms - T.start_ms + 1)} ticks of 1 ms`],
+    ['Files', `blocks of ${T.block_ms} ms · previews every ${T.preview_ms} ms`],
+    ['Scene', `${sc.version ?? '—'} · ${sc.detail ?? '—'} · ${sc.rt_dir || 'rt'}${sc.clutter ? ' · clutter' : ''}`],
+    ['Agents', `${cnt('pedestrian')} walking · ${cnt('standing')} standing · ${cnt('cyclist')} cyclists · ${cnt('car')} cars`],
+    ['UEs', `${d.track.ues.length} · orientation ${d.track.orientation_policy === 'heading' ? 'along the heading' : 'fixed per UE'}`],
+    ['Per ms', `${d.track.passes.map(n => pn[n]).join(' and ')} pass · every path of the window`],
+    ['Preview', `diffuse paths and interaction points, every ${T.preview_ms} ms`],
+    ['Sionna RT', i.sionna_rt || '—'],
+    ['rtlib', `${lib.path || '—'}${lib.version ? ' · ' + lib.version : ''}${lib.commit ? ' · ' + lib.commit : ''}`],
+    ['Code', i.code_version || '—'],
+    ['Run time', `${typeof i.seconds === 'number' ? fmt(i.seconds / 60, 1) + ' min' : '—'} on ${i.host || '—'}`],
+    ['Links', `${d.links.length}: ${d.stations.length} stations (${d.stations.map(s => s.name).join(', ')}) × ${d.track.ues.length} UEs`],
+    ['Carrier', `${fmt(d.summary.frequency_hz / 1e9, 2)} GHz · ${sy.num_prb} PRB · ${sy.scs_hz / 1e3} kHz · RBG ${sy.rbg_size}`],
+  ];
+  $('runHead').textContent = d.summary.group;
+  $('runBody').innerHTML = '';
+  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name), h('div', { class: 'run-note' }, i.note || ''),
+    h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
+    ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)));
+}
+
 function renderRunCard(d) {
+  if (d.track) return renderTrackRunCard(d);
   const i = d.info, sy = d.system || {}, pas = d.passes || {};
   const mech = c => !c ? '—' : [c.los && 'LOS', c.specular_reflection && 'specular', c.diffraction && ('diffraction' + (c.diffraction_lit_region ? ' (lit region)' : '') + (c.edge_diffraction ? ' + edges' : '')),
     c.diffuse_reflection && 'diffuse', c.refraction && 'refraction'].filter(Boolean).join(', ');
@@ -414,6 +462,11 @@ function renderRunCard(d) {
 
 // ------------------------------------------------------------------------------------------- links
 function buildLinkFilters(d) {
+  const tk = !!d.track;
+  $('fLos').parentElement.hidden = tk; $('fRoad').hidden = tk; $('fDmin').parentElement.hidden = tk;
+  document.querySelector('#linkCard .list-head').className = 'list-head' + (tk ? ' tk' : '');
+  document.querySelector('#linkCard .list-head').innerHTML = tk ? '<span>id</span><span>bs</span><span>UE</span><span class="r">d<sub>2D</sub> m</span>'
+    : '<span>id</span><span>bs</span><span></span><span class="r">d<sub>2D</sub> m</span><span class="r">gain dB</span>';
   const names = d.stations.map(s => s.name);
   if (S.filt.bs !== 'all' && !names.includes(S.filt.bs)) S.filt.bs = 'all';
   pills($('fStation'), [['all', 'All'], ...names.map(s => [s, s])], S.filt.bs, v => { S.filt.bs = v; renderLinkList(); });
@@ -441,6 +494,7 @@ function filteredLinks() {
       if (m) for (let i = +m[1]; i <= +m[2]; i++) ids.add(i); else if (/^\d+$/.test(part)) ids.add(+part);
     }
   }
+  if (d.track) return d.links.filter(l => (f.bs === 'all' || l.bs === f.bs) && (!ids || ids.has(l.id)));
   let L = d.links.filter(l => (f.bs === 'all' || l.bs === f.bs) && (f.los === 'all' || (f.los === 'los') === !!l.los) &&
     (f.road === 'all' || String(l.road) === f.road) && (l.d2d_m ?? 0) >= f.dmin && (l.d2d_m ?? 0) <= f.dmax && (!ids || ids.has(l.id)));
   if (f.sort === 'd') L = [...L].sort((a, b) => a.d2d_m - b.d2d_m);
@@ -456,6 +510,13 @@ function renderLinkList() {
   const frag = document.createDocumentFragment();
   for (const l of L) {
     const pr = S.ref ? refPairing(l.id) : { ok: true };
+    if (isTrack()) {
+      const row = h('div', { class: 'lrow tk' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.bs} · UE ${l.ue} · distance at the start of the window` },
+        h('span', {}, l.id), h('span', {}, l.bs), h('span', {}, l.ue), h('span', { class: 'r' }, fmt(l.d2d_m, 1)));
+      row.onclick = () => selectLink(l.id);
+      frag.append(row);
+      continue;
+    }
     const row = h('div', { class: 'lrow' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.bs} · road ${l.road}${pr.ok ? '' : ' · ' + pr.why}` },
       h('span', {}, l.id), h('span', {}, l.bs), h('i', { class: 'los' + (l.los ? '' : ' n') }),
       h('span', { class: 'r' }, fmt(l.d2d_m, 1)), h('span', { class: 'r' + (pr.ok ? '' : ' miss') }, fmt(l.stored.path_gain_db, 1)));
@@ -478,7 +539,7 @@ function stepLink(k) {
 }
 
 function updateUrl() {
-  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}&link=${S.linkId}${S.ref ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
+  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
 }
 
 function currentLink() { return S.det.A && S.det.A.links.find(l => l.id === S.linkId); }
@@ -493,10 +554,11 @@ function selectLink(id, reframe = false, keepCamera = false) {
   const st = curStation();
   scene.setLink('A', l, st, null);
   if (!keepCamera) scene.frameLink();
+  if (isTrack()) { colourCarrier(); applyTracks(); fetchWorld(S.tick); }
   scene.setStations('A', S.det.A.stations, l.bs, null);
   S.pinned = null; scene.highlight(null); renderDetail();
   updateUrl();
-  const w = S.det.A.walks.find(w => w.links.includes(id)) || null;
+  const w = (S.det.A.walks || []).find(w => w.links.includes(id)) || null;
   if (!w) S.walk = null;
   else if (!S.walk || S.walk.bs !== w.bs || S.walk.traj !== w.traj) {
     const pos = w.links.map(i => S.det.A.links.find(x => x.id === i).position);
@@ -576,6 +638,7 @@ function buildParams() {
     }
   };
   group('ue', 'User', [
+    ...(isTrack() ? [h('div', { class: 'note', style: { marginTop: 0 } }, 'Position, orientation and speed come from the world at the current tick.')] : []),
     prow('Element', selectEl([['iso', 'isotropic'], ['dipole', 'short dipole'], ['hw_dipole', 'half-wave dipole'], ['tr38901', '38.901 sector']], v(s.ue, 'pattern', ue.pattern), x => { s.ue.pattern = x === ue.pattern ? null : x; changed(); })),
     prow('Polarisation', pillsEl([['V', 'V'], ['H', 'H'], ['VH', 'VH'], ['cross', '±45']], v(s.ue, 'polarization', ue.polarization), x => { s.ue.polarization = x === ue.polarization ? null : x; rebuilt(); })),
     h('div', { class: 'trow' }, 'Override orientation', toggle(!!s.ue.orientation_deg, on => {
@@ -586,7 +649,7 @@ function buildParams() {
   // motion
   const [spI, spV] = slider({ min: 0, max: 120, step: 0.5, value: s.motion.speed_kmh, fmt: x => fmt(x, 1, ' km/h'), onChange: x => { s.motion.speed_kmh = x; changed(); } });
   const [hdI, hdV] = slider({ min: -180, max: 180, step: 1, value: s.motion.heading_deg, fmt: x => fmt(x, 0, '°'), onChange: x => { s.motion.heading_deg = x; changed(); } });
-  group('motion', 'Motion', [prow('Speed', spI, spV), prow('Heading', hdI, hdV), h('div', { class: 'note' }, 'Heading 0° is +x (east), 90° is +y.')]);
+  if (!isTrack()) group('motion', 'Motion', [prow('Speed', spI, spV), prow('Heading', hdI, hdV), h('div', { class: 'note' }, 'Heading 0° is +x (east), 90° is +y.')]);
   // frequency
   group('freq', 'Frequency grid', [
     prow('Carrier', h('span', { class: 'val mono', style: { width: 'auto' } }, `${fmt(d.summary.frequency_hz / 1e9, 2)} GHz (the run's)`)),
@@ -596,7 +659,7 @@ function buildParams() {
   ]);
   // time
   const [tsI, tsV] = slider({ min: 10, max: 2000, step: 10, value: s.time.span_ms, fmt: x => fmt(x, 0, ' ms'), onChange: x => { s.time.span_ms = x; changed(); }, log: true });
-  group('time', 'Frames', [prow('Span', tsI, tsV),
+  if (!isTrack()) group('time', 'Frames', [prow('Span', tsI, tsV),
     prow('Step', pillsEl([[0.5, '0.5'], [1, '1'], [2, '2'], [5, '5'], [10, '10 ms']], s.time.step_ms, x => { s.time.step_ms = +x; changed(); })),
     prow('Phase ref.', pillsEl([['absolute', 'absolute'], ['los', 'LOS delay']], s.tau_ref, x => { s.tau_ref = x; changed(); }, 'pills sm')),
     h('div', { class: 'note' }, 'One reference delay per link, kept over all frames: absolute (as H.npy) or the line-of-sight distance / c. At most 2001 frames: a longer span gets a coarser step.')]);
@@ -658,11 +721,11 @@ async function doRefresh(attempt = 0) {
   if (ctrl) ctrl.abort();
   ctrl = new AbortController();
   const my = ++reqNo, signal = ctrl.signal;
-  const runA = S.runA, linkId = S.linkId, ref = S.ref, detB = S.det.B;
+  const runA = S.runA, linkId = S.linkId, ref = isTrack() ? null : S.ref, detB = S.det.B, tick = isTrack() ? S.tick : undefined;
   busy(true, 'computing'); S.pending = true;
   const pairing = refPairing(linkId);
   try {
-    const pa = postJson('/api/link', { run: runA, link: linkId, settings: forLink(S.settings, S.det.A, linkId) }, signal);
+    const pa = postJson('/api/link', { run: runA, link: linkId, tick, settings: forLink(S.settings, S.det.A, linkId) }, signal);
     const pb = ref && pairing.ok
       ? postJson('/api/link', { run: ref.run, link: linkId, settings: forLink(ref.settings, detB, linkId) }, signal)
         .then(x => ({ ok: x }), e => (e.name === 'AbortError' ? Promise.reject(e) : { err: e }))
@@ -673,8 +736,9 @@ async function doRefresh(attempt = 0) {
     S.resp.B = b && b.ok ? prep(b.ok) : null;
     S.refState = !ref ? null : !pairing.ok ? { kind: 'missing', text: pairing.why } : (b && b.err ? { kind: 'error', text: 'Reference failed: ' + b.err.message } : null);
     const T = a.resolved.times_s.length;
-    if (!S.walk && S.frame >= T) S.frame = 0;
-    const t = curTime(), l = currentLink();
+    if (!S.walk && !isTrack() && S.frame >= T) S.frame = 0;
+    if (isTrack() && a.track.tick !== S.tick) return;                     // the time has moved on: the next response follows
+    const t = curTime(), l = isTrack() ? a.link : currentLink();
     scene.setLink('A', l, a.station, a.resolved, t);
     scene.setStations('A', S.det.A.stations, l.bs, a.resolved);
     if (S.resp.B) {
@@ -682,6 +746,7 @@ async function doRefresh(attempt = 0) {
       scene.setStations('B', detB.stations, S.resp.B.link.bs, S.resp.B.resolved);
     } else { scene.setLink('B', null); scene.setStations('B', null); }
     scene.setPaths('A', S.resp.A); scene.setPaths('B', S.resp.B);
+    if (isTrack()) applyWorld(a.track.world);
     rebindPin();
     renderAll();
   } catch (e) {
@@ -703,7 +768,7 @@ function renderEmpty(text) {
   S.resp.A = null; S.resp.B = null; S.pinned = null;
   scene.setPaths('A', null); scene.setPaths('B', null); scene.highlight(null);
   $('heroLabel').textContent = `Link ${S.linkId}`; $('heroNum').textContent = '—'; $('heroSub').textContent = ''; $('heroRead').textContent = text;
-  for (const id of ['metrics', 'paths', 'contrib']) $(id).innerHTML = '';
+  for (const id of ['metrics', 'contrib']) $(id).innerHTML = '';
   $('metrics').append(h('div', { class: 'note' }, text));
   for (const c of CHARTS) { const { plot, sub } = chartEls[c.id]; sub.textContent = ''; const [cv] = canvasesFor(plot, 1); emptyChart(cv, 'no data'); }
   renderDetail();
@@ -713,7 +778,8 @@ function renderEmpty(text) {
 function rebindPin() {
   if (!S.pinned) return;
   const r = S.resp[S.pinned.which];
-  const nr = r && r.paths.rays.find(x => x.pass === S.pinned.ray.pass && x.i === S.pinned.ray.i);
+  const same = x => x.pass === S.pinned.ray.pass && (x.chain !== null && x.chain !== undefined ? x.chain === S.pinned.ray.chain : x.i === S.pinned.ray.i);
+  const nr = r && r.paths.rays.find(same);
   if (nr) { S.pinned.ray = nr; scene.highlight(nr, S.pinned.which); } else { S.pinned = null; scene.highlight(null); }
 }
 
@@ -730,7 +796,7 @@ function prep(r) {
 // ------------------------------------------------------------------------------------------- render all
 function renderAll() {
   const A = S.resp.A; if (!A) return;
-  renderHero(); renderMetrics(); renderPaths(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail();
+  renderHero(); renderMetrics(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail();
   const w = [...A.warnings];
   if (S.refState) w.push({ kind: 'ref', text: S.refState.text });
   if (S.resp.B) for (const x of S.resp.B.warnings) if (x.kind !== 'span') w.push({ text: 'Reference: ' + x.text });
@@ -752,11 +818,11 @@ function showWarn(ws) {
 
 function renderHero() {
   const A = S.resp.A, l = A.link, om = A.metrics.omni || {};
-  $('heroLabel').textContent = `Link ${l.id} · station ${l.bs} · road ${l.road}`;
+  $('heroLabel').textContent = A.track ? `Link ${l.id} · station ${l.bs} → UE ${l.ue}` : `Link ${l.id} · station ${l.bs} · road ${l.road}`;
   $('heroNum').textContent = fmt(om.path_gain_db, 1);
   $('heroUnit').textContent = 'dB path gain';
   const los = om.has_los ? 'line of sight' : (l.los ? 'line of sight, no LOS path selected' : 'shadowed');
-  $('heroSub').textContent = `${los} · ${fmt(l.d2d_m, 1)} m`;
+  $('heroSub').textContent = A.track ? `${los} · ${fmt(l.d2d_m, 1)} m · tick ${A.track.tick} ms` : `${los} · ${fmt(l.d2d_m, 1)} m`;
   const c = A.counts.total, pruned = A.settings.filters.prune_channel;
   const box = $('heroRead'); box.innerHTML = '';
   box.append(h('b', {}, fmtInt(c.sel)), ` of ${fmtInt(c.all)} paths ${pruned ? `in the channel (strongest of ${fmtInt(c.filtered)} selected)` : 'selected'}`);
@@ -764,11 +830,11 @@ function renderHero() {
 }
 
 // ------------------------------------------------------------------------------------------- frames and times
-function curTime() { return S.walk || !S.resp.A ? 0 : (S.resp.A.resolved.times_s[S.frame] ?? 0); }
+function curTime() { return S.walk || isTrack() || !S.resp.A ? 0 : (S.resp.A.resolved.times_s[S.frame] ?? 0); }
 // Index of the frame of response r at the current time, or -1 when r has no frame there (beyond its span).
 function frameIdx(r) {
   if (!r) return -1;
-  if (S.walk) return 0;
+  if (S.walk || r.track) return 0;
   const ts = r.resolved.times_s, t = curTime(), j = nearest(ts, t);
   const half = (r.resolved.step_ms || 0) * 1e-3 / 2 + 1e-9;
   return j >= 0 && Math.abs(ts[j] - t) <= half ? j : -1;
@@ -793,7 +859,7 @@ function renderMetrics() {
   const A = S.resp.A, B = S.resp.B, box = $('metrics');
   box.innerHTML = '';
   const t = curTime() * 1e3;
-  $('metricHead').textContent = S.walk ? `step ${S.frame}` : `t = ${fmt(t, 1)} ms`;
+  $('metricHead').textContent = A.track ? `tick ${A.track.tick} ms` : S.walk ? `step ${S.frame}` : `t = ${fmt(t, 1)} ms`;
   if (!B) {
     const g = h('div', { class: 'mgrid' });
     for (const [k, f, u, d, title] of METRICS) g.append(h('div', { class: 'mrow', title: title(A) }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, fmt(f(A), d), h('small', {}, u))));
@@ -827,67 +893,43 @@ function selectionText(f, d) {
   return parts.join(' · ');
 }
 
-function renderPaths() {
-  const A = S.resp.A, s = S.settings, box = $('paths');
-  box.innerHTML = '';
-  const f = s.filters, cnt = A.counts;
-  const on = c => f.classes.includes(c);
-  const chipsCls = h('div', { class: 'chips' }, ...CLASSES.map(c => {
-    const ch = h('span', { class: 'chip' + (on(c) ? '' : ' off') + (c === 'diffuse' && A.diffuse_excluded ? ' warn' : ''), title: `${CLASS_NAME[c]}: ${cnt.class[c].all} paths` },
-      h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), CLASS_SHORT[c], h('span', { class: 'n' }, fmtInt(cnt.class[c].all)));
-    ch.onclick = () => { f.classes = on(c) ? f.classes.filter(x => x !== c) : [...f.classes, c]; refresh(); };
-    return ch;
-  }));
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Mechanism')), chipsCls);
-  if (A.diffuse_excluded) box.append(h('div', { class: 'note warn' }, 'Diffuse pass not in the panel channel: it holds only for the polarisation and orientation it was traced with.'));
-  const depths = Object.keys(cnt.depth).map(Number);
-  const dOn = d => f.depths === null || f.depths === undefined || f.depths.includes(d);
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Interactions')), h('div', { class: 'chips' }, ...depths.map(d => {
-    const ch = h('span', { class: 'chip' + (dOn(d) ? '' : ' off'), title: `${cnt.depth[d].all} paths with ${d} interactions` }, String(d), h('span', { class: 'n' }, fmtInt(cnt.depth[d].all)));
-    ch.onclick = () => { const cur = f.depths ?? depths; f.depths = dOn(d) ? cur.filter(x => x !== d) : [...cur, d].sort((a, b) => a - b); if (f.depths.length === depths.length) f.depths = null; refresh(); };
-    return ch;
-  })));
-  const mats = A.materials.filter(m => cnt.material[m] && cnt.material[m].all > 0);
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials'), h('span', { class: 'r mini' }, 'off removes every path touching it')), h('div', { class: 'chips' }, ...mats.map(m => {
-    const off = f.materials_off.includes(m);
-    const ch = h('span', { class: 'chip' + (off ? ' off' : ''), title: `${cnt.material[m].all} paths touch ${matName(m)}` }, h('i', { class: 'sw sq', style: { background: matColor(m) } }), matName(m), h('span', { class: 'n' }, fmtInt(cnt.material[m].all)));
-    ch.onclick = () => { f.materials_off = off ? f.materials_off.filter(x => x !== m) : [...f.materials_off, m]; refresh(); };
-    return ch;
-  })));
-  const d = s.draw;
-  const [nI, nV] = slider({ min: 1, max: 3000, value: Math.max(1, d.n), log: true, fmt: x => fmtInt(x), onChange: x => { d.n = x; refresh(); } });
-  const [tI, tV] = slider({ min: -100, max: 0, step: 1, value: d.rel_db ?? -100, fmt: x => fmt(x, 0, ' dB'), onChange: x => { d.rel_db = x; refresh(); } });
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Drawing')),
-    prow('Strongest', nI, nV), prow('Threshold', tI, tV),
-    prow('Colour', pillsEl([['class', 'Mechanism'], ['power', 'Power']], S.view.colorBy, x => { S.view.colorBy = x; scene.setOpts({ colorBy: x }); renderLegend(); })),
-    prow('Diffuse as', pillsEl([['rays', 'Rays'], ['points', 'Points']], d.diffuse_points ? 'points' : 'rays', x => { d.diffuse_points = x === 'points'; refresh(); })),
-    h('div', { class: 'trow', title: 'Widths share a total that grows with the number of drawn rays, by power, between a lower and an upper limit' }, 'Width by power', toggle(S.view.widthByPower, x => { S.view.widthByPower = x; scene.setOpts({ widthByPower: x }); })),
-    h('div', { class: 'trow', title: 'Apply the strongest-N and threshold rule to every selected path (with or without stored points): the channel, metrics, spectra and shares then use those paths only' }, 'Prune the channel too', toggle(!!f.prune_channel, x => { f.prune_channel = x; refresh(); })));
-  const p = A.paths;
-  box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} rays${p.n_points ? ` and ${fmtInt(p.n_points)} scatter points` : ''} drawn of ${fmtInt(p.n_drawable)} paths with stored points (${fmtInt(p.n_selected)} ${f.prune_channel ? 'in the channel' : 'selected'}); diffuse points are stored for the strongest paths of each link only.`));
-  if (p.basis_note) box.append(h('div', { class: 'note warn' }, 'Drawing ' + p.basis_note + '.'));
-  if (S.ref) {
-    const l = currentLink(), a = effective(s, S.det.A, l), b = effective(S.ref.settings, S.det.B || S.det.A, l);
-    if (!same(a.filters, b.filters) || !same(a.draw, b.draw))
-      box.append(h('div', { class: 'note', style: { color: 'var(--accent)' } }, 'Reference selection: ' + selectionText(S.ref.settings.filters, S.ref.settings.draw) + '.'));
-  }
-}
+// ------------------------------------------------------------------------------------------- paths & contribution
+// One card for the selection of paths and what it contributes: each mechanism, interaction count and material appears
+// once, with its power share (of the power basis chosen above), its path count and the toggle that includes it. How the
+// selected paths are drawn is set in the display settings of the scene.
+const kfmt = v => v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? Math.round(v / 1e3) + 'k' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(v);
 
-// ------------------------------------------------------------------------------------------- contribution
 function renderContrib() {
-  const A = S.resp.A, B = S.resp.B, basis = S.view.basis, box = $('contrib');
+  const A = S.resp.A, B = S.resp.B, basis = S.view.basis, box = $('contrib'), s = S.settings, p = A.paths;
   box.innerHTML = '';
-  const sh = A.shares[basis], f = S.settings.filters;
+  const sh = A.shares[basis], f = s.filters, cnt = A.counts;
   const shB = B && !B.shares[basis].empty ? B.shares[basis] : null;
-  if (sh.empty) { box.append(h('div', { class: 'note' }, 'This link has no power in this basis (no path, or every path left out).')); return; }
+  const notes = () => {
+    box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} rays${p.n_points ? ` and ${fmtInt(p.n_points)} scatter points` : ''} drawn of ${fmtInt(p.n_drawable)} paths with stored points (${fmtInt(p.n_selected)} ${f.prune_channel ? 'in the channel' : 'selected'}); diffuse points are stored for the strongest paths of each link only.`));
+    if (A.track) {
+      const t = A.track, d = t.preview_distance_ms;
+      box.append(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of the ${fmtInt(t.paths_per_ms)} per-ms paths have points and the rest are counted but not drawn. `
+        + `The ${fmtInt(t.diffuse_kept)} diffuse paths are the preview's, at ${t.preview_tick} ms${t.kept_share.pass2 != null ? `, ${pct(t.kept_share.pass2, 1)} of the diffuse power` : ''}.`));
+    }
+    if (p.basis_note) box.append(h('div', { class: 'note warn' }, 'Drawing ' + p.basis_note + '.'));
+    if (S.ref) {
+      const l = currentLink(), a = effective(s, S.det.A, l), b = effective(S.ref.settings, S.det.B || S.det.A, l);
+      if (!same(a.filters, b.filters) || !same(a.draw, b.draw))
+        box.append(h('div', { class: 'note', style: { color: 'var(--accent)' } }, 'Reference selection: ' + selectionText(S.ref.settings.filters, S.ref.settings.draw) + '.'));
+    }
+  };
+  if (sh.empty) { box.append(h('div', { class: 'note' }, 'This link has no power in this basis (no path, or every path left out).')); notes(); return; }
   if (basis === 'panel' && !sh.defined) box.append(h('div', { class: 'note warn' }, 'Panel shares leave out the diffuse pass (not valid for these antenna settings).'));
+  if (A.diffuse_excluded) box.append(h('div', { class: 'note warn' }, 'Diffuse pass not in the panel channel: it holds only for the polarisation and orientation it was traced with.'));
+  // mechanisms
   const stack = h('div', { class: 'stack' }, ...CLASSES.map(c => h('i', { class: f.classes.includes(c) ? '' : 'off', style: { flex: `${sh.class[c] || 0} 1 0`, background: CLASS_COLOR[c] }, title: `${CLASS_NAME[c]} ${pct(sh.class[c], 2)}` })));
   const list = h('div', { class: 'share-list' + (shB ? ' ab' : '') });
   if (shB) list.append(h('span'), h('span'), h('span'), h('span', { class: 'v hd' }, 'cur'), h('span', { class: 'v2 hd' }, 'ref'));
   const toggleClass = c => { f.classes = f.classes.includes(c) ? f.classes.filter(x => x !== c) : [...f.classes, c]; refresh(); };
   for (const c of CLASSES) {
     const off = !f.classes.includes(c);
-    list.append(check(!off, () => toggleClass(c), `include ${CLASS_NAME[c].toLowerCase()} paths`), h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), h('span', { class: off ? 'off' : '' }, CLASS_NAME[c]),
+    list.append(check(!off, () => toggleClass(c), `include ${CLASS_NAME[c].toLowerCase()} paths`), h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }),
+      h('span', { class: off ? 'off' : '', title: `${CLASS_NAME[c]}: ${fmtInt(cnt.class[c].all)} paths, ${fmtInt(cnt.class[c].sel)} in the channel` }, CLASS_NAME[c], h('span', { class: 'cnt' }, kfmt(cnt.class[c].all))),
       h('span', { class: 'v' + (off ? ' off' : '') }, pct(sh.class[c], 1)), h('span', { class: 'v2', title: 'reference' }, shB ? pct(shB.class[c], 1) : ''));
   }
   const slant = A.resolved.power_basis.panel;
@@ -898,26 +940,48 @@ function renderContrib() {
   const mx = Math.max(...dk.map(k => sh.depth[k] || 0), 1e-9);
   const dOn = d => f.depths === null || f.depths === undefined || f.depths.includes(+d);
   const toggleDepth = k => { const all = dk.map(Number), cur = f.depths ?? all; f.depths = dOn(k) ? cur.filter(x => x !== +k) : [...cur, +k].sort((a, b) => a - b); if (f.depths.length === all.length) f.depths = null; refresh(); };
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Interactions'), h('span', { class: 'r mini' }, 'tick to include')), h('div', { class: 'cols' }, ...dk.map(k => h('div', { class: 'c' + (dOn(k) ? '' : ' off'), title: `${k} interactions: ${pct(sh.depth[k], 2)}${shB ? ' · ref ' + pct(shB.depth[k], 2) : ''}` },
-    h('span', {}, pct(sh.depth[k], 0)), h('i', { style: { height: Math.max(1, (sh.depth[k] || 0) / mx * 34) + 'px' } }), h('span', { class: 'ck' }, check(dOn(k), () => toggleDepth(k), `include paths with ${k} interactions`), k)))));
+  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Interactions'), h('span', { class: 'r mini' }, 'tick to include')), h('div', { class: 'cols' }, ...dk.map(k => h('div', { class: 'c' + (dOn(k) ? '' : ' off'), title: `${k} interactions: ${pct(sh.depth[k], 2)} of the power, ${fmtInt(cnt.depth[k].all)} paths${shB ? ' · ref ' + pct(shB.depth[k], 2) : ''}` },
+    h('span', {}, pct(sh.depth[k], 0)), h('i', { style: { height: Math.max(1, (sh.depth[k] || 0) / mx * 34) + 'px' } }), h('span', { class: 'ck' }, check(dOn(k), () => toggleDepth(k), `include paths with ${k} interactions`), k), h('span', { class: 'cnt' }, kfmt(cnt.depth[k].all))))));
   // materials
   const mats = Object.entries(sh.material).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const hb = h('div', { class: 'hbars' });
   for (const [m, v] of mats) {
     const off = f.materials_off.includes(m);
     hb.append(check(!off, () => { f.materials_off = off ? f.materials_off.filter(x => x !== m) : [...f.materials_off, m]; refresh(); }, `include paths touching ${matName(m)}`),
-      h('span', { class: 'k' + (off ? ' off' : ''), title: matName(m) }, matName(m)), h('span', { class: 'bar' }, h('i', { style: { width: Math.max(0.5, v * 100) + '%', background: '#6f6f6c' } }),
+      h('span', { class: 'k' + (off ? ' off' : ''), title: `${matName(m)}: ${fmtInt(cnt.material[m].all)} paths touch it` }, matName(m), h('span', { class: 'cnt' }, kfmt(cnt.material[m].all))), h('span', { class: 'bar' }, h('i', { style: { width: Math.max(0.5, v * 100) + '%', background: '#6f6f6c' } }),
       shB && shB.material[m] !== undefined && shB.material[m] !== null ? h('i', { class: 'b', style: { width: Math.max(0.5, shB.material[m] * 100) + '%' }, title: 'reference ' + pct(shB.material[m]) }) : null), h('span', { class: 'v' }, pct(v, 1)));
   }
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials')), h('div', { class: 'note', style: { marginTop: 0, marginBottom: '5px' } }, 'Power of the paths touching each material (overlapping, not additive).'), hb);
-  box.append(h('div', { class: 'note' }, `The ${A.settings.filters.prune_channel ? 'channel (pruned selection)' : 'selection'} holds ${pct(sh.selected, 1)} of the ${basis === 'panel' ? 'panel' : 'omni'} power${shB ? ` (reference ${pct(shB.selected, 1)})` : ''}; channel views and metrics use it only.`));
+  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials'), h('span', { class: 'r mini' }, 'off removes every path touching it')), h('div', { class: 'note', style: { marginTop: 0, marginBottom: '5px' } }, 'Power of the paths touching each material (overlapping, not additive).'), hb);
+  box.append(h('div', { class: 'note' }, `The ${f.prune_channel ? 'channel (pruned selection)' : 'selection'} holds ${pct(sh.selected, 1)} of the ${basis === 'panel' ? 'panel' : 'omni'} power${shB ? ` (reference ${pct(shB.selected, 1)})` : ''}; channel views and metrics use it only.`));
+  notes();
+}
+
+// How the selected paths are drawn, in the display settings of the scene (the sliders button).
+function buildDrawControls() {
+  const box = $('drawCtl'); if (!box) return;
+  box.innerHTML = '';
+  const s = S.settings; if (!s) return;
+  const d = s.draw, f = s.filters;
+  const row = (label, title, ...ctl) => h('div', { class: 'srow', title }, h('span', { class: 'label' }, label), ...ctl);
+  const [nI, nV] = slider({ min: 1, max: 3000, value: Math.max(1, d.n), log: true, fmt: x => fmtInt(x), onChange: x => { d.n = x; refresh(); } });
+  const [tI, tV] = slider({ min: -100, max: 0, step: 1, value: d.rel_db ?? -100, fmt: x => fmt(x, 0, ' dB'), onChange: x => { d.rel_db = x; refresh(); } });
+  box.append(
+    row('Strongest', 'Draw at most this many paths', nI, nV),
+    row('Threshold', 'Draw paths within this many dB of the strongest', tI, tV),
+    row('Colour', 'Rays by mechanism or by power', pillsEl([['class', 'Mechanism'], ['power', 'Power']], S.view.colorBy, x => { S.view.colorBy = x; scene.setOpts({ colorBy: x }); renderLegend(); }), h('span')),
+    row('Diffuse as', 'Draw diffuse paths as rays or as their scatter point', pillsEl([['rays', 'Rays'], ['points', 'Points']], d.diffuse_points ? 'points' : 'rays', x => { d.diffuse_points = x === 'points'; refresh(); }), h('span')),
+    row('Width by power', 'Widths share a total that grows with the number of drawn rays, by power, between a lower and an upper limit', toggle(S.view.widthByPower, x => { S.view.widthByPower = x; scene.setOpts({ widthByPower: x }); }), h('span')),
+    row('Prune the channel too', 'Apply the strongest-N and threshold rule to every selected path (with or without stored points): the channel, metrics, spectra and shares then use those paths only', toggle(!!f.prune_channel, x => { f.prune_channel = x; refresh(); }), h('span')));
 }
 
 // ------------------------------------------------------------------------------------------- path detail
 function sceneHover(hit, x, y) {
   if (!hit) { tip.hidden = true; return; }
   tip.innerHTML = '';
-  if (hit.kind === 'user') {
+  if (hit.kind === 'user' && isTrack()) {
+    const l = hit.link;
+    tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), h('div', { class: 'mono' }, `station ${l.bs} · tick ${S.tick} ms`));
+  } else if (hit.kind === 'user') {
     const l = hit.link;
     tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.bs}`), h('div', { class: 'mono' }, `${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m · road ${l.road} · ${fmt(l.stored.path_gain_db, 1)} dB`));
   } else {
@@ -963,21 +1027,72 @@ function renderLegend() {
 }
 
 // ------------------------------------------------------------------------------------------- timeline
-function frameCount() { return S.walk ? S.walk.links.length : S.resp.A ? S.resp.A.resolved.times_s.length : 1; }
+function frameCount() { if (isTrack()) { const T = TR().time; return T.stop_ms - T.start_ms + 1; } return S.walk ? S.walk.links.length : S.resp.A ? S.resp.A.resolved.times_s.length : 1; }
 const walkDist = i => S.walk.cum[Math.max(0, Math.min(S.walk.cum.length - 1, i))];
 
 function setRatePills() {
-  const mode = S.walk ? 'walk' : 'frames';
+  const mode = isTrack() ? 'track' : S.walk ? 'walk' : 'frames';
   if (S._rateMode === mode) return;
   S._rateMode = mode;
   $('rateLabel').textContent = S.walk ? 'steps/s' : 'ms/s';
-  if (S.walk) pills($('rate'), [[1, '1'], [2, '2'], [5, '5']], S.walkRate, v => { S.walkRate = +v; });
+  if (isTrack()) pills($('rate'), [[10, '10'], [100, '100'], [1000, '1k']], S.trackRate, v => { S.trackRate = +v; });
+  else if (S.walk) pills($('rate'), [[1, '1'], [2, '2'], [5, '5']], S.walkRate, v => { S.walkRate = +v; });
   else pills($('rate'), [[10, '10'], [50, '50'], [200, '200']], S.rate, v => { S.rate = +v; });
 }
+
+// A tracked world: the timeline is the world time over the window, ticks mark the previews.
+function renderTrackTimeline() {
+  const T = TR().time, span = T.stop_ms - T.start_ms, A = S.resp.A;
+  $('play').disabled = span <= 0;
+  $('scrubTrack').style.background = '#dedcef';
+  const ticks = $('scrubTicks'), labels = $('tlLabels'); ticks.innerHTML = ''; labels.innerHTML = '';
+  if (span / T.preview_ms <= 400) for (let t = T.start_ms; t <= T.stop_ms; t += T.preview_ms) ticks.append(h('i', { style: { left: ((t - T.start_ms) / Math.max(1, span) * 100) + '%' } }));
+  for (let k = 0; k <= 4; k++) labels.append(h('span', { style: { left: (k * 25) + '%' } }, `${Math.round(T.start_ms + span * k / 4)}${k === 4 ? ' ms' : ''}`));
+  const d = A.track.preview_distance_ms;
+  $('tlNote').textContent = `paths drawn from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}) · ticks mark the previews`;
+  trackReadout();
+}
+function trackReadout() {
+  const T = TR().time, f = (S.tick - T.start_ms) / Math.max(1, T.stop_ms - T.start_ms);
+  $('scrubKnob').style.left = (f * 100) + '%';
+  $('tlNow').textContent = `t = ${S.tick} ms`;
+  const A = S.resp.A;
+  $('tlDist').textContent = A && A.track && A.track.tick === S.tick ? `UE ${fmt(A.resolved.speed_mps, 2)} m/s · link ${A.link.id}` : '';
+  $('tlWarn').hidden = true;
+  $('tickIn').value = S.tick;
+  S.frame = S.tick - T.start_ms;
+}
+// Move the world to a tick: the agents at once, the link's paths and metrics when the server answers.
+function setTick(t) {
+  if (!isTrack()) return;
+  const T = TR().time;
+  t = Math.round(+t); if (!isFinite(t)) return;
+  t = clamp(t, T.start_ms, T.stop_ms);
+  if (t === S.tick && S.resp.A && S.resp.A.track && S.resp.A.track.tick === t) return;
+  S.tick = t; trackReadout(); fetchWorld(t); drawPot(); updateUrl(); refresh();
+}
+let worldBusy = false, worldNext = null;
+async function fetchWorld(t) {                               // cheap: poses only, so that scrubbing is smooth
+  if (worldBusy) { worldNext = t; return; }
+  worldBusy = true;
+  try { const w = await postJson('/api/track/world', { run: S.runA, tick: t }); if (w.tick === S.tick) applyWorld(w); } catch (e) { /* the link response follows */ }
+  worldBusy = false;
+  if (worldNext !== null) { worldNext = null; fetchWorld(S.tick); }
+}
+function setupSteps() {
+  const box = $('steps');
+  for (const k of [-100, -10, -1, 1, 10, 100]) {
+    const b = h('button', { title: `${k > 0 ? '+' : '−'}${Math.abs(k)} ms` }, (k > 0 ? '+' : '−') + Math.abs(k));
+    b.onclick = () => setTick(S.tick + k);
+    box.append(b);
+  }
+}
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 function renderTimeline() {
   const A = S.resp.A; if (!A) return;
   setRatePills();
+  if (A.track) return renderTrackTimeline();
   if (S.walk) return renderWalkTimeline();
   const r = A.resolved, T = r.times_s.length, tEnd = r.times_s[T - 1];
   const track = $('scrubTrack'), ticks = $('scrubTicks'), labels = $('tlLabels');
@@ -1029,6 +1144,7 @@ function walkReadout() {
 const goWalkStep = debounce(i => selectLink(S.walk.links[i], false, true), 120);
 
 function setFrame(i, redraw = true) {
+  if (isTrack()) { if (redraw) setTick(TR().time.start_ms + i); return; }
   if (S.walk) {
     S.frame = Math.max(0, Math.min(S.walk.links.length - 1, i));
     walkReadout();
@@ -1065,6 +1181,12 @@ function togglePlay() {
   let last = performance.now(), acc = 0;
   const tick = now => {
     if (!S.playing || !S.resp.A) return;
+    if (isTrack()) {                                        // the next tick once the last response has arrived
+      acc += (now - last) / 1000 * S.trackRate; last = now;
+      if (!S.pending && acc >= 1) { const T = TR().time, adv = Math.floor(acc); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
+      else if (S.pending) acc = Math.min(acc, 50);
+      playT = requestAnimationFrame(tick); return;
+    }
     if (S.walk) {                                           // one trace per step: the next one once this one has arrived
       const arrived = !S.pending && S.resp.A.link.id === S.linkId;
       if (arrived && now - last >= 1000 / S.walkRate) {
@@ -1117,6 +1239,7 @@ const CHARTS = [
   { id: 'pdp', title: 'Power delay profile' },
   { id: 'ang', title: 'Angular spectrum', ctl: () => { const s = selectEl([['aod_az', 'AoD'], ['aoa_az', 'AoA'], ['aod_el', 'EoD'], ['aoa_el', 'EoA']], S.view.angle, v => { S.view.angle = v; renderCharts(); drawModal(); }); s.title = 'AoD, AoA: azimuth of departure, of arrival. EoD, EoA: elevation of departure, of arrival'; return s; } },
   { id: 'dop', title: 'Doppler spectrum' },
+  { id: 'pot', title: 'Power over time', track: true, ctl: () => pillsEl([['cls', 'By class'], ['paths', 'Strongest paths']], S.view.pot, v => { S.view.pot = v; drawPot(); drawModal(); }) },
   { id: 'ser', title: 'Over frames', ctl: () => { const s = selectEl([['panel_power_db', 'power'], ['snr_db', 'SNR'], ['et2_loss_db', 'eType II'], ['spatial_pr', 'PR']], S.view.series, v => { S.view.series = v; renderCharts(); drawModal(); }); s.title = 'panel power, SNR, eType II loss or participation ratio'; return s; } },
 ];
 const chartEls = {};
@@ -1133,6 +1256,7 @@ function buildCharts() {
     box.append(card);
     chartEls[c.id] = { card, sub, plot, ctl };
   }
+  plotClick(chartEls.pot.plot);
 }
 
 function canvasesFor(plot, n) {
@@ -1246,6 +1370,7 @@ function markers(r, key) {
 }
 
 function drawChart(id, plot, sub) {
+  if (id === 'pot') return drawPotChart(plot, sub);
   const R = runs(), A = S.resp.A, pair = R.length > 1;
   const opt = (i, o) => pair ? { ...o, title: sideName(R[i][0]), cbar: i === R.length - 1, ylabel: i === 0 ? o.ylabel : '', ml: i === 0 ? 42 : 24, yticks: i === 0 ? o.yticks : [] } : o;
   plot.querySelectorAll('.ab').forEach(e => e.remove());
@@ -1323,9 +1448,150 @@ function drawChart(id, plot, sub) {
 
 function renderCharts() {
   if (!S.resp.A) return;
-  for (const c of CHARTS) drawChart(c.id, chartEls[c.id].plot, chartEls[c.id].sub);
+  for (const c of CHARTS) if (!chartEls[c.id].card.hidden) drawChart(c.id, chartEls[c.id].plot, chartEls[c.id].sub);
 }
-const renderFrameViews = () => { for (const id of ['ant', 'beam', 'af', 'tf', 'ser']) drawChart(id, chartEls[id].plot, chartEls[id].sub); if (!$('modal').hidden) drawModal(); };
+const renderFrameViews = () => { for (const id of ['ant', 'beam', 'af', 'tf', 'ser']) if (!chartEls[id].card.hidden) drawChart(id, chartEls[id].plot, chartEls[id].sub); if (!$('modal').hidden) drawModal(); };
+
+// ------------------------------------------------------------------------------------------- tracked worlds: the scene
+// What differs for a tracked world: the charts over frames are replaced by the power over the window, the parameters of
+// motion and frames go, a reference cannot be saved, and the scene holds the agents and the UE tracks.
+function setTrackMode(on) {
+  document.body.classList.toggle('tracked', on);
+  $('tkBadge').hidden = !on; $('steps').hidden = !on; $('tickBox').hidden = !on;
+  for (const c of CHARTS) chartEls[c.id].card.hidden = c.track ? !on : (on && ['tf', 'ser'].includes(c.id));
+  $('refSave').disabled = on; $('refSave').title = on ? 'A reference cannot be saved for a tracked world' : 'Freeze the current run, parameters and path selection as the reference; then change anything and compare';
+  S._rateMode = null;
+  if (!on) $('tlNote').textContent = '';
+}
+function clearWorld() {
+  for (const g of agentObjs.values()) agentGroup.remove(g);
+  agentObjs = new Map();
+  for (const l of trackLines.values()) { trackGroup.remove(l); l.geometry.dispose(); l.material.dispose(); }
+  trackLines = new Map();
+}
+function loadPly(url) {
+  return new Promise(res => new PLYLoader().load(url, g => { g.computeVertexNormals(); res(g); }, undefined, () => res(null)));
+}
+async function buildAgents(d) {
+  clearWorld();
+  const run = S.runA, gen = S.runGen;
+  const parts = [...new Set(d.track.agents.flatMap(a => a.parts))];
+  for (const p of parts) if (!partGeo.has(run + p)) partGeo.set(run + p, await loadPly(`/api/track/mesh?run=${encodeURIComponent(run)}&part=${encodeURIComponent(p)}`));
+  if (gen !== S.runGen) return;
+  for (const a of d.track.agents) {
+    const g = new THREE.Group(); g.visible = false;
+    for (const p of a.parts) {
+      const geo = partGeo.get(run + p); if (!geo) continue;
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: AGENT_COLOR[p] || '#999999', flatShading: true }));
+      m.userData = { part: p }; g.add(m);
+    }
+    agentObjs.set(a.id, g); agentGroup.add(g);
+  }
+  colourCarrier();
+  if (S.worldNow) applyWorld(S.worldNow);
+}
+function buildTracks(d) {
+  for (const l of trackLines.values()) { trackGroup.remove(l); l.geometry.dispose(); l.material.dispose(); }
+  trackLines = new Map();
+  for (const [ue, pts] of Object.entries(d.track.ue_tracks)) {
+    if (pts.length < 2) continue;
+    const geo = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], 0.15)));
+    const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x7a7a7a, transparent: true, opacity: 0.4 }));
+    trackLines.set(+ue, ln); trackGroup.add(ln);
+  }
+  applyTracks();
+}
+function applyTracks() {
+  const sel = isTrack() && currentLink() ? currentLink().ue : null;
+  for (const [ue, ln] of trackLines) {
+    const on = ue === sel;
+    ln.material.color.set(on ? 0x6a4ce2 : 0x7a7a7a); ln.material.opacity = on ? 0.95 : 0.4; ln.renderOrder = on ? 3 : 1;
+  }
+  scene.render();
+}
+function colourCarrier() {
+  const l = currentLink(), ue = l && isTrack() && TR().ues.find(u => u.id === l.ue);
+  for (const [id, g] of agentObjs) for (const m of g.children) m.material.color.set(ue && ue.agent === id ? '#6a4ce2' : (AGENT_COLOR[m.userData.part] || '#999999'));
+  scene.render();
+}
+// Agents and users at the poses of one tick; the users are those of the station of the current link.
+function applyWorld(w) {
+  if (!isTrack() || w.tick !== S.tick) return;
+  S.worldNow = w;
+  const shown = new Set(w.agents.id);
+  for (const [id, g] of agentObjs) if (!shown.has(id)) g.visible = false;
+  w.agents.id.forEach((id, i) => { const g = agentObjs.get(id); if (g) { g.visible = true; g.position.set(w.agents.x[i], w.agents.y[i], 0); g.rotation.z = w.agents.yaw[i]; } });
+  const bs = (currentLink() || {}).bs, pos = new Map(w.ues.id.map((id, i) => [id, w.ues.pos[i]]));
+  scene.setUsers(S.det.A.links.filter(l => l.bs === bs && pos.has(l.ue)).map(l => ({ ...l, position: pos.get(l.ue), los: l.id === S.linkId })));
+  scene.render();
+}
+
+// ------------------------------------------------------------------------------------------- tracked worlds: power over time
+const POT_ML = 42, POT_MR = 10;
+const PATH_COLORS = ['#e4572e', '#17a398', '#7768ae', '#c9a227', '#3b7ddd'];
+const potKey = (kind, keys) => `${S.runA}|${S.linkId}|${kind}|${keys ? JSON.stringify(keys) : ''}`;
+function ensureSeries(kind, keys) {
+  const key = potKey(kind, keys);
+  if (S.series.has(key)) return S.series.get(key);
+  const T = TR().time, n = T.stop_ms - T.start_ms + 1;
+  const st = { key, kind, keys, n, t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
+  S.series.set(key, st);
+  pollSeries(st);
+  return st;
+}
+async function pollSeries(st) {
+  try {
+    const d = await postJson('/api/track/series', { run: st.run, link: st.link, kind: st.kind, keys: st.keys, from: st.done });
+    if (S.series.get(st.key) !== st) return;
+    st.status = d.status; st.phase = d.phase; st.error = d.error; st.meta = d.meta; st.names = d.names;
+    for (const nm of d.names) if (!st.arrays[nm]) st.arrays[nm] = new Float32Array(st.n).fill(NaN);
+    for (const [nm, o] of Object.entries(d.series)) st.arrays[nm].set(decode(o), d.from);
+    st.done = d.done;
+    drawPot();
+    if (d.status === 'running') setTimeout(() => pollSeries(st), 350);
+  } catch (e) { st.status = 'error'; st.error = e.message; drawPot(); }
+}
+let potRaf = 0;
+function drawPot() {
+  if (!isTrack() || potRaf) return;
+  potRaf = requestAnimationFrame(() => { potRaf = 0; drawChart('pot', chartEls.pot.plot, chartEls.pot.sub); if (S.modal && S.modal.id === 'pot') drawModal(); });
+}
+function drawPotChart(plot, sub) {
+  if (!isTrack()) return;
+  const T = TR().time, [cv] = canvasesFor(plot, 1);
+  const tot = ensureSeries('total', null);
+  if (!tot.names.length) { sub.textContent = ''; return emptyChart(cv, tot.error ? tot.error : 'reading the blocks of this link …'); }
+  const x0 = tot.t0 - 0.5, ser = [];
+  const add = (st, nm, o) => ser.push({ y: st.arrays[nm], x0, dx: 1, ...o });
+  let note = '';
+  if (S.view.pot === 'cls') {
+    ['los', 'specular', 'diffraction', 'transmission'].forEach(c => add(tot, c, { color: { los: CLASS_COLOR.los, specular: CLASS_COLOR.specular, diffraction: CLASS_COLOR.diffraction, transmission: '#9a55c9' }[c], width: 1.2, name: c === 'transmission' ? 'Transmission' : CLASS_NAME[c] }));
+  } else {
+    const ps = ensureSeries('paths', null);
+    ps.names.forEach((nm, i) => { const m = ps.meta[i]; add(ps, nm, { color: PATH_COLORS[i % PATH_COLORS.length], width: 1.3, name: `${m.seq || 'LOS'} ${(m.objs || []).map(o => o.replace(/^campus-/, '')).join(' → ')}`.trim() }); });
+    if (ps.status === 'running') note = ` · ranking paths (${ps.phase})`;
+    if (ps.error) note = ' · ' + ps.error;
+  }
+  add(tot, 'strongest', { color: '#8a8a8a', width: 1.2, dash: [4, 3], name: 'strongest path' });
+  add(tot, 'total', { color: '#191919', width: 2, name: 'total' });
+  const p = S.pinned && S.pinned.ray && S.pinned.ray.chain != null ? S.pinned.ray : null;
+  if (p) { const ss = ensureSeries('paths', [[p.pass, p.chain]]); if (ss.names.length) add(ss, ss.names[0], { color: '#6a4ce2', width: 2.4, name: 'pinned path' }); }
+  const vl = [{ x: S.tick, color: '#6a4ce2', dash: [] }];
+  const pt = S.resp.A && S.resp.A.track && S.resp.A.track.preview_tick;
+  if (pt != null) vl.push({ x: pt, color: '#b9b9b9', dash: [2, 3] });
+  sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · per ms, all tracked paths · click to move the time${note}`;
+  lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: vl, range: 70, pad: 4, floorGaps: true, xlabel: 'tick (ms)', ylabel: 'dB', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
+}
+function plotClick(plot) {
+  const go = e => {
+    if (!isTrack()) return;
+    const cv = plot.querySelector('canvas'); if (!cv) return;
+    const r = cv.getBoundingClientRect(), T = TR().time, w = r.width - POT_ML - POT_MR;
+    setTick(T.start_ms + clamp((e.clientX - r.left - POT_ML) / w, 0, 1) * (T.stop_ms - T.start_ms));
+  };
+  plot.addEventListener('pointerdown', e => { if (e.target.tagName !== 'CANVAS') return; e.target.setPointerCapture(e.pointerId); go(e); e.target.onpointermove = go; });
+  plot.addEventListener('pointerup', e => { if (e.target.tagName === 'CANVAS') e.target.onpointermove = null; });
+}
 
 // The enlarged chart: its own controls, subtitle and plot, redrawn with the page.
 function openModal(c) {
@@ -1361,10 +1627,10 @@ function buildLayers() {
 // ------------------------------------------------------------------------------------------- export
 // Names and contents follow the responses on screen, not the selection that may already have moved on.
 const base = id => (id || 'run').split('/').pop();
-const stem = () => { const A = S.resp.A; return A ? `${base(A.run)}_link${A.link.id}${S.resp.B ? '_vs_ref_' + base(S.resp.B.run) : ''}` : 'rt_viewer'; };
+const stem = () => { const A = S.resp.A; return A ? `${base(A.run)}_link${A.link.id}${A.track ? '_t' + A.track.tick : ''}${S.resp.B ? '_vs_ref_' + base(S.resp.B.run) : ''}` : 'rt_viewer'; };
 function exportScene() { download(stem() + '_scene.png', scene.screenshot()); }
 function exportCharts() {
-  const cards = [...document.querySelectorAll('#charts .chart')];
+  const cards = [...document.querySelectorAll('#charts .chart:not([hidden])')];
   if (!cards.length) return;
   const W = 4, cw = cards[0].clientWidth, ch = cards[0].clientHeight, dpr = window.devicePixelRatio || 1;
   const out = document.createElement('canvas'); out.width = W * cw * dpr; out.height = Math.ceil(cards.length / W) * ch * dpr;

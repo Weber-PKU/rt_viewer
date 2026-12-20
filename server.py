@@ -227,9 +227,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             html = (STATIC / "index.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
             return self._send(200, html.encode(), "text/html; charset=utf-8")
-        if u.path == "/track":                               # tracked world runs (campus_rt.rt_run/4)
-            html = (STATIC / "track.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
-            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if u.path == "/track":                               # the address of the first tracked-world page
+            self.send_response(302)
+            self.send_header("Location", "/" + ("?" + u.query if u.query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         if u.path.startswith("/static/"):
             rel = unquote(u.path[len("/static/"):])
             if rel.split("/", 1)[0].isdigit():
@@ -243,8 +246,6 @@ class Handler(BaseHTTPRequestHandler):
             prs, _ = self.store.snapshot()
             return self._json({"open": [p.summary() for p in prs], "recent": projects.recent(),
                                "can_open": self._may_open()})
-        if u.path == "/api/track/run":
-            return self._json(track.service(self.store).run(self._need(q, "id")).details())
         if u.path == "/api/track/mesh":                      # one agent part of a /4 run (scene/agents/<part>.ply)
             run = track.service(self.store).run(self._need(q, "run"))
             part = Path(self._need(q, "part")).name
@@ -255,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             rid = self._need(q, "id")
             run = self.store.run(rid)
             if getattr(run, "kind", None) == "track":
-                raise HttpError(400, f"{rid} is a tracked world run (campus_rt.rt_run/4): open it on the /track page")
+                return self._json(run.details())
             self.store.preload(run, q.get("bs"))
             return self._json(run_details(self.store, rid))
         if u.path == "/api/scene":
@@ -284,15 +285,11 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 raise HttpError(400, f"link must be an integer, got {b.get('link')!r}") from None
             out = engine.compute_link(self.store, self._need(b, "run"), link, b.get("settings") or {},
-                                      want_h=bool(b.get("want_h", True)), cancelled=self._client_gone)
+                                      want_h=bool(b.get("want_h", True)), cancelled=self._client_gone, tick=b.get("tick"))
             out["timing"]["server_s"] = time.time() - t0
             return self._json(out)
-        if u.path == "/api/track/frame":                     # world at a tick and, with a link, its paths at that tick
-            return self._json(track.service(self.store).frame(self._need(b, "run"), self._need(b, "tick"), b.get("link"),
-                                                              int(b.get("top") or track.TOP_ROWS)))
-        if u.path == "/api/track/preview":                   # the preview paths (with points) nearest to a tick
-            return self._json(track.service(self.store).preview(self._need(b, "run"), self._need(b, "link"),
-                                                                self._need(b, "tick")))
+        if u.path == "/api/track/world":                     # agents and UEs at a tick of a tracked run
+            return self._json(track.service(self.store).world_at(self._need(b, "run"), self._need(b, "tick")))
         if u.path == "/api/track/series":                    # power over time of a link (a background job; poll with from)
             return self._json(track.service(self.store).series(self._need(b, "run"), self._need(b, "link"),
                                                                b.get("kind") or "total", b.get("keys"), int(b.get("from") or 0)))

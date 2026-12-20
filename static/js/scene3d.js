@@ -58,7 +58,7 @@ export class SceneView {
     this.pathData = { A: null, B: null };
     this.side = { A: {}, B: {} };            // per side: link, station, resolved, ue object
     this.sceneToken = 0;
-    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.25, 0.9], thickness: 1, pick: 'link' };
+    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.4, 0.95], thickness: 1, pick: 'link' };
     new ResizeObserver(() => this.resize()).observe(el);
     this._pointer();
     this.resize();
@@ -283,7 +283,7 @@ export class SceneView {
     if (!r) return;
     const rays = r.paths.rays;
     const relMin = drawnRelMin(r);                                       // the weakest drawn ray or point
-    const [oLo, oHi] = this.opts.rayOpacity || [0.25, 0.9];
+    const [oLo, oHi] = this.opts.rayOpacity || [0.4, 0.95];
     const th = this.opts.thickness || 1;
     const NB = 10;                                                       // opacity levels by power relative to the strongest
     const level = rel => Math.max(0, Math.min(NB - 1, Math.round((1 - Math.min(1, Math.max(0, rel / relMin))) * (NB - 1))));

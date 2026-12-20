@@ -1,18 +1,21 @@
 """Tracked world runs (campus_rt.rt_run/4, campus_rt/RUN_FORMAT_4.md) for the RT viewer.
 
-A /4 run holds one world window in which every path is tracked at 1 ms. What the viewer reads:
+A /4 run holds one world window in which every path is tracked at 1 ms. The viewer reads a run in the same page and
+with the same channel code as a static run; this module turns "link L at tick t" into what that code takes:
     paths/<bs>/<start>.npz     per-ms solutions of one station, one block per file (through the project's rtlib.trackrun,
-                               decoded once per link and block, then kept compact in a byte-bounded cache)
+                               decoded once per link and block, then kept compactly in a byte-bounded cache): the paths
+                               of the first and, where a scene transmits, third pass at the tick
     chains/<bs>_pass<n>.npz    what each path is (types, stable object ids)
-    preview/<bs>/<tick>.npz    the strongest paths of every pass with their interaction points, every preview_ms
+    preview/<bs>/<tick>.npz    the strongest paths of every pass with their interaction points, every preview_ms: the
+                               points of the per-ms paths that the preview holds, and the diffuse pass (second pass)
     world/agents.json, traj.npz  poses of agents and UEs (cubic Hermite on 10 ms knots, read here by the documented rule)
     scene/*.ply, scene/agents/*.ply  buildings and agent parts
 
-Per-ms paths carry no interaction points, so a path is drawn from the preview nearest in time. The power of a path is
-the mean over the two transmit ports of the power summed over the two receive ports (the omni power of
-rtlib.metrics.omni_power), so it is comparable with the path gains of /1 to /3 runs.
+Per-ms paths carry no interaction points, so a path is drawn from the preview nearest in time, and a path the preview
+lacks is counted but not drawn. The diffuse paths come from the preview as well: their count is its own, and they stand
+for the preview tick. The UE orientation is the world's at the tick.
 
-The module has no HTTP code: server.py routes /api/track/* to Service.
+The module has no HTTP code: server.py routes /api/run, /api/link (with a tick) and /api/track/* to it.
 """
 from __future__ import annotations
 
@@ -31,11 +34,11 @@ from engine import BadRequest, DataError, NotFound
 
 FORMAT = "campus_rt.rt_run/4"
 TRACKED_PASSES = (1, 3)                 # per-ms store: first pass and, where a scene transmits, third pass
-CLASSES = ("los", "specular", "diffraction", "transmission")
+CLASSES = ("los", "specular", "diffraction", "transmission")      # classes of the power-over-time plot
 SEQ_LETTER = {1: "R", 2: "S", 4: "T", 8: "D"}      # reflection, diffuse scattering, transmission, diffraction
 STEP_MS = 10                                        # knot spacing of world/traj.npz
-TOP_ROWS = 100                                      # rows of the path table per tick
 PREVIEW_FILES = 4                                   # preview files kept in memory
+CLS_DIFFUSE = 3                                     # engine.CLASSES index of the diffuse class
 
 
 # ----------------------------------------------------------------------------------------------- helpers
@@ -123,7 +126,7 @@ class Poses:
         return p, y, v, w, present
 
     def ue(self, t_ms):
-        """UE position [..., U, 3], orientation (yaw, pitch, roll) [..., U, 3], present [..., U]."""
+        """UE position [..., U, 3], orientation (yaw, pitch, roll) [..., U, 3], velocity [..., U, 3], present [..., U]."""
         p, y, v, w, present = self.pose(t_ms)
         k = self.carrier
         yy = y[..., k]
@@ -131,12 +134,13 @@ class Poses:
         x = x0 * np.cos(yy) - y0 * np.sin(yy)
         dy = x0 * np.sin(yy) + y0 * np.cos(yy)
         pos = p[..., k, :] + np.stack([x, dy, np.zeros_like(x) + z0], -1)
+        vel = v[..., k, :] + np.stack([-w[..., k] * dy, w[..., k] * x, np.zeros_like(x)], -1)
         if self.policy == "heading":
             zero = np.zeros_like(x)
             ort = np.stack([yy, zero, zero], -1)
         else:
             ort = np.broadcast_to(self.fixed, pos.shape).copy()
-        return pos, ort, present[..., k]
+        return pos, ort, vel, present[..., k]
 
 
 # ----------------------------------------------------------------------------------------------- the run
@@ -212,6 +216,14 @@ class TrackInfo:
         objs = rd("objects.json") if (path / "objects.json").exists() else {}
         self.objects = {int(k): v for k, v in objs.items()}
         self.obj_name = {k: v.get("name", str(k)) for k, v in self.objects.items()}
+        self.materials = sorted({engine.material_key(o["material"]) for o in self.objects.values()})
+        self.mat_index = {m: i for i, m in enumerate(self.materials)}
+        self.obj_mat = np.full(max(self.objects, default=0) + 2, -1, np.int64)
+        for oid, o in self.objects.items():
+            if oid >= 0:
+                self.obj_mat[oid] = self.mat_index[engine.material_key(o["material"])]
+        self.metrics = {}                                # no stored metrics: a tracked run holds paths only
+        self.walks = {}
         self.lock = threading.RLock()                    # TrackRun keeps one block in memory: one reader at a time
         self._tr = None
         self._poses = None
@@ -282,30 +294,52 @@ class TrackInfo:
                 "time": {"start_ms": self.t0, "stop_ms": self.t1, "block_ms": self.block_ms,
                          "preview_ms": self.preview_ms}}
 
+    def system(self):
+        sy = self.info.get("system") or {}
+        AS = self.lib.ArraySpec
+        return {"panel": sy.get("panel", AS(4, 8, 0.5, 0.5, "tr38901", "V").to_dict()),
+                "ue": sy.get("ue", AS().to_dict()), "num_prb": sy.get("num_prb", 106),
+                "scs_hz": sy.get("scs_hz", 15e3), "rbg_size": sy.get("rbg_size", 8)}
+
     def details(self) -> dict:
+        """What /api/run returns for a tracked run: the fields the page reads of a static run, plus `track`."""
         p = self.poses()
-        agents = []
+        t = self.t0
+        pos, ort, _, present = p.ue(t)
+        links = []
+        for l in self.links:
+            k = p.ue_row[l["ue"]]
+            st = self.stations[l["station"]]
+            up = pos[k]
+            links.append({**l, "bs": l["station"], "position": np.round(up, 3).tolist(),
+                          "ue_orientation": np.round(ort[k], 4).tolist(),
+                          "d2d_m": float(np.hypot(*(up[:2] - np.asarray(st["position"][:2], float)))),
+                          "los": None, "road": None, "stored": {}})
         parts = {}
         for oid, o in self.objects.items():
             if o.get("agent") is not None:
                 parts.setdefault(int(o["agent"]), []).append(o.get("part"))
-        for a in p.agents:
-            agents.append({"id": a["id"], "class": a["class"], "asset": a["asset_id"], "carries_ue": a["carries_ue"],
-                           "parts": sorted(set(parts.get(a["id"], [])))})
+        agents = [{"id": a["id"], "class": a["class"], "asset": a["asset_id"], "carries_ue": a["carries_ue"],
+                   "parts": sorted(set(parts.get(a["id"], [])))} for a in p.agents]
         ticks = np.unique(np.r_[np.arange(self.t0, self.t1 + 1, STEP_MS), self.t1])
-        pos, _, present = p.ue(np.minimum(ticks, p.duration_ms))
-        tracks = {}
-        for k, u in enumerate(p.ues):
-            m = present[:, k]
-            tracks[str(u["id"])] = np.round(pos[m, k], 2).tolist()
-        info = {k: v for k, v in self.info.items() if k != "blocks"}
+        tpos, _, _, tpres = p.ue(np.minimum(ticks, p.duration_ms))
+        tracks = {str(u["id"]): np.round(tpos[tpres[:, k], k], 2).tolist() for k, u in enumerate(p.ues)}
+        mats = {}
+        for oid, o in sorted(self.objects.items()):
+            key = engine.material_key(o["material"])
+            mats.setdefault(key, {"key": key, "bound_as": o["material"], "objects": []})["objects"].append(
+                {"id": oid, "name": o["name"]})
         scene = sorted(f.name for f in (self.path / "scene").glob("*.ply")) if (self.path / "scene").exists() else []
-        return {"summary": self.summary(), "info": info, "stations": list(self.stations.values()),
-                "links": self.links, "ues": [{"id": u["id"], "agent": u["agent_id"]} for u in p.ues], "agents": agents,
-                "scene_files": scene, "ue_tracks": tracks, "passes": [n for n in TRACKED_PASSES if any(
-                    self.has_pass(bs, n) for bs in self.stations)], "time": self.summary()["time"],
+        info = {k: v for k, v in self.info.items() if k != "blocks"}
+        return {"summary": self.summary(), "info": info, "meta": {}, "stations": list(self.stations.values()),
+                "links": links, "materials": list(mats.values()), "scene_files": scene, "passes": {}, "siblings": [],
+                "walks": [], "system": self.system(), "defaults": engine.DEFAULTS, "walk_H": None,
                 "project": self.project.summary(), "library": self.lib.describe() if self.lib else None,
-                "notes": self.notes, "complete": bool(self.info.get("complete", True))}
+                "notes": self.notes + ([] if self.info.get("complete", True) else
+                                       ["This run is not marked complete: ticks beyond the last written block have no paths."]),
+                "track": {"time": self.summary()["time"], "agents": agents, "ues": [{"id": u["id"], "agent": u["agent_id"]} for u in p.ues],
+                          "ue_tracks": tracks, "passes": [n for n in TRACKED_PASSES if any(self.has_pass(bs, n) for bs in self.stations)],
+                          "orientation_policy": p.policy, "complete": bool(self.info.get("complete", True))}}
 
 
 # ----------------------------------------------------------------------------------------------- decoded blocks
@@ -319,18 +353,21 @@ class LinkBlock:
     tau: np.ndarray             # float64 [N]
     fd: np.ndarray              # float32 [N]
     power: np.ndarray           # float32 [N]
+    k_t: np.ndarray             # float32 [N, 3] departure direction
+    k_r: np.ndarray             # float32 [N, 3] arrival direction
 
     @property
     def n(self):
         return len(self.chain)
 
     def nbytes(self):
-        return sum(x.nbytes for x in (self.offs, self.chain, self.a, self.tau, self.fd, self.power)) + 256
+        return sum(x.nbytes for x in (self.offs, self.chain, self.a, self.tau, self.fd, self.power, self.k_t, self.k_r)) + 256
 
 
 def _empty_block(start):
     return LinkBlock(start, np.zeros(1, np.int64), np.zeros(0, np.int32), np.zeros((0, 2, 2), np.complex64),
-                     np.zeros(0), np.zeros(0, np.float32), np.zeros(0, np.float32))
+                     np.zeros(0), np.zeros(0, np.float32), np.zeros(0, np.float32), np.zeros((0, 3), np.float32),
+                     np.zeros((0, 3), np.float32))
 
 
 class Service:
@@ -340,7 +377,6 @@ class Service:
         self.store = store
         self.blocks = engine.LRU(block_gb * 2 ** 30, lambda v: v.nbytes(), keep_oversized=True)
         self.previews = engine.LRU(PREVIEW_FILES, lambda v: 1)                      # preview files, by count
-        self.pv_links = engine.LRU(64, lambda v: 1)                                 # built previews of a link, by count
         self.jobs = {}
         self.lock = threading.RLock()
 
@@ -351,7 +387,7 @@ class Service:
         return r
 
     def purge(self, uids):
-        for c in (self.blocks, self.previews, self.pv_links):
+        for c in (self.blocks, self.previews):
             c.drop(lambda k: k[0] in uids)
         with self.lock:
             for k in [k for k in self.jobs if k[0] in uids]:
@@ -386,38 +422,30 @@ class Service:
         offs = np.concatenate([[0], np.cumsum(np.bincount(ti, minlength=nt))]).astype(np.int64)
         a = st["kn_a"][order].astype(np.complex64)
         return LinkBlock(start, offs, st["kn_chain"][order].astype(np.int32), a, st["kn_tau"][order],
-                         st["kn_fd"][order].astype(np.float32), omni_power(a).astype(np.float32))
+                         st["kn_fd"][order].astype(np.float32), omni_power(a).astype(np.float32),
+                         st["kn_kt"][order].astype(np.float32), st["kn_kr"][order].astype(np.float32))
 
-    def tick_paths(self, info: TrackInfo, link: int, tick: int) -> dict:
-        """The tracked paths of a link at a tick: pass, chain, power, tau, fd, class, depth, types, objects (arrays)."""
+    def tick_rows(self, info: TrackInfo, link: int, n: int, tick: int):
+        """The paths of one pass of a link at a tick as a dict of arrays (chain, a, tau, fd, k_t, k_r, power, and the
+        chain-table rows types and objects), or None when the pass holds none."""
         bs = info.link[link]["station"]
+        if not info.has_pass(bs, n):
+            return None
         start = info.block_start(tick)
-        parts = []
-        for n in TRACKED_PASSES:
-            if not info.has_pass(bs, n):
-                continue
-            lb = self.get_block(info, link, n, start)
-            i = tick - start
-            if i + 1 >= len(lb.offs):
-                continue
-            s, e = int(lb.offs[i]), int(lb.offs[i + 1])
-            if e == s:
-                continue
-            ch = lb.chain[s:e].astype(np.int64)
-            tab = info.tab(bs, n)
-            parts.append({"n": np.full(e - s, n, np.int8), "chain": ch, "p": lb.power[s:e].astype(np.float64),
-                          "tau": lb.tau[s:e], "fd": lb.fd[s:e].astype(np.float64), "cls": tab["cls"][ch],
-                          "depth": tab["depth"][ch], "types": tab["types"][ch], "objects": tab["objects"][ch]})
-        if not parts:
-            z = np.zeros(0)
-            return {"n": z.astype(np.int8), "chain": z.astype(np.int64), "p": z, "tau": z, "fd": z,
-                    "cls": z.astype(np.int8), "depth": z.astype(np.int16), "types": np.zeros((0, 1), np.uint8),
-                    "objects": np.zeros((0, 1), np.int32)}
-        d = max(p["types"].shape[1] for p in parts)
-        out = {k: np.concatenate([p[k] for p in parts]) for k in ("n", "chain", "p", "tau", "fd", "cls", "depth")}
-        out["types"] = np.concatenate([_pad(p["types"], d) for p in parts])
-        out["objects"] = np.concatenate([_pad(p["objects"], d, -1) for p in parts])
-        return out
+        lb = self.get_block(info, link, n, start)
+        i = tick - start
+        if i + 1 >= len(lb.offs):
+            return None
+        s, e = int(lb.offs[i]), int(lb.offs[i + 1])
+        if e == s:
+            return None
+        ch = lb.chain[s:e].astype(np.int64)
+        tab = info.tab(bs, n)
+        return {"chain": ch, "a": lb.a[s:e], "tau": lb.tau[s:e], "fd": lb.fd[s:e], "k_t": lb.k_t[s:e], "k_r": lb.k_r[s:e],
+                "power": lb.power[s:e], "types": tab["types"][ch], "objects": tab["objects"][ch]}
+
+    def _objects(self, info, ids):
+        return [info.obj_name.get(int(o), str(int(o))) for o in ids if int(o) >= 0]
 
     # ---------------------------------------------------------------- previews
     def preview_file(self, info: TrackInfo, bs: str, ptick: int) -> dict:
@@ -438,130 +466,107 @@ class Service:
                     self.previews.put(key, pv)
         return pv
 
-    def _objects(self, info, ids):
-        return [info.obj_name.get(int(o), str(int(o))) for o in ids if int(o) >= 0]
+    @staticmethod
+    def _points(pv, n, rows):
+        """Interaction points of preview rows: {index in rows: [k, 3] float64}, k the number of interactions."""
+        types, pts = pv[f"p{n}_types"][rows], pv[f"p{n}_points"][rows]
+        return {j: pts[j, :int((types[j] != 0).sum())].astype(np.float64) for j in range(len(rows))}
 
-    def preview_link(self, info: TrackInfo, link: int, tick: int) -> dict:
-        """The preview of a link at the preview tick nearest to `tick`: rays of the first and third pass sorted by
-        power (strongest first) and the diffuse paths of the second pass, ready to send."""
-        l = info.link[link]
-        bs = l["station"]
+    # ---------------------------------------------------------------- one link at one tick
+    def link_at(self, info: TrackInfo, link_id, tick: int) -> dict:
+        """The link as engine.compute_link takes it: the station, and the UE's position, orientation and velocity at the tick."""
+        l = info.check_link(link_id)
+        p = info.poses()
+        k = p.ue_row[l["ue"]]
+        pos, ort, vel, present = p.ue(tick)
+        st = info.stations[l["station"]]
+        v = vel[k]
+        return {**l, "bs": l["station"], "position": pos[k].tolist(), "ue_orientation": ort[k].tolist(),
+                "velocity": v.tolist(), "speed_mps": float(np.hypot(v[0], v[1])),
+                "heading_deg": float(np.degrees(np.arctan2(v[1], v[0]))) if np.hypot(v[0], v[1]) > 1e-9 else 0.0,
+                "d2d_m": float(np.hypot(*(pos[k][:2] - np.asarray(st["position"][:2], float)))),
+                "present": bool(present[k]), "los": None, "road": None, "stored": {}}
+
+    def link_paths(self, info: TrackInfo, link: dict, tick: int) -> engine.LinkPaths:
+        """LinkPaths of a link at a tick: the per-ms paths of the first (and third) pass with the points of those the
+        preview holds, and the diffuse paths of the preview. Row j of a pass is chain `chain[j]`."""
+        lid, bs = link["id"], link["bs"]
+        st = info.stations[bs]
+        AS = info.lib.ArraySpec
+        ports = st.get("traced_ports") or {}
+        tx = lambda n: AS.from_dict(ports.get(f"pass{n}") or ports["pass1"])
+        rx = AS(1, 1, 0.5, 0.5, "iso", "VH")                 # the UE side is traced upright, V and H
+        ort = np.asarray(st["orientation"], float)
         ptick = info.preview_tick(tick)
-        key = (info.uid, link, ptick)
-        built = self.pv_links.get(key)
-        if built is not None:
-            return built
         pv = self.preview_file(info, bs, ptick)
-        poses = info.poses()
-        ue_pos = poses.ue(ptick)[0][poses.ue_row[l["ue"]]]
-        bs_pos = np.asarray(info.stations[bs]["position"], float)
-
-        def rays(n):
-            m = np.flatnonzero(pv[f"p{n}_link"] == link) if f"p{n}_link" in pv else np.zeros(0, int)
-            if not len(m):
-                return []
-            p = omni_power(pv[f"p{n}_a"][m])
-            o = np.argsort(-p, kind="stable")
-            m, p = m[o], p[o]
-            types, objs, pts = pv[f"p{n}_types"][m], pv[f"p{n}_objects"][m], pv[f"p{n}_points"][m]
-            tau, chain = pv[f"p{n}_tau"][m], pv[f"p{n}_chain"][m]
-            pd = _db(p)
-            cls = classify(types) if n != 2 else np.full(len(m), 4, np.int8)
-            out = []
-            for j in range(len(m)):
-                k = int((types[j] != 0).sum())
-                line = np.vstack([bs_pos, pts[j, :k].astype(float), ue_pos])
-                out.append({"n": n, "chain": int(chain[j]), "cls": int(cls[j]), "seq": sequence(types[j]),
-                            "objs": self._objects(info, objs[j]), "p_db": _f(pd[j]), "tau_ns": _f(tau[j] * 1e9, 3),
-                            "pts": np.round(line, 2).ravel().tolist()})
-            return out
-
-        paths = []
+        parts = []
         for n in TRACKED_PASSES:
-            paths += rays(n)
-        paths.sort(key=lambda r: -(r["p_db"] if r["p_db"] is not None else -1e9))
-        diffuse = rays(2)
+            r = self.tick_rows(info, lid, n, tick)
+            if r is None:
+                if n == 1:
+                    parts.append(engine.PassPaths(1, np.zeros((0, 2, 2), np.complex64), np.zeros(0), np.zeros((0, 3)),
+                                                  np.zeros((0, 3)), np.zeros(0), np.zeros((0, 1), np.uint8),
+                                                  np.zeros((0, 1), np.int32), tx(1), ort, rx, False, {},
+                                                  np.zeros(0, np.int64)))
+                continue
+            verts = {}
+            if f"p{n}_link" in pv:
+                rows = np.flatnonzero(pv[f"p{n}_link"] == lid)
+                if len(rows):
+                    pc = pv[f"p{n}_chain"][rows]
+                    o = np.argsort(pc)
+                    pos = np.minimum(np.searchsorted(pc[o], r["chain"]), len(pc) - 1)
+                    hit = np.flatnonzero(pc[o][pos] == r["chain"])
+                    pts = self._points(pv, n, rows[o[pos[hit]]])
+                    verts = {int(j): pts[m] for m, j in enumerate(hit)}
+            parts.append(engine.PassPaths(
+                n, r["a"], r["tau"].astype(np.float64), r["k_t"].astype(np.float64), r["k_r"].astype(np.float64),
+                r["fd"].astype(np.float64), r["types"], r["objects"].astype(np.int32), tx(n), ort, rx, False, verts,
+                r["chain"]))
+        if "p2_link" in pv and "pass2" in ports:             # the diffuse pass: the preview's strongest paths
+            rows = np.flatnonzero(pv["p2_link"] == lid)
+            if len(rows):
+                parts.append(engine.PassPaths(
+                    2, pv["p2_a"][rows], pv["p2_tau"][rows].astype(np.float64), pv["p2_k_t"][rows].astype(np.float64),
+                    pv["p2_k_r"][rows].astype(np.float64), np.zeros(len(rows)), pv["p2_types"][rows],
+                    pv["p2_objects"][rows].astype(np.int32), tx(2), ort, rx, True, self._points(pv, 2, rows),
+                    pv["p2_chain"][rows]))
+        return engine.assemble(info, link, parts, tick)
+
+    def link_track(self, info: TrackInfo, link: dict, tick: int, lp: engine.LinkPaths) -> dict:
+        """What a tracked response adds: the world at the tick and where the geometry and the diffuse paths come from."""
+        ptick = info.preview_tick(tick)
+        pv = self.preview_file(info, link["bs"], ptick)
         ks = {}
         try:
             ks = json.loads(str(pv["kept_power_share"]))
         except Exception:  # noqa: BLE001
             pass
-        share = lambda n: (ks.get(f"pass{n}") or {}).get(str(link))
-        dp = float(sum(10 ** (r["p_db"] / 10) for r in diffuse if r["p_db"] is not None))
-        built = {"tick": ptick, "link": link, "station": bs, "paths": paths,
-                 "keys": [(r["n"], r["chain"]) for r in paths], "keyset": {(r["n"], r["chain"]) for r in paths},
-                 "ue_at_preview": np.round(ue_pos, 2).tolist(), "bs": bs_pos.tolist(),
-                 "diffuse": {"n": len(diffuse), "p_db": _f(_db(dp)), "kept_share": share(2), "paths": diffuse},
-                 "kept_share": {"pass1": share(1), "pass2": share(2), "pass3": share(3)}}
-        self.pv_links.put(key, built)
-        return built
+        share = lambda n: (ks.get(f"pass{n}") or {}).get(str(link["id"]))
+        tracked = [p for p in lp.passes if p.k in TRACKED_PASSES]
+        n_per_ms = int(sum(len(p.tau) for p in tracked))
+        n_geom = int(sum(len(p.verts) for p in tracked))
+        n_diffuse = int(sum(len(p.tau) for p in lp.passes if p.k == 2))
+        return {"tick": tick, "preview_tick": ptick, "preview_distance_ms": ptick - tick, "paths_per_ms": n_per_ms,
+                "with_points": n_geom, "diffuse_kept": n_diffuse, "kept_share": {"pass1": share(1), "pass2": share(2),
+                                                                                   "pass3": share(3)},
+                "world": self.world(info, tick)}
 
-    def preview(self, run_id: str, link, tick) -> dict:
-        """Preview paths of a link for the page (what preview_link builds, without the lookup tables)."""
-        info = self.run(run_id)
-        tick = info.check_tick(tick)
-        l = info.check_link(link)
-        pv = self.preview_link(info, l["id"], tick)
-        return {k: v for k, v in pv.items() if k not in ("keys", "keyset")}
-
-    # ---------------------------------------------------------------- frame
+    # ---------------------------------------------------------------- the world
     def world(self, info: TrackInfo, tick: int) -> dict:
         p = info.poses()
         pos, yaw, _, _, present = p.pose(tick)
-        up, uo, upres = p.ue(tick)
+        up, uo, _, upres = p.ue(tick)
         ag = np.flatnonzero(present)
         ue = np.flatnonzero(upres)
-        return {"agents": {"id": [p.agents[k]["id"] for k in ag], "x": np.round(pos[ag, 0], 3).tolist(),
-                           "y": np.round(pos[ag, 1], 3).tolist(), "yaw": np.round(yaw[ag], 4).tolist()},
+        return {"tick": tick, "agents": {"id": [p.agents[k]["id"] for k in ag], "x": np.round(pos[ag, 0], 3).tolist(),
+                                          "y": np.round(pos[ag, 1], 3).tolist(), "yaw": np.round(yaw[ag], 4).tolist()},
                 "ues": {"id": [p.ues[k]["id"] for k in ue], "pos": np.round(up[ue], 3).tolist(),
                         "ort": np.round(uo[ue], 4).tolist()}}
 
-    def frame(self, run_id: str, tick, link=None, top: int = TOP_ROWS) -> dict:
+    def world_at(self, run_id: str, tick) -> dict:
         info = self.run(run_id)
-        tick = info.check_tick(tick)
-        t0 = time.time()
-        out = {"tick": tick, **self.world(info, tick)}
-        if link is None:
-            return out
-        l = info.check_link(link)
-        link = l["id"]
-        top = int(min(max(top, 1), 1000))
-        paths = self.tick_paths(info, link, tick)
-        p = paths["p"]
-        pvl = self.preview_link(info, link, tick)
-        keyset = pvl["keyset"]
-        order = np.argsort(-p, kind="stable")[:top]
-        rows = []
-        for j in order:
-            n, ch = int(paths["n"][j]), int(paths["chain"][j])
-            rows.append({"n": n, "chain": ch, "cls": int(paths["cls"][j]), "order": int(paths["depth"][j]),
-                         "seq": sequence(paths["types"][j]), "objs": self._objects(info, paths["objects"][j]),
-                         "p_db": _f(_db(p[j])), "tau_ns": _f(paths["tau"][j] * 1e9, 3), "fd_hz": _f(paths["fd"][j], 2),
-                         "geom": (n, ch) in keyset})
-        by_class = [_f(_db(p[paths["cls"] == c].sum())) if (paths["cls"] == c).any() else None for c in range(4)]
-        # power of the preview paths at this tick, in the order of the preview rays (None: not present at this tick)
-        now = np.full(len(pvl["keys"]), np.nan)
-        if len(pvl["keys"]):
-            kn = np.array([k[0] for k in pvl["keys"]])
-            kc = np.array([k[1] for k in pvl["keys"]], np.int64)
-            for n in TRACKED_PASSES:
-                sel = np.flatnonzero(kn == n)
-                cur = np.flatnonzero(paths["n"] == n)
-                if not len(sel) or not len(cur):
-                    continue
-                cs, cp = paths["chain"][cur], p[cur]
-                o = np.argsort(cs)
-                cs, cp = cs[o], cp[o]
-                pos = np.minimum(np.searchsorted(cs, kc[sel]), len(cs) - 1)
-                ok = cs[pos] == kc[sel]
-                now[sel[ok]] = cp[pos[ok]]
-        out["link"] = {"id": link, "station": l["station"], "ue": l["ue"], "n_paths": int(len(p)),
-                       "total_db": _f(_db(p.sum())) if len(p) else None, "class_db": by_class,
-                       "rows": rows, "shown": len(rows), "preview_tick": pvl["tick"],
-                       "preview_distance_ms": pvl["tick"] - tick, "in_preview": int(sum(r["geom"] for r in rows)),
-                       "now_db": [_f(v) for v in _db(now)]}
-        out["timing_ms"] = round((time.time() - t0) * 1e3, 1)
-        return out
+        return self.world(info, info.check_tick(tick))
 
     # ---------------------------------------------------------------- power over time
     def series(self, run_id: str, link, kind: str = "total", keys=None, start: int = 0) -> dict:

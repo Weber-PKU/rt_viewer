@@ -37,7 +37,7 @@ A run folder holds a `run.json` whose `format` field names its format. The viewe
 
 | Format | Specification | Files the viewer uses |
 |---|---|---|
-| `campus_rt.rt_run/4` | `campus_rt/RUN_FORMAT_4.md` | a tracked world, opened on the `/track` page: `run.json`, `links.json`, `stations.json`, `objects.json`, `scene/`, `scene/agents/*.ply`, `world/agents.json`, `world/traj.npz`, `chains/`, `paths/`, `preview/`, read through `rtlib.trackrun.TrackRun` (the viewer decodes blocks itself with `TrackRun.link_store` and `rtlib.trackstore`) |
+| `campus_rt.rt_run/4` | `campus_rt/RUN_FORMAT_4.md` | a tracked world, read in the same page by the time of its window: `run.json`, `links.json`, `stations.json`, `objects.json`, `scene/`, `scene/agents/*.ply`, `world/agents.json`, `world/traj.npz`, `chains/`, `paths/`, `preview/`, read through `rtlib.trackrun.TrackRun` (the viewer decodes blocks itself with `TrackRun.link_store` and `rtlib.trackstore`) |
 | `campus_rt.rt_run/2` | `campus_rt/RUN_FORMAT_2.md` | as `/1`, plus the transmission pass `raw/<bs>_pass3.npz/.json` (V/H ports, read like the first pass) |
 | `campus_rt.rt_run/1` | `campus_rt/RUN_FORMAT.md` | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
 

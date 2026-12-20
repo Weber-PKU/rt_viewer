@@ -298,8 +298,8 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 .mtable td { padding: 3px 0; border-bottom: 1px solid var(--line-2); text-align: right; font-family: var(--mono); font-size: 11px; }
 .mtable td:first-child { text-align: left; font-family: var(--sans); color: var(--ink-2); }
 .mtable td.d { color: var(--accent); }
-.mcounts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 7px; font-size: 11px; color: var(--ink-2); }
-.mcounts span { display: inline-flex; align-items: center; gap: 4px; }
+.mcounts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 7px; font-size: 11px; color: var(--ink-2); }   /* two fixed columns: the rows do not reflow when a number grows */
+.mcounts span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; min-width: 0; overflow: hidden; }
 .mcounts .sw { width: 7px; height: 7px; border-radius: 50%; }
 .mcounts b { font-family: var(--mono); font-weight: 400; color: var(--ink); font-size: 10.5px; }
 

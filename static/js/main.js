@@ -889,8 +889,8 @@ function renderMetrics() {
   }
   const cnt = A.counts.class, dt = diffuseText(A);
   box.append(h('div', { class: 'mcounts' }, ...CLASSES.map(c => h('span', { title: `${CLASS_NAME[c]}: ${cnt[c].sel} in the channel of ${cnt[c].all}` },
-    h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), CLASS_SHORT[c], c === 'diffuse' && dt ? [h('b', {}, dt.replace(/ \(.*$/, '')), h('small', { class: 'dim' }, dt.replace(/^[^(]*/, ''))] : h('b', {}, fmtInt(cnt[c].all))))));
-  if (dt) box.append(h('div', { class: 'note' }, 'Diffuse paths in these metrics: the preview\'s, not per ms.'));
+    h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }), CLASS_SHORT[c], c === 'diffuse' && dt ? [h('b', {}, fmtInt(cnt[c].all)), h('small', { class: 'dim' }, ' (preview)')] : h('b', {}, fmtInt(cnt[c].all))))));
+  if (dt) box.append(h('div', { class: 'note' }, `Diffuse: ${dt}. These metrics include only the preview's diffuse paths, not per-ms ones.`));
   const sm = A.stored_metrics;
   if (sm && sm.path_gain_db !== undefined) {
     box.append(h('div', { class: 'note' }, `Stored for this link (run defaults, all paths): path gain ${fmt(sm.path_gain_db, 1)} dB, panel ${fmt(sm.panel_power_db, 1)} dB, eType II ${fmt(sm.et2_loss_db, 2)} dB.`));
@@ -943,7 +943,7 @@ function renderContrib() {
     const off = !f.classes.includes(c);
     list.append(check(!off, () => toggleClass(c), `include ${CLASS_NAME[c].toLowerCase()} paths`), h('i', { class: 'sw', style: { background: CLASS_COLOR[c] } }),
       h('span', { class: off ? 'off' : '', title: `${CLASS_NAME[c]}: ${fmtInt(cnt.class[c].all)} paths, ${fmtInt(cnt.class[c].sel)} in the channel` }, CLASS_NAME[c],
-        h('span', { class: 'cnt' }, c === 'diffuse' && diffuseText(A) ? diffuseText(A) : kfmt(cnt.class[c].all))),
+        h('span', { class: 'cnt' }, c === 'diffuse' && diffuseText(A) ? `${fmtInt(cnt.class[c].all)} shown (preview)` : kfmt(cnt.class[c].all))),
       h('span', { class: 'v' + (off ? ' off' : '') }, pct(sh.class[c], 1)), h('span', { class: 'v2', title: 'reference' }, shB ? pct(shB.class[c], 1) : ''));
   }
   const slant = A.resolved.power_basis.panel;
@@ -1084,16 +1084,17 @@ function setTick(t) {
   t = Math.round(+t); if (!isFinite(t)) return;
   t = clamp(t, T.start_ms, T.stop_ms);
   if (t === S.tick && S.resp.A && S.resp.A.track && S.resp.A.track.tick === t) return;
-  S.tick = t; trackReadout(); fetchWorld(t); drawPot(); updateUrl(); refreshTick();
+  S.tick = t; trackReadout(); if (!S.playing) fetchWorld(t); drawPot(); updateUrl(); refreshTick();   // playing: the response brings the world
+
 }
-// A new tick while dragging or playing: one request at a time, at least 100 ms apart; when an answer arrives the newest
+// A new tick while dragging or playing: one request at a time; when an answer arrives the newest
 // tick is asked for next, so the paths, the table, the metrics and the contribution follow the scrubber and end on its
 // last position. (A debounce would wait for the drag to stop.)
 let tickAt = 0, tickTimer = null;
 function refreshTick() {
   clearTimeout(tickTimer);
   if (S.pending) { S.tickDirty = true; return; }
-  const wait = 100 - (performance.now() - tickAt);
+  const wait = 30 - (performance.now() - tickAt);
   if (wait > 0) { tickTimer = setTimeout(refreshTick, wait); return; }
   tickAt = performance.now();
   doRefresh();

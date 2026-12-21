@@ -32,6 +32,7 @@ import numpy as np
 import engine
 from engine import BadRequest, DataError, NotFound
 
+SNR_STEP_MS = 10                                             # SNR over time: one exact sample every 10 ms
 FORMAT = "campus_rt.rt_run/4"
 TRACKED_PASSES = (1, 3)                 # per-ms store: first pass and, where a scene transmits, third pass
 CLASSES = ("los", "specular", "diffraction", "transmission")      # classes of the power-over-time plot
@@ -606,16 +607,19 @@ class Service:
         return self.world(info, info.check_tick(tick))
 
     # ---------------------------------------------------------------- power over time
-    def series(self, run_id: str, link, kind: str = "total", keys=None, start: int = 0) -> dict:
+    def series(self, run_id: str, link, kind: str = "total", keys=None, start: int = 0, settings=None) -> dict:
         """State of the power-over-time job of a link (started on first call) and its samples from index `start`.
         kind total: total power, power per class, the strongest path, and the number of paths, per ms.
         kind paths: the power of single paths per ms; keys [[pass, chain], ...] or, without keys, the five paths
-        with the most energy over the window."""
+        with the most energy over the window.
+        kind snr: the SNR and panel power of the Metrics card (engine.compute_link with `settings`), every SNR_STEP_MS."""
         info = self.run(run_id)
         l = info.check_link(link)
-        if kind not in ("total", "paths"):
-            raise BadRequest(f"series kind must be total or paths, got {kind!r}")
-        if keys is not None:
+        if kind not in ("total", "paths", "snr"):
+            raise BadRequest(f"series kind must be total, paths or snr, got {kind!r}")
+        if kind == "snr":
+            keys = json.dumps(settings or {}, sort_keys=True)          # one job per link and Parameters
+        if keys is not None and kind != "snr":
             try:
                 keys = tuple((int(n), int(c)) for n, c in keys)
             except (TypeError, ValueError):
@@ -626,7 +630,7 @@ class Service:
             if job is None or job.error and job.retry:
                 if len(self.jobs) >= 48:
                     self.jobs.pop(next(iter(self.jobs))).cancel = True
-                job = self.jobs[jk] = SeriesJob(self, info, l["id"], kind, keys)
+                job = self.jobs[jk] = SeriesJob(self, info, l["id"], kind, keys, settings if kind == "snr" else None)
                 job.start()
         return job.state(max(0, int(start)))
 
@@ -634,9 +638,11 @@ class Service:
 class SeriesJob:
     """Reads every block of one link in a background thread and fills per-ms series as it goes."""
 
-    def __init__(self, svc: Service, info: TrackInfo, link: int, kind: str, keys):
+    def __init__(self, svc: Service, info: TrackInfo, link: int, kind: str, keys, settings=None):
         self.svc, self.info, self.link, self.kind, self.keys = svc, info, link, kind, keys
-        self.T = info.t1 - info.t0 + 1
+        self.settings = settings
+        self.step = SNR_STEP_MS if kind == "snr" else 1                # ms between samples
+        self.T = (info.t1 - info.t0) // self.step + 1                  # samples
         self.cancel = False
         self.error = None
         self.retry = False
@@ -651,6 +657,8 @@ class SeriesJob:
         self.passes = [n for n in TRACKED_PASSES if info.has_pass(self.bs, n)]
         if kind == "total":
             self._alloc(["total", "los", "specular", "diffraction", "transmission", "strongest", "count"])
+        elif kind == "snr":
+            self._alloc(["snr", "panel"])
         self.thread = threading.Thread(target=self._guard, daemon=True)
 
     def _alloc(self, names):
@@ -664,6 +672,8 @@ class SeriesJob:
         try:
             if self.kind == "total":
                 self._run_total()
+            elif self.kind == "snr":
+                self._run_snr()
             else:
                 self._run_paths()
             self.finished = True
@@ -714,6 +724,22 @@ class SeriesJob:
             A["count"][i0:i0 + nt] = cnt
             self.done = i0 + nt
 
+    def _run_snr(self):
+        """The Metrics card's SNR and panel power, exactly (the same engine.compute_link), every `step` ms. It shares the
+        engine with the page, so it fills a sample at a time and yields between samples."""
+        info = self.info
+        self.phase = "computing"
+        for i in range(self.T):
+            if self.cancel:
+                raise RuntimeError("cancelled")
+            t = info.t0 + i * self.step
+            out = engine.compute_link(self.svc.store, info.id, self.link, self.settings or {}, want_h=False, tick=t)
+            m = out["metrics"]["panel"]
+            self.arrays["snr"][i] = float(np.ravel(m["snr_db"])[0])
+            self.arrays["panel"][i] = float(np.ravel(m["panel_power_db"])[0])
+            self.done = i + 1
+            time.sleep(0.002)                                          # let a page request in between
+
     def top_keys(self, k: int = 5):
         cand = [(float(e[c]), n, int(c)) for n, e in self.energy.items() for c in np.argsort(-e)[:k] if e[c] > 0]
         cand.sort(reverse=True)
@@ -761,7 +787,8 @@ class SeriesJob:
         done = self.done
         start = min(start, done)
         out = {"status": "error" if self.error else "done" if self.finished else "running", "phase": self.phase,
-               "error": self.error, "kind": self.kind, "t0": self.info.t0, "total": self.T, "done": done, "from": start,
+               "error": self.error, "kind": self.kind, "t0": self.info.t0, "step": self.step, "total": self.T, "done": done,
+               "from": start,
                "names": self.names, "meta": self.meta,
                "series": {k: engine.b64(v[start:done]) for k, v in self.arrays.items()}}
         return out

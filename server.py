@@ -303,7 +303,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(track.service(self.store).world_at(self._need(b, "run"), self._need(b, "tick")))
         if u.path == "/api/track/series":                    # power over time of a link (a background job; poll with from)
             return self._json(track.service(self.store).series(self._need(b, "run"), self._need(b, "link"),
-                                                               b.get("kind") or "total", b.get("keys"), int(b.get("from") or 0)))
+                                                               b.get("kind") or "total", b.get("keys"), int(b.get("from") or 0),
+                                                               b.get("settings")))
         if u.path in ("/api/projects/open", "/api/projects/close") and not self._may_open():
             raise HttpError(403, "opening and closing projects is off for a server reachable from other hosts "
                                  "(start it with --allow-remote-projects)")

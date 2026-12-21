@@ -202,8 +202,8 @@ async function runDetails(id, fresh = false) {
   if (fresh || !S.detCache[id]) S.detCache[id] = await get(`/api/run?id=${encodeURIComponent(id)}`);
   return S.detCache[id];
 }
-function saveRef() {
-  if (!S.resp.A || isTrack()) return;
+function saveRef() {                                       // a tracked run: the same run and tick with the Parameters frozen now
+  if (!S.resp.A) return;
   S.ref = { run: S.runA, settings: clone(S.settings), name: S.det.A.summary.name };
   S.det.B = S.det.A; S.refState = null;
   renderRefChip(); applyCompare(); renderLinkList(); refresh();
@@ -376,7 +376,7 @@ async function loadRun(id, keepLink, tick = null) {
   if (S.fillProjects) S.fillProjects();
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
   S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map(); S.walk = null;
-  if (d.track) { if (S.ref) clearRef(); S.tick = clamp(tick ?? d.track.time.start_ms, d.track.time.start_ms, d.track.time.stop_ms); }
+  if (d.track) { if (S.ref && S.ref.run !== id) clearRef(); S.tick = clamp(tick ?? d.track.time.start_ms, d.track.time.start_ms, d.track.time.stop_ms); }
   setTrackMode(!!d.track);
   if (d.track) trackReadout();
   renderRunCard(d);
@@ -726,13 +726,14 @@ async function doRefresh(attempt = 0) {
   if (ctrl) ctrl.abort();
   ctrl = new AbortController();
   const my = ++reqNo, signal = ctrl.signal;
-  const runA = S.runA, linkId = S.linkId, ref = isTrack() ? null : S.ref, detB = S.det.B, tick = isTrack() ? S.tick : undefined;
+  const tick = isTrack() ? S.tick : undefined;
+  const runA = S.runA, linkId = S.linkId, ref = isTrack() && S.ref && S.ref.run !== runA ? null : S.ref, detB = S.det.B;
   busy(true, 'computing'); S.pending = true;
   const pairing = refPairing(linkId);
   try {
     const pa = postJson('/api/link', { run: runA, link: linkId, tick, settings: forLink(S.settings, S.det.A, linkId) }, signal);
     const pb = ref && pairing.ok
-      ? postJson('/api/link', { run: ref.run, link: linkId, settings: forLink(ref.settings, detB, linkId) }, signal)
+      ? postJson('/api/link', { run: ref.run, link: linkId, tick, settings: forLink(ref.settings, detB, linkId) }, signal)
         .then(x => ({ ok: x }), e => (e.name === 'AbortError' ? Promise.reject(e) : { err: e }))
       : Promise.resolve(null);
     const [a, b] = await Promise.all([pa, pb]);
@@ -1280,7 +1281,7 @@ const CHARTS = [
   { id: 'pdp', title: 'Power delay profile' },
   { id: 'ang', title: 'Angular spectrum', ctl: () => { const s = selectEl([['aod_az', 'AoD'], ['aoa_az', 'AoA'], ['aod_el', 'EoD'], ['aoa_el', 'EoA']], S.view.angle, v => { S.view.angle = v; renderCharts(); drawModal(); }); s.title = 'AoD, AoA: azimuth of departure, of arrival. EoD, EoA: elevation of departure, of arrival'; return s; } },
   { id: 'dop', title: 'Doppler spectrum' },
-  { id: 'pot', title: 'Power over time', track: true, ctl: () => pillsEl([['cls', 'By class'], ['paths', 'Strongest paths']], S.view.pot, v => { S.view.pot = v; drawPot(); drawModal(); }) },
+  { id: 'pot', title: 'Power over time', track: true, ctl: () => pillsEl([['cls', 'By class'], ['paths', 'Strongest paths'], ['snr', 'SNR']], S.view.pot, v => { S.view.pot = v; drawPot(); drawModal(); }) },
   { id: 'ser', title: 'Over frames', ctl: () => { const s = selectEl([['panel_power_db', 'power'], ['snr_db', 'SNR'], ['et2_loss_db', 'eType II'], ['spatial_pr', 'PR']], S.view.series, v => { S.view.series = v; renderCharts(); drawModal(); }); s.title = 'panel power, SNR, eType II loss or participation ratio'; return s; } },
 ];
 const chartEls = {};
@@ -1571,20 +1572,21 @@ function applyWorld(w) {
 const POT_ML = 42, POT_MR = 10;
 const PATH_COLORS = ['#e4572e', '#17a398', '#7768ae', '#c9a227', '#3b7ddd'];
 const potKey = (kind, keys) => `${S.runA}|${S.linkId}|${kind}|${keys ? JSON.stringify(keys) : ''}`;
-function ensureSeries(kind, keys) {
+function ensureSeries(kind, keys, settings = null) {
   const key = potKey(kind, keys);
   if (S.series.has(key)) return S.series.get(key);
   const T = TR().time, n = T.stop_ms - T.start_ms + 1;
-  const st = { key, kind, keys, n, t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
+  const st = { key, kind, keys, settings, n, step: 1, t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
   S.series.set(key, st);
   pollSeries(st);
   return st;
 }
 async function pollSeries(st) {
   try {
-    const d = await postJson('/api/track/series', { run: st.run, link: st.link, kind: st.kind, keys: st.keys, from: st.done });
+    const d = await postJson('/api/track/series', { run: st.run, link: st.link, kind: st.kind, keys: st.kind === 'snr' ? null : st.keys, settings: st.settings, from: st.done });
     if (S.series.get(st.key) !== st) return;
     st.status = d.status; st.phase = d.phase; st.error = d.error; st.meta = d.meta; st.names = d.names;
+    if (d.step && d.step !== st.step) { st.step = d.step; st.n = d.total; st.arrays = {}; }
     for (const nm of d.names) if (!st.arrays[nm]) st.arrays[nm] = new Float32Array(st.n).fill(NaN);
     for (const [nm, o] of Object.entries(d.series)) st.arrays[nm].set(decode(o), d.from);
     st.done = d.done;
@@ -1605,6 +1607,16 @@ function drawPotChart(plot, sub) {
   const x0 = tot.t0 - 0.5, ser = [];
   const add = (st, nm, o) => ser.push({ y: st.arrays[nm], x0, dx: 1, ...o });
   let note = '';
+  if (S.view.pot === 'snr') {                                  // the Metrics card's SNR, exact, every 10 ms, with the current Parameters
+    const set = forLink(S.settings, S.det.A, S.linkId);
+    const sn = ensureSeries('snr', JSON.stringify(set), set);
+    const vl = [{ x: S.tick, color: '#6a4ce2', dash: [] }];
+    if (!sn.names.length) { sub.textContent = ''; return emptyChart(cv, sn.error ? sn.error : 'computing the SNR …'); }
+    sub.textContent = (sn.status === 'running' ? `computing ${Math.round(sn.done / sn.n * 100)}% · ` : '') + (sn.error ? sn.error + ' · ' : '')
+      + `link ${S.linkId} · SNR of the Metrics card (panel, current Parameters), every ${sn.step} ms · click to move the time`;
+    return lines(cv, [{ y: sn.arrays.snr, x0: sn.t0, dx: sn.step, color: '#191919', width: 2, name: 'SNR' }],
+      { x: [T.start_ms, T.stop_ms], vlines: vl, pad: 4, xlabel: 'tick (ms)', ylabel: 'SNR (dB)', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
+  }
   if (S.view.pot === 'cls') {
     ['los', 'specular', 'diffraction', 'transmission'].forEach(c => add(tot, c, { color: { los: CLASS_COLOR.los, specular: CLASS_COLOR.specular, diffraction: CLASS_COLOR.diffraction, transmission: '#9a55c9' }[c], width: 1.2, name: c === 'transmission' ? 'Transmission' : CLASS_NAME[c] }));
   } else {

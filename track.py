@@ -225,6 +225,7 @@ class TrackInfo:
         self.metrics = {}                                # no stored metrics: a tracked run holds paths only
         self.walks = {}
         self.lock = threading.RLock()                    # TrackRun keeps one block in memory: one reader at a time
+        self.preview_lock = threading.RLock()            # preview files: their own lock, so a block decode (e.g. a prefetch) never delays them
         self._tr = None
         self._poses = None
         self._tabs = {}
@@ -232,6 +233,8 @@ class TrackInfo:
 
     # ---------------------------------------------------------------- readers
     def trackrun(self):
+        if self._tr is not None:                         # cached: no lock (a prefetch may hold it for a block decode)
+            return self._tr
         with self.lock:
             if self._tr is None:
                 try:
@@ -242,6 +245,8 @@ class TrackInfo:
             return self._tr
 
     def poses(self) -> Poses:
+        if self._poses is not None:
+            return self._poses
         with self.lock:
             if self._poses is None:
                 self._poses = Poses(self.path, (self.info.get("world") or {}).get("ue_orientation", "random"))
@@ -253,6 +258,9 @@ class TrackInfo:
     def tab(self, bs: str, n: int) -> dict:
         """Chain table of a station and pass, with class and interaction count per chain."""
         key = (bs, n)
+        t = self._tabs.get(key)
+        if t is not None:
+            return t
         with self.lock:
             if key not in self._tabs:
                 c = self.trackrun().chains(bs, n)
@@ -477,7 +485,7 @@ class Service:
         key = (info.uid, bs, ptick)
         pv = self.previews.get(key)
         if pv is None:
-            with info.lock:
+            with info.preview_lock:
                 pv = self.previews.get(key)
                 if pv is None:
                     f = info.path / "preview" / bs / f"{ptick:07d}.npz"

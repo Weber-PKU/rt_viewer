@@ -18,7 +18,7 @@ const S = {
   resp: { A: null, B: null }, refState: null,
   view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false, pot: 'cls' },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
-  frame: 0, playing: false, rate: 50, walkRate: 2, pinned: null, walk: null, pending: false, runGen: 0,
+  frame: 0, playing: false, rate: 50, fps: 5, walkRate: 2, pinned: null, walk: null, pending: false, runGen: 0,
   tick: 0, trackRate: 100, series: new Map(),      // tracked worlds (campus_rt.rt_run/4): the world time, power-over-time jobs
 };
 // A tracked world run (campus_rt.rt_run/4) reads in the same layout: its timeline is the world time of one window, and a
@@ -832,11 +832,9 @@ function renderHero() {
   $('heroUnit').textContent = 'dB path gain';
   const los = om.has_los ? 'line of sight' : (l.los ? 'line of sight, no LOS path selected' : 'shadowed');
   $('heroSub').textContent = A.track ? `${los} · ${fmt(l.d2d_m, 1)} m · tick ${A.track.tick} ms` : `${los} · ${fmt(l.d2d_m, 1)} m`;
-  const c = A.counts.total, pruned = A.settings.filters.prune_channel;
-  const box = $('heroRead'); box.innerHTML = '';
-  box.append(h('b', {}, fmtInt(c.sel)), ` of ${fmtInt(c.all)} paths ${pruned ? `in the channel (strongest of ${fmtInt(c.filtered)} selected)` : 'selected'}`);
-  if (A.track && A.track.diffuse_kept) box.append(` · ${fmtInt(A.track.diffuse_kept)} diffuse (preview)`);
-  if (S.resp.B) box.append(' · ref ', h('b', {}, fmt((S.resp.B.metrics.omni || {}).path_gain_db, 1)), ' dB');
+  const box = $('heroRead'); box.innerHTML = '';                   // path counts are in the Metrics card
+  if (S.resp.B) box.append('ref ', h('b', {}, fmt((S.resp.B.metrics.omni || {}).path_gain_db, 1)), ' dB');
+  box.hidden = !S.resp.B;
 }
 
 // ------------------------------------------------------------------------------------------- frames and times
@@ -1058,6 +1056,8 @@ function setRatePills() {
   if (isTrack()) pills($('rate'), [[10, '10'], [100, '100'], [1000, '1k']], S.trackRate, v => { S.trackRate = +v; });
   else if (S.walk) pills($('rate'), [[1, '1'], [2, '2'], [5, '5']], S.walkRate, v => { S.walkRate = +v; });
   else pills($('rate'), [[10, '10'], [50, '50'], [200, '200']], S.rate, v => { S.rate = +v; });
+  $('fps').hidden = !!S.walk; $('fps').previousElementSibling.hidden = !!S.walk;
+  pills($('fps'), [[2, '2'], [5, '5'], [10, '10'], [30, '30']], S.fps, v => { S.fps = +v; });
 }
 
 // A tracked world: the timeline is the world time over the window, ticks mark the previews.
@@ -1201,8 +1201,10 @@ function setFrame(i, redraw = true) {
 function setupScrub() {
   const sc = $('scrub');
   const go = e => { const r = sc.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); setFrame(Math.round(f * (frameCount() - 1))); };
-  sc.addEventListener('pointerdown', e => { if (frameCount() <= 1) return; sc.setPointerCapture(e.pointerId); go(e); sc.onpointermove = go; });
-  sc.addEventListener('pointerup', () => { sc.onpointermove = null; });
+  const stop = () => { sc.onpointermove = null; };                 // a drag needs the button held: any release, cancel or lost capture ends it
+  sc.addEventListener('pointerdown', e => { if (frameCount() <= 1 || e.button !== 0) return; sc.setPointerCapture(e.pointerId); go(e);
+    sc.onpointermove = ev => { if (!(ev.buttons & 1)) { stop(); return; } go(ev); }; });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) sc.addEventListener(ev, stop);
 }
 
 let playT = null;
@@ -1211,13 +1213,14 @@ function togglePlay() {
   S.playing = !S.playing;
   $('playIcon').innerHTML = S.playing ? '<path d="M4.5 3.5h2.5v9H4.5zM9 3.5h2.5v9H9z" fill="currentColor"/>' : '<path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/>';
   if (!S.playing) { cancelAnimationFrame(playT); return; }
-  let last = performance.now(), acc = 0;
+  let last = performance.now(), acc = 0, shown = 0;
   const tick = now => {
     if (!S.playing || !S.resp.A) return;
+    const due = now - shown >= 1000 / (S.fps || 5);          // at most S.fps frames per second (default 5)
     if (isTrack()) {                                        // the next tick once the last response has arrived
       acc += (now - last) / 1000 * S.trackRate; last = now;
-      if (!S.pending && acc >= 1) { const T = TR().time, adv = Math.floor(acc); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
-      else if (S.pending) acc = Math.min(acc, 50);
+      if (!S.pending && due && acc >= 1) { shown = now; const T = TR().time, adv = Math.floor(acc); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
+      else if (S.pending) acc = Math.min(acc, Math.max(50, S.trackRate / (S.fps || 5)));
       playT = requestAnimationFrame(tick); return;
     }
     if (S.walk) {                                           // one trace per step: the next one once this one has arrived
@@ -1231,7 +1234,7 @@ function togglePlay() {
     const r = S.resp.A.resolved, dt = r.step_ms || 1;
     acc += (now - last) / 1000 * S.rate; last = now;
     const adv = Math.floor(acc / dt);
-    if (adv > 0) { acc -= adv * dt; let i = S.frame + adv; if (i >= frameCount()) i = 0; setFrame(i); }
+    if (adv > 0 && due) { shown = now; acc -= adv * dt; let i = S.frame + adv; if (i >= frameCount()) i = 0; setFrame(i); }
     playT = requestAnimationFrame(tick);
   };
   playT = requestAnimationFrame(tick);
@@ -1622,7 +1625,9 @@ function plotClick(plot) {
     const r = cv.getBoundingClientRect(), T = TR().time, w = r.width - POT_ML - POT_MR;
     setTick(T.start_ms + clamp((e.clientX - r.left - POT_ML) / w, 0, 1) * (T.stop_ms - T.start_ms));
   };
-  plot.addEventListener('pointerdown', e => { if (e.target.tagName !== 'CANVAS') return; e.target.setPointerCapture(e.pointerId); go(e); e.target.onpointermove = go; });
+  plot.addEventListener('pointerdown', e => { if (e.target.tagName !== 'CANVAS' || e.button !== 0) return; e.target.setPointerCapture(e.pointerId); go(e);
+    const cv = e.target; cv.onpointermove = ev => { if (!(ev.buttons & 1)) { cv.onpointermove = null; return; } go(ev); };
+    for (const k of ['pointercancel', 'lostpointercapture']) cv.addEventListener(k, () => { cv.onpointermove = null; }, { once: true }); });
   plot.addEventListener('pointerup', e => { if (e.target.tagName === 'CANVAS') e.target.onpointermove = null; });
 }
 

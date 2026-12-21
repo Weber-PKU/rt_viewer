@@ -29,6 +29,11 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+# The eType II loss and participation ratio call eiwmac/csi_fb.py (rtlib.metrics looks in $EIW_CODE). When unset, use a
+# `code` folder next to this viewer if it holds that file, so packed projects and rtflow's rtlib find it too.
+import os  # noqa: E402
+if not os.environ.get("EIW_CODE") and (HERE.parent / "code" / "eiwmac" / "csi_fb.py").exists():
+    os.environ["EIW_CODE"] = str(HERE.parent / "code")
 import engine  # noqa: E402
 import projects  # noqa: E402
 import track  # noqa: E402

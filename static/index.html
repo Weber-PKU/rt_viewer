@@ -97,7 +97,7 @@
         <div class="glass-card scene-ctl" id="sceneCtl" hidden>
         <div class="srow"><span class="label">Clip</span><input type="range" id="clipZ" min="2" max="60" step="1" value="14"><span class="mono val" id="clipZv">14 m</span></div>
         <div class="srow"><span class="label">Opacity</span><input type="range" id="opac" min="0.05" max="1" step="0.05" value="0.85"><span class="mono val" id="opacv">0.85</span></div>
-        <div class="srow" title="Opacity of the rays: the strongest drawn ray gets the upper value, the weakest drawn ray or point the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.40"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.95"></div><span class="mono val" id="rayOpv">0.40–0.95</span></div>
+        <div class="srow" title="Opacity of the rays: the strongest drawn ray gets the upper value, the weakest drawn ray or point the lower one"><span class="label">Rays</span><div class="dual" id="rayOp"><i class="fill"></i><input type="range" id="rayLo" min="0" max="1" step="0.05" value="0.55"><input type="range" id="rayHi" min="0" max="1" step="0.05" value="0.95"></div><span class="mono val" id="rayOpv">0.55–0.95</span></div>
         <div class="srow" title="Scales the width of every ray"><span class="label">Thickness</span><input type="range" id="thick" min="0.3" max="3" step="0.1" value="1"><span class="mono val" id="thickv">1.0×</span></div>
         <div class="scene-ctl-sub label">Drawing</div>
         <div id="drawCtl"></div>
@@ -120,6 +120,8 @@
       <div class="tl-rate">
         <span class="mono dim" id="rateLabel">ms/s</span>
         <div class="pills sm" id="rate"></div>
+        <span class="mono dim" title="Frames drawn per second while playing: each frame advances the time by rate / fps">fps</span>
+        <div class="pills sm" id="fps"></div>
       </div>
       <div class="tl-main">
         <div class="tl-top"><span class="mono" id="tlNow">t = 0 ms</span><span class="mono dim" id="tlDist"></span><span class="tl-warn" id="tlWarn" hidden></span><span class="spacer"></span><span class="serif-it dim" id="tlNote"></span><label class="tk-tick" id="tickBox" hidden title="Jump to a tick (ms)"><span class="mono dim">tick</span><input id="tickIn" class="input sm num" type="number" step="1"></label></div>

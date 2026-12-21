@@ -4,14 +4,14 @@ export const CLASSES = ['los', 'specular', 'diffraction', 'diffuse'];
 export const CLASS_NAME = { los: 'Line of sight', specular: 'Specular', diffraction: 'Diffraction', diffuse: 'Diffuse' };
 export const CLASS_SHORT = { los: 'LOS', specular: 'Specular', diffraction: 'Diffraction', diffuse: 'Diffuse' };
 // one palette for the four mechanisms, used in the 3D view, the charts and the toggles (validated for CVD, all pairs)
-export const CLASS_COLOR = { los: '#ec4647', specular: '#257de0', diffraction: '#f2a600', diffuse: '#00b894' };
+export const CLASS_COLOR = { los: '#d62728', specular: '#1f5fd1', diffraction: '#d97706', diffuse: '#0f9d77' };   // >= 3:1 on white, CVD-checked (2026-12-20)
 export const ACCENT = '#6a4ce2';
 export const TYPE_NAME = { 1: 'specular', 2: 'diffuse', 4: 'refraction', 8: 'diffraction' };
 
 // building materials: light, muted, so that the rays stay readable
 export const MATERIAL_COLOR = {
-  brick_wall: '#e6cfbf', concrete_wall: '#d8d8d4', window_glass: '#c6dbe8', coated_glass: '#aec4d3',
-  architectural_metal: '#c3c8cd', street_clutter_metal: '#98a0a8', tree_wood: '#c9ac87',
+  brick_wall: '#ede2d9', concrete_wall: '#d8d8d4', window_glass: '#c6dbe8', coated_glass: '#aec4d3',
+  architectural_metal: '#c3c8cd', street_clutter_metal: '#98a0a8', tree_wood: '#d9c6ad',
   asphalt_road: '#e9e9e7', concrete_ground: '#f0f0ee', lawn_ground: '#e2ebda',
 };
 export const GROUND = new Set(['asphalt_road', 'concrete_ground', 'lawn_ground']);

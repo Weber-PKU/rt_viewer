@@ -151,7 +151,8 @@ def test_manifest_validation(m, msg):
 
 def test_rtlib_outside_the_project_needs_trust():
     tmp = TMP / "outside"
-    d = _manifest(tmp, {"rtviewer": 1, "runs": ["r"], "library": {"rtlib": str(PROJECT.resolve())}})
+    lib = (PROJECT / json.loads((PROJECT / ".rtviewer").read_text())["library"]["rtlib"]).resolve()   # the folder holding rtlib
+    d = _manifest(tmp, {"rtviewer": 1, "runs": ["r"], "library": {"rtlib": str(lib)}})
     try:
         with pytest.raises(P.ProjectError, match="outside the project folder"):
             P.open_project(d, set())
@@ -176,6 +177,7 @@ def test_rtlib_capabilities_are_checked():
 
 
 def test_project_keys_are_stable():
-    a = P.open_project(PROJECT, set())
-    b = P.open_project(PROJECT, {a.key})
-    assert a.key == "campus_rt" and b.key.startswith("campus_rt-") and b.key == P.open_project(PROJECT, {a.key}).key
+    o = dict(allow_outside_lib=True)              # campus_rt's rtlib lives in sionna-rt-weber/rtflow (trusted via --project)
+    a = P.open_project(PROJECT, set(), **o)
+    b = P.open_project(PROJECT, {a.key}, **o)
+    assert a.key == "campus_rt" and b.key.startswith("campus_rt-") and b.key == P.open_project(PROJECT, {a.key}, **o).key

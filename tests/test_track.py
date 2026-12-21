@@ -133,7 +133,7 @@ def test_health_and_export_of_a_tracked_run(svc, tmp_path):
 
 
 def test_campus_rt_export_script_equals_the_viewer(svc, tmp_path):
-    """campus_rt's tools/track_export.py (rtlib.synth) gives the viewer's H for the stored passes and the preview, so
+    """rtflow's tools/track_export.py (rtlib.synth) gives the viewer's H for the stored passes and the preview, so
     its full-diffuse exports are on the same footing; server_commands names the script."""
     import json
     import subprocess
@@ -151,7 +151,7 @@ def test_campus_rt_export_script_equals_the_viewer(svc, tmp_path):
         assert job.status == "done", job.error
         sp = tmp_path / f"spec_{d}.json"
         sp.write_text(json.dumps({**export.script_spec(spec, [0, 5, 10], [3, 40]), "device": "cpu"}))
-        r = subprocess.run([sys.executable, "-s", str(export.CAMPUS_RT / "tools" / "track_export.py"), str(run.path), str(sp),
+        r = subprocess.run([sys.executable, "-s", str(export.RTFLOW / "tools" / "track_export.py"), str(run.path), str(sp),
                             str(tmp_path / f"s_{d}")], capture_output=True, text=True, cwd=str(export.CAMPUS_RT))
         assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
         for lid in (3, 40):

@@ -11,9 +11,10 @@ An export runs in a background thread of the viewer process and writes one folde
                          pass, chain, a, tau, fd, k_t, k_r, types, objects
 Diffuse paths: "none" leaves the diffuse pass out; "preview" uses the paths the run stores for viewing (tracked runs:
 the preview at the nearest preview tick, which is not the full diffuse pass); "full" re-solves the diffuse pass from
-the run's scatterer set at every exported tick with campus_rt's tools/track_export.py, run here as a subprocess in an
-environment with sionna-rt 2.2.1+weber.3 and a GPU (RTV_WEBER3_PYTHON, default the venv sionna_weber3) from the
-campus_rt checkout (RTV_CAMPUS_RT, default ../campus_rt). That script synthesises every pass with rtlib.synth, which
+the run's scatterer set at every exported tick with rtflow's tools/track_export.py (sionna-rt-weber; RTV_RTFLOW,
+default ../sionna_rt_weber/rtflow), run here as a subprocess in an environment with sionna-rt 2.2.1+weber.3 and a GPU
+(RTV_WEBER3_PYTHON, default the venv sionna_weber3) inside the site folder that holds the scene and world
+(RTV_CAMPUS_RT, default ../campus_rt). That script synthesises every pass with rtlib.synth, which
 gives the same H as this viewer (bit-identical for the stored passes). server_commands() writes the same export as
 commands for a server.
 """
@@ -33,20 +34,23 @@ import numpy as np
 
 import engine
 
-CAMPUS_RT = Path(os.environ.get("RTV_CAMPUS_RT", Path(__file__).resolve().parent.parent / "campus_rt"))
+CAMPUS_RT = Path(os.environ.get("RTV_CAMPUS_RT", Path(__file__).resolve().parent.parent / "campus_rt"))      # the site
+RTFLOW = Path(os.environ.get("RTV_RTFLOW", Path(__file__).resolve().parent.parent / "sionna_rt_weber" / "rtflow"))  # tools
 WEBER3_PY = Path(os.environ.get("RTV_WEBER3_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
                                 ("Scripts/python.exe" if os.name == "nt" else "bin/python")))
 
 
 def full_available() -> dict:
     """Whether a full diffuse export can run here, and why not."""
-    script = CAMPUS_RT / "tools" / "track_export.py"
+    script = RTFLOW / "tools" / "track_export.py"
     why = None
     if not WEBER3_PY.exists():
         why = f"no Python with sionna-rt weber.3 at {WEBER3_PY} (set RTV_WEBER3_PYTHON)"
     elif not script.exists():
-        why = f"no campus_rt export script at {script} (set RTV_CAMPUS_RT)"
-    return {"ok": why is None, "reason": why, "python": str(WEBER3_PY), "campus_rt": str(CAMPUS_RT)}
+        why = f"no rtflow export script at {script} (set RTV_RTFLOW)"
+    elif not (CAMPUS_RT / ".rtsite").exists():
+        why = f"no site folder (.rtsite) at {CAMPUS_RT} (set RTV_CAMPUS_RT)"
+    return {"ok": why is None, "reason": why, "python": str(WEBER3_PY), "campus_rt": str(CAMPUS_RT), "rtflow": str(RTFLOW)}
 
 _JOBS: dict[str, "Job"] = {}
 _LOCK = threading.Lock()
@@ -144,15 +148,15 @@ def script_spec(spec: dict, ticks, links) -> dict:
 
 
 def _run_full(job: Job, run, ticks, links):
-    """campus_rt's tools/track_export.py in the weber.3 environment; progress from its progress.json."""
+    """rtflow's tools/track_export.py in the weber.3 environment, inside the site folder; progress from its progress.json."""
     try:
         job.status = "running"
         job.out.mkdir(parents=True, exist_ok=True)
         (job.out / "spec.json").write_text(json.dumps(script_spec(job.spec, ticks, links), indent=1))
         log = open(job.out / "export.log", "w")
-        p = subprocess.Popen([str(WEBER3_PY), "-s", str(CAMPUS_RT / "tools" / "track_export.py"), str(run.path),
+        p = subprocess.Popen([str(WEBER3_PY), "-s", str(RTFLOW / "tools" / "track_export.py"), str(run.path),
                               str(job.out / "spec.json"), str(job.out)], cwd=str(CAMPUS_RT), stdout=log,
-                             stderr=subprocess.STDOUT)
+                             stderr=subprocess.STDOUT, env={**os.environ, "RT_SITE_ROOT": str(CAMPUS_RT)})
         while p.poll() is None:
             if job.cancel:
                 p.kill(); job.status = "cancelled"; job.t_end = time.time(); return
@@ -188,11 +192,11 @@ def server_commands(store, spec: dict) -> dict:
     alias = srv.get("alias", "sionna48")
     out = f"{Path(rdir).parent.parent.parent.as_posix()}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{name}"
     js = json.dumps(sp)
-    lines = [f"# on {alias} (code {info.get('code_version')}), from ~/campus_rt; run at {rdir}" +
+    lines = [f"# on {alias} (run written by code {info.get('code_version')}); tools in ~/rtflow, site ~/campus_rt; run at {rdir}" +
              ("" if srv else " (assumed: this project records no server folder)"),
              "# the script refuses if the checkout's scene or world differ from the run's copies",
              f"mkdir -p {out} && cat > {out}/spec.json <<'EOF'", js, "EOF",
-             f"CUDA_VISIBLE_DEVICES=1 ~/venvs/sionna_weber3/bin/python -s tools/track_export.py {rdir} {out}/spec.json {out}",
+             f"cd ~/campus_rt && CUDA_VISIBLE_DEVICES=1 ~/venvs/sionna_weber3/bin/python -s ~/rtflow/tools/track_export.py {rdir} {out}/spec.json {out}",
              "# then, locally in Git Bash:",
              f"scp -r {alias}:{out} \"{Path(run.project.path).as_posix()}/exports/\""]
     return {"text": "\n".join(lines)}

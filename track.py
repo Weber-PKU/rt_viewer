@@ -406,6 +406,29 @@ class Service:
                 self.blocks.put(key, lb)
         return lb
 
+    def prefetch(self, info: TrackInfo, link: int, n: int, start: int):
+        """Decode a block of a link in a background thread (playback reaches it next), once; no-op past the window."""
+        key = (info.uid, link, n, start)
+        if start > info.t1 or self.blocks.get(key) is not None:
+            return
+        with self.lock:
+            busy = getattr(self, "_prefetching", None)
+            if busy is None:
+                busy = self._prefetching = set()
+            if key in busy:
+                return
+            busy.add(key)
+
+        def work():
+            try:
+                self.get_block(info, link, n, start)
+            except Exception:  # noqa: BLE001 -- a failed prefetch is retried by the real request, which reports it
+                pass
+            finally:
+                with self.lock:
+                    busy.discard(key)
+        threading.Thread(target=work, daemon=True, name=f"prefetch-{link}-{n}-{start}").start()
+
     def _decode(self, info: TrackInfo, link: int, n: int, start: int) -> LinkBlock:
         tr = info.trackrun()
         try:
@@ -434,6 +457,8 @@ class Service:
         start = info.block_start(tick)
         lb = self.get_block(info, link, n, start)
         i = tick - start
+        if i >= info.block_ms // 2:                                  # past the middle: decode the next block meanwhile
+            self.prefetch(info, link, n, start + info.block_ms)
         if i + 1 >= len(lb.offs):
             return None
         s, e = int(lb.offs[i]), int(lb.offs[i + 1])

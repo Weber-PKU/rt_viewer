@@ -118,10 +118,8 @@
       <button class="btn-play" id="play" title="Play (space)"><svg viewBox="0 0 16 16" id="playIcon"><path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/></svg></button>
       <div class="tk-steps" id="steps" hidden title="Step the world time; the arrow keys step 1 ms (Shift 10 ms, Ctrl 100 ms)"></div>
       <div class="tl-rate">
-        <span class="mono dim" id="rateLabel">ms/s</span>
-        <div class="pills sm" id="rate"></div>
-        <span class="mono dim" title="Frames drawn per second while playing: each frame advances the time by rate / fps">fps</span>
-        <div class="pills sm" id="fps"></div>
+        <div id="rate" title="Playback speed: world time per second of real time"></div>
+        <div id="fps" title="Frames drawn per second while playing; each frame advances the time by speed / fps"></div>
       </div>
       <div class="tl-main">
         <div class="tl-top"><span class="mono" id="tlNow">t = 0 ms</span><span class="mono dim" id="tlDist"></span><span class="tl-warn" id="tlWarn" hidden></span><span class="spacer"></span><span class="serif-it dim" id="tlNote"></span><label class="tk-tick" id="tickBox" hidden title="Jump to a tick (ms)"><span class="mono dim">tick</span><input id="tickIn" class="input sm num" type="number" step="1"></label></div>

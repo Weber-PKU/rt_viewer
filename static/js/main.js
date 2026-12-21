@@ -1052,12 +1052,16 @@ function setRatePills() {
   const mode = isTrack() ? 'track' : S.walk ? 'walk' : 'frames';
   if (S._rateMode === mode) return;
   S._rateMode = mode;
-  $('rateLabel').textContent = S.walk ? 'steps/s' : 'ms/s';
-  if (isTrack()) pills($('rate'), [[10, '10'], [100, '100'], [1000, '1k']], S.trackRate, v => { S.trackRate = +v; });
-  else if (S.walk) pills($('rate'), [[1, '1'], [2, '2'], [5, '5']], S.walkRate, v => { S.walkRate = +v; });
-  else pills($('rate'), [[10, '10'], [50, '50'], [200, '200']], S.rate, v => { S.rate = +v; });
-  $('fps').hidden = !!S.walk; $('fps').previousElementSibling.hidden = !!S.walk;
-  pills($('fps'), [[2, '2'], [5, '5'], [10, '10'], [30, '30']], S.fps, v => { S.fps = +v; });
+  const unit = S.walk ? 'steps/s' : 'ms/s';                       // the units ride in the dropdowns' text
+  const drop = (el, vals, value, set, label = v => String(v)) => {     // a compact dropdown in place of the pills
+    el.innerHTML = ''; el.append(selectEl(vals.map(v => [v, label(v)]), value, v => set(+v)));
+  };
+  const k = v => `${v >= 1000 ? `${v / 1000}k` : v} ${unit}`;
+  if (isTrack()) drop($('rate'), [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000], S.trackRate, v => { S.trackRate = v; }, k);
+  else if (S.walk) drop($('rate'), [0.5, 1, 2, 3, 5, 10], S.walkRate, v => { S.walkRate = v; }, k);
+  else drop($('rate'), [5, 10, 20, 50, 100, 200, 500, 1000], S.rate, v => { S.rate = v; }, k);
+  $('fps').hidden = !!S.walk;
+  drop($('fps'), [1, 2, 3, 5, 10, 15, 20, 30, 60], S.fps, v => { S.fps = v; }, v => `${v} fps`);
 }
 
 // A tracked world: the timeline is the world time over the window, ticks mark the previews.
@@ -1069,7 +1073,8 @@ function renderTrackTimeline() {
   if (span / T.preview_ms <= 400) for (let t = T.start_ms; t <= T.stop_ms; t += T.preview_ms) ticks.append(h('i', { style: { left: ((t - T.start_ms) / Math.max(1, span) * 100) + '%' } }));
   for (let k = 0; k <= 4; k++) labels.append(h('span', { style: { left: (k * 25) + '%' } }, `${Math.round(T.start_ms + span * k / 4)}${k === 4 ? ' ms' : ''}`));
   const d = A.track.preview_distance_ms;
-  $('tlNote').textContent = `paths drawn from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}) · ticks mark the previews`;
+  $('tlNote').textContent = `rays: ${A.track.preview_tick} ms`;
+  $('tlNote').title = `The 3D rays come from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}): per-ms paths store no interaction points, so their geometry is drawn from the nearest 100 ms preview. Power, metrics and channel are exact at this tick. Ticks on the scrubber mark the previews.`;
   trackReadout();
 }
 function trackReadout() {

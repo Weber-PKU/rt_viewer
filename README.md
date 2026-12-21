@@ -6,7 +6,7 @@ The viewer is a program of its own and keeps no data. It opens *projects*: folde
 - a *site folder* such as `../campus_rt`, whose `.rtviewer` reads its runs with the current rtflow;
 - a *packed project* (`rt_projects/<name>/`, written by rtflow's `pack_project.py` for each tracked run), which carries its own copy of `rtlib` and opens the same way years later.
 
-Current version: **v1.1.0** (2026-12-20). It reads `campus_rt.rt_run/1` to `/4` and goes with sionna-rt-weber `weber/main`; see the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
+Current version: **v1.2.0** (2026-12-20). It reads `campus_rt.rt_run/1` to `/4` and goes with sionna-rt-weber `weber/main`; see the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
 
 ## Showcase
 

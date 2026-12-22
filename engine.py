@@ -377,12 +377,9 @@ class LinkPaths:
 
 
 def v_port(p: "PassPaths") -> np.ndarray:
-    """[P, R, 1] coefficients of a pass for a V-polarised isotropic transmitter, the convention of every path gain on the page:
-    the V port of a pass traced with V (or V and H). A diffuse pass traced with +-45 deg ports has no V port and cannot be
-    mixed into one; its slants are taken with equal shares, sqrt(mean power)."""
-    if p.traced_tx.polarization == "cross":
-        return np.sqrt((np.abs(p.a) ** 2).mean(-1, keepdims=True)).astype(p.a.dtype)
-    return p.a[:, :, :1]
+    """[P, R, 1] coefficients of a pass for a V-polarised isotropic transmitter, the convention of every path gain on the page
+    (metrics.v_port of the engine, which says what stands in for V where a diffuse pass was traced without it)."""
+    return reader.load().module("metrics").v_port(p.a, p.traced_tx.polarization)
 
 
 def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths:

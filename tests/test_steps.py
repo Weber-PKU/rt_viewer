@@ -195,6 +195,19 @@ def test_users_who_walk_without_bodies():
 
 
 @needs_node
+@pytest.mark.parametrize("solve_ms", [0.4, 0.5, 1, 1.5, 4, 10])
+def test_the_export_form_starts_with_times_the_run_has(half, solve_ms):
+    """What the page fills in is accepted by the engine's rules, at every solving step."""
+    from test_bench import run_js
+    step, *starts = run_js("util.js", "return [M.exportStep(given), ...[0, 7, 10.5, 1234].map(t => M.solvedMs(t, given))]", solve_ms)
+    info = half[0].run(RUN)
+    for t0 in starts:
+        run = {**info.info, "time": {**info.info["time"], "start_ms": 0, "stop_ms": 6000, "solve_ms": solve_ms}}
+        p = reader.load().module("exportspec").plan(run, info.links, list(info.stations.values()), info.objects, {"t0_ms": t0, "t1_ms": t0 + 999, "step_ms": step})
+        assert p.ticks[0] == t0 and p.step_ms == step >= 1 and step < 1 + solve_ms
+
+
+@needs_node
 def test_the_page_moves_users_without_bodies(half):
     from test_bench import run_js
     world = track.World(lambda t: reader.load().module("users").Users([7], np.array([[t / 1000, 0, 1.5]]), np.array([[1.0, 0, 0]]), np.zeros((1, 3))))

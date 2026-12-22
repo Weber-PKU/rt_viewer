@@ -89,7 +89,7 @@ def plan(store, spec: dict) -> dict:
     free = shutil.disk_usage(run.project.path).free
     out = {**p.summary(), "free_bytes": free, **_cost(run, p, spec)}
     out["blocked"] = tools.tracer_problem() if p.solves_diffuse else None
-    if out["bytes_H"] + (out["bytes_paths"] or 0) > 0.95 * free:
+    if out["bytes_peak"] + (out["bytes_paths"] or 0) > 0.95 * free:
         out["blocked"] = f"the disk has {free / 2 ** 30:.0f} GB free"
     return out
 

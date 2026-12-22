@@ -4,7 +4,7 @@
 // Every rule lives in the export tool (sim/data/exportspec.py of the engine): the page builds a request and shows what the
 // server says about it (/api/export/plan).
 import * as THREE from 'three';
-import { $, h, fmt, fmtInt, debounce, copyText, hz, CLASSES, CLASS_NAME } from './util.js';
+import { $, CLASS_NAME, CLASSES, copyText, debounce, exportStep, fmt, fmtInt, h, hz, solvedMs } from './util.js';
 import { color } from './theme.js';
 import { heatmap, empty } from './charts.js';
 import { S } from './state.js';
@@ -26,8 +26,8 @@ export const exportOn = () => on;
 // was made with; the stored paths hold both polarizations. The grid is the run's.
 function newForm() {
   const sy = det.system || {}, T = det.track && det.track.time, p = sy.panel || {};
-  const id = C.getLink(), now = T ? Math.max(T.start_ms, Math.min(C.getTick(), T.stop_ms - 999)) : 0;
-  return { name: det.summary.name, links: new Set(det.links.some(l => l.id === id) ? [id] : [det.links[0].id]), t0: now, t1: T ? Math.min(now + 999, T.stop_ms) : 0, step: 1,
+  const id = C.getLink(), now = T ? solvedMs(Math.max(T.start_ms, Math.min(C.getTick(), T.stop_ms - 999)), T.step_ms) : 0;
+  return { name: det.summary.name, links: new Set(det.links.some(l => l.id === id) ? [id] : [det.links[0].id]), t0: now, t1: T ? Math.min(now + 999, T.stop_ms) : 0, step: T ? exportStep(T.step_ms) : 1,
     channels: true, paths: false, freq: 'rbg', prbs: sy.num_prb, scs: sy.scs_hz / 1e3, rbg: sy.rbg_size, diffuse: T ? 'none' : 'full', filters: 'all', facing: 'run', turned: 'run', earlier: null,
     layout: 'links', episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute',
     rows: 4, cols: 8, vs: p.vertical_spacing ?? 0.5, hs: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', bsPol: T || diffusePol() === 'cross' ? 'cross' : p.polarization, uePol: 'cross', uePattern: (sy.ue || {}).pattern || 'iso' };
@@ -118,7 +118,7 @@ function build() {
     for (const i of [el.t0, el.t1]) i.addEventListener('change', drawTime);
   }
   $('exBelow').replaceChildren(...(tr ? [
-    h('section', { class: 'card xp-timecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Time'), h('div', { class: 'xp-tools' }, el.t0, mini('to'), el.t1, mini('ms, every'), num('step', T.step_ms || 1, 1e5, 52, T.step_ms || 1), mini('ms'),
+    h('section', { class: 'card xp-timecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Time'), h('div', { class: 'xp-tools' }, el.t0, mini('to'), el.t1, mini('ms, every'), num('step', T.step_ms, 1e5, 52, T.step_ms), mini('ms'),
       link('Whole run', () => range(T.start_ms, T.stop_ms)), link('1 s from here', () => range(C.getTick(), C.getTick() + 999), 'One second from the time shown above'))), h('div', { class: 'card-body' }, el.chart)),
     h('section', { class: 'card xp-samplecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Trial'), el.sampleSub), h('div', { class: 'card-body' }, el.sample))] : []));
 
@@ -216,7 +216,7 @@ export function drawWorld(w = null) {
 // ---------------------------------------------------------------------------------------------- time
 function range(a, b) {
   const T = det.track.time;
-  X.t0 = Math.max(T.start_ms, Math.min(a, b)); X.t1 = Math.min(T.stop_ms, Math.max(a, b)); el.t0.value = X.t0; el.t1.value = X.t1;
+  X.t0 = solvedMs(Math.max(T.start_ms, Math.min(a, b)), T.step_ms); X.t1 = Math.min(T.stop_ms, Math.round(Math.max(a, b))); el.t0.value = X.t0; el.t1.value = X.t1;
   drawTime(); drawWorld(); changed();
 }
 function drawNow() { const T = det.track && det.track.time, l = el.chart && el.chart.querySelector('.now'); if (l) { const x = (C.getTick() - T.start_ms) / (T.stop_ms - T.start_ms || 1) * 1000; l.setAttribute('x1', x); l.setAttribute('x2', x); } }

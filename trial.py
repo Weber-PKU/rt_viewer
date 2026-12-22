@@ -1,4 +1,5 @@
-"""Try one instant of a job: the engine's trial server, kept running beside this viewer (INTERFACE.md of the engine, "Trial").
+"""Try one instant of a job: the engine's trial server, kept running beside this viewer ("Trying one instant from another program"
+in the engine's manual, https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/developing.md).
 
 The engine's `cli.py trial --serve` keeps the scene on the GPU and answers one request per line: a job, a time, the number
 of rays and the links wanted. Its answer names a folder with that one instant in the format of a still run. The viewer opens

@@ -12,7 +12,7 @@ The carrier phase uses one reference delay per link, kept over all frames. *Abso
 
 Before a station is used, the viewer checks its pass files against the run: the carrier, the pack format (format 1 or unpacked), the port descriptions, and the row order, by comparing each row's receiver position in the pass sidecar with the link that row is assigned to. A station that fails is refused with the reason, so a misaligned producer cannot show the rays of another user.
 
-**Path gain** is the power for a V-polarised isotropic transmitter, summed over both receive ports (`engine.v_port`). A diffuse pass traced with ±45° ports has no V port and cannot be mixed into one, so its two slants are taken with equal shares.
+**Path gain** is the power for a V-polarised isotropic transmitter, summed over both receive ports (`v_port` in `sim/data/metrics.py`). A diffuse pass traced with ±45° ports has no V port and cannot be mixed into one, so its two slants stand in with equal shares. One traced with H alone counts as zero.
 
 **SNR** is that of one layer over all ports (`engine.layer_gain`): per resource-block group the largest eigenvalue of H Hᴴ, averaged over the groups. For a user with one port this is maximum-ratio transmission. The training datasets of an export combine a user's two ports the same way.
 
@@ -40,7 +40,7 @@ The two repositories meet in these places, and each is checked:
 | run formats, named in `sim/data/formats.py` | the viewer reads what the engine reads, one format for still and one for moving scenes, and says why it skips a run |
 | the reader `sim/data/`, with which `reader.py` opens every run, and the command line `sim/cli.py` for new simulations, exports and trials | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `reader.py` |
 
-A project carries a copy of the reader for Python on other computers. The viewer never imports it, so no code of a project is run. The trial server and the files a running simulation writes (`progress.json`, `summary.log`) follow `INTERFACE.md` of the engine, and so does the folder `visual/`.
+A project carries a copy of the reader for Python on other computers. The viewer never imports it, so no code of a project is run. The trial server, the files a running simulation writes (`progress.json`, `summary.log`), the answers of the command line and the folder `visual/` are described in the manual of the engine, [For developers](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/developing.md).
 
 A change that the other side must follow raises `INTERFACE` and `NEEDS` together.
 

@@ -157,6 +157,13 @@ def test_no_ellipse_for_a_diffuse_path_the_channel_leaves_out(bs):
         assert (shape, why, shares) == ((False, "antenna", False) if p in out else (True, None, True)), p
 
 
+def test_a_pass_traced_with_h_alone_has_no_path_gain():
+    """It says nothing about a V-polarised transmitter, so it must not pass for one."""
+    AS = STORE.run(RUN).lib.ArraySpec
+    p = lambda pol, ports: E.PassPaths(2, np.ones((3, 2, ports), np.complex64), *[None] * 6, AS(1, 1, pattern="iso", polarization=pol), None, None, True)
+    assert not E.v_port(p("H", 1)).any() and np.allclose(E.v_port(p("cross", 2)), 1) and np.allclose(E.v_port(p("V", 1)), 1)
+
+
 def test_a_path_without_field_has_no_ellipse():
     path = {"m": [[[0, 0], [1, 0]], [[0, 0], [0, 1]]], "kt": [1, 0, 0], "kr": [-1, 0, 0]}          # the station's V port reaches nobody
     a = {"station": {"pattern": "iso", "polarization": "V"}, "stationAngles": [0, 0, 0], "user": {"pattern": "iso", "polarization": "V"}, "userAngles": [0, 0, 0]}

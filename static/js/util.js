@@ -52,6 +52,14 @@ export function antennaText(a) {
   return `${a.num_rows * a.num_cols > 1 ? `${a.num_rows} × ${a.num_cols}, ` : ''}${POL_TEXT[a.polarization] || a.polarization}, ${n} port${n > 1 ? 's' : ''}, ${PATTERN_TEXT[a.pattern] || a.pattern}`;
 }
 
+// Times an export may take from a run that is solved every `solve` ms: a step of whole solutions, 1 ms or the next longer one, and
+// the whole ms nearest to t that has a solution.
+export const exportStep = solve => +(solve * Math.ceil(1 / solve - 1e-9)).toFixed(3);
+export function solvedMs(t, solve) {
+  const us = Math.round(solve * 1000), gcd = (a, b) => b ? gcd(b, a % b) : a, unit = us / gcd(us, 1000);
+  return Math.round(t / unit) * unit;
+}
+
 export function debounce(fn, ms) {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };

@@ -1,6 +1,7 @@
-"""Simulations under way in the folders this viewer opens, from what the engine writes beside them (INTERFACE.md of the engine,
-"Run folder"): progress.json, replaced at every summary, and summary.log, one line per summary. The viewer sees them when it
-runs beside the simulation, or when the folder is on a shared disk. It only reads.
+"""Simulations under way in the folders this viewer opens, from what the engine writes beside them: progress.json, replaced at
+every summary, and summary.log, one line per summary ("What a running simulation tells others" in the engine's manual,
+https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/developing.md).
+The viewer sees them when it runs beside the simulation, or when the folder is on a shared disk. It only reads.
 """
 from __future__ import annotations
 

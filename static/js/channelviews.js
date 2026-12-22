@@ -114,10 +114,11 @@ function spectrumSeries(r, key) {
 // What the Doppler spectrum holds: in a still run the motion set in Parameters, in a moving run the solved shift of every
 // path, with the bodies it touches in motion; the dotted lines are what the user's own speed can cause.
 function dopplerNote(r) {
-  const v = r.resolved, own = v.speed_mps > 0 ? `user ${fmt(v.speed_mps * 3.6, 1)} km/h, ±${fmt(v.fd_max_hz, 1)} Hz` : 'user at rest', none = r.spectra.doppler.unknown[S.view.basis];
-  if (!r.track) return v.speed_mps > 0 ? `${fmt(v.speed_mps * 3.6, 1)} km/h · ±${fmt(v.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz';
-  return `${own}, bodies moving too${none > 0 ? ` · ${pct(none, 1)} of the power without a stored shift (diffuse)` : ''}`;
+  const v = r.resolved, moves = v.speed_mps > 0, none = r.spectra.doppler.unknown[S.view.basis];
+  if (!r.track) return moves ? `${fmt(v.speed_mps * 3.6, 1)} km/h · ±${fmt(v.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz';
+  return `${moves ? `±${fmt(v.fd_max_hz, 1)} Hz` : 'user at rest'}${none > 0 ? ` · ${pct(none, 1)} unknown` : ''}`;
 }
+const TIP = { dop: 'Dotted lines: what the speed of the user alone can cause. In a moving scene the bodies that a path meets shift it further. Unknown: the power of the stored diffuse paths, which have no shift.' };
 
 // Marker lines of a spectrum for response r: its own boresight, element beam edges (38.901 element only) and Doppler limits.
 function markers(r, key) {
@@ -138,6 +139,10 @@ function markers(r, key) {
 }
 
 export function drawChart(id, plot, sub) {
+  fillChart(id, plot, sub);
+  sub.title = [sub.textContent, TIP[id]].filter(Boolean).join('\n');            // a small card cuts its caption off
+}
+function fillChart(id, plot, sub) {
   if (id === 'pot') return drawPotChart(plot, sub);
   const R = runs(), pair = R.length > 1;
   const opt = (i, o) => pair ? { ...o, title: sideName(R[i][0]), cbar: i === R.length - 1, ylabel: i === 0 ? o.ylabel : '', ml: i === 0 ? 42 : 24, yticks: i === 0 ? o.yticks : [] } : o;

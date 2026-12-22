@@ -1,4 +1,4 @@
-"""The page's New simulation view: prepare a job step by step, see what it means and takes, save it, get the commands.
+"""The page's Simulation view: prepare a job step by step, see what it means and takes, save it, get the commands.
 
 Everything about a job (its fields, their limits, what is risky, hours and disk) is the engine's: this module runs its
 command line (tools.py) in the site folder and passes the answers on. What the page draws, it reads from the folders that
@@ -60,7 +60,7 @@ def _meshes(folder: str | None) -> list[dict]:
 
 def mesh(folder: str, file: str) -> Path:
     """The path of one mesh, if the engine has named its folder."""
-    d = Path(folder)
+    d = Path(folder).resolve()
     if d not in _FOLDERS or Path(file).name != file or not file.endswith(".ply"):
         raise engine.NotFound("no such mesh")
     return d / file
@@ -70,7 +70,7 @@ def crowns(folder: str, file: str | None = None) -> list[list[float]]:
     """The tree crowns that weaken paths in a scene, [x, y, z, rx, ry, rz] each: those of `file` (foliage.crowns of the job,
     relative to the site folder), else of crowns.json beside the scene's levels of detail, as the engine takes them. A list
     that also names trees outside the radio scene marks those that count with "radio"."""
-    d = Path(folder)
+    d = Path(folder).resolve()
     if d not in _FOLDERS:
         raise engine.NotFound("no such scene")
     f = (tools.site() / file).resolve() if file else d.parent / "crowns.json"

@@ -252,3 +252,13 @@ def test_jobs_and_trials_only_for_who_may_use_this_computer(monkeypatch):
                 with pytest.raises(server.HttpError) as e:
                     h._new_post(what, {"job": {}, "rays": 1e6, "links": [["N", 0]]})
                 assert e.value.code == 403 and "key" in str(e.value)
+
+
+def test_a_refused_body_does_not_cost_the_answer(srv):
+    """A request refused before its body was read is still answered, every time, also with a body that fills the buffers."""
+    port, _ = srv
+    for k in range(60):
+        c = http.client.HTTPConnection("localhost", port, timeout=20)
+        c.request("POST", "/api/link", body=b"x" * 500_000, headers={"Content-Type": "text/plain"} if k % 2 else {"Content-Type": "application/json", "Origin": "http://elsewhere"})
+        r = c.getresponse()
+        assert r.status == (415 if k % 2 else 403) and b"error" in r.read()

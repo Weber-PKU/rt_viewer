@@ -146,6 +146,7 @@ class Handler(BaseHTTPRequestHandler):
     bind_host = "127.0.0.1"
     allow_remote_projects = False
     key: str | None = None                                # access key every request must carry (--key-file)
+    body_read = False
     server_version = "rt-viewer/" + projects.VERSION
 
     def log_message(self, fmt, *args):  # quiet: only errors are printed
@@ -165,7 +166,19 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(_clean(obj), default=_json_default, allow_nan=False).encode())
 
     def _error(self, code, msg):
+        self._read_rest()
         self._json({"error": msg}, code)
+
+    def _read_rest(self):
+        """Take in a body that was refused unread: closing with bytes still waiting makes Windows cut the connection, and the
+        client may then lose the answer that says why. A body over the limit stays unread."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        if self.command == "POST" and not self.body_read and 0 < n <= MAX_BODY:
+            self.body_read = True
+            self.rfile.read(n)
 
     def _client_gone(self) -> bool:
         """True when the page has closed the connection (it sent a newer request): the result is not wanted."""
@@ -199,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "invalid Content-Length") from None
         if n < 0 or n > MAX_BODY:
             raise HttpError(413, f"body larger than {MAX_BODY} bytes")
+        self.body_read = True
         try:
             b = json.loads(self.rfile.read(n) or b"{}")
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
@@ -339,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
                                "links_cached": len(self.store.link_cache)})
         raise HttpError(404, "not found")
 
-    # New simulation: prepare a job, try one instant of it, follow the runs under way
+    # Simulation: prepare a job, try one instant of it, follow the runs under way
     def _new_get(self, what: str, q: dict):
         import newrun
         if what == "options":

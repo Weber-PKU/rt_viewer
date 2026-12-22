@@ -86,7 +86,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` for tracking runs and writes static ones itself |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
 | `static/index.html`, `static/css/app.css` | page layout and style |
-| `static/js/main.js`, `static/js/state.js` | the start of the page, its views and opening a run; the state all modules share |
+| `static/js/main.js`, `tabs.js`, `run.js`, `state.js` | the start of the page (imported by no other module), its three views, opening a run, and the state all modules share |
 | `static/js/request.js` | asks the server for the current link and draws the answer everywhere |
 | `static/js/links.js`, `params.js`, `cards.js`, `timeline.js`, `channelviews.js`, `overtime.js` | the parts of Explore, one file each |
 | `static/js/world.js`, `reference.js`, `projectmenu.js`, `saveview.js`, `controls.js` | a tracking run in the scene, comparing, the project menu, saving images and numbers, small form controls |

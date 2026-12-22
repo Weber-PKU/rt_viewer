@@ -15,7 +15,7 @@ import pytest
 
 import engine
 import server
-from conftest import TMP, TRACKED
+from conftest import TRACKED
 from test_track import dec
 
 JS = Path(__file__).resolve().parents[1] / "static" / "js"
@@ -24,11 +24,11 @@ RUN = "p%3Apilot_8s"
 
 
 @pytest.fixture(scope="module")
-def srv():
+def srv(tmp_path_factory):
     """A server on a project that points at the tracked run and brings a visual/ folder; and the folder."""
     if not (TRACKED / ".rtviewer").exists():
         pytest.skip("no pilot track run")
-    d = TMP / "visual_project"
+    d = tmp_path_factory.mktemp("visual_project")
     (d / "visual" / "trees").mkdir(parents=True)
     (d / "visual" / "scene.json").write_text('{"trees": [], "attribution": "whose data"}')
     (d / "visual" / "trees" / "a_0.glb").write_bytes(b"glTF")

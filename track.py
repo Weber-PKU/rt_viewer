@@ -1,4 +1,4 @@
-"""Tracked world runs (campus_rt.rt_run/4, campus_rt/RUN_FORMAT_4.md) for the RT viewer.
+"""Tracked world runs (campus_rt.rt_run/4, rtflow docs/RUN_FORMAT_4.md) for the RT viewer.
 
 A /4 run holds one world window in which every path is tracked at 1 ms. The viewer reads a run in the same page and
 with the same channel code as a static run; this module turns "link L at tick t" into what that code takes:
@@ -77,14 +77,15 @@ def _pad(x: np.ndarray, d: int, fill=0):
 
 
 def omni_power(a: np.ndarray) -> np.ndarray:
-    """Mean over transmit ports of the power summed over receive ports; a [N, R, T]."""
-    return (np.abs(a) ** 2).sum(axis=(1, 2)) / max(a.shape[2], 1)
+    """Power of each path for a V isotropic transmitter and both receive ports, as the page's path gain (engine.v_port);
+    a [N, R, T] of a first or third pass, whose ports are V and H."""
+    return (np.abs(a[:, :, 0]) ** 2).sum(1)
 
 
 # ----------------------------------------------------------------------------------------------- world poses
 class Poses:
     """Agents and UEs at integer ms from world/agents.json and traj.npz: cubic Hermite in position and unwrapped yaw on
-    10 ms knots (campus_rt/worldgen/README.md, Read poses). The UE sits at the carrier's position plus the mount
+    10 ms knots (rtflow worldgen/README.md, Read poses). The UE sits at the carrier's position plus the mount
     offset rotated by the yaw; its orientation is a fixed draw per UE ("random") or the carrier's yaw ("heading")."""
 
     def __init__(self, run_dir: Path, policy: str):

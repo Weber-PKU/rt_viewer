@@ -29,6 +29,8 @@ MANIFEST_VERSION = 1
 SUPPORTED_FORMATS = {"campus_rt.rt_run/1", "campus_rt.rt_run/2",    # run formats this viewer reads (engine.Run); /2 adds
                      "campus_rt.rt_run/4"}                          # the transmission pass raw/<bs>_pass3; /4 is a
                                                                     # tracked world (track.py, /track page)
+HERE = Path(__file__).resolve().parent
+VERSION = (HERE / "VERSION").read_text(encoding="utf-8").strip()       # of the code this process runs
 RECENT = Path.home() / ".rtviewer" / "recent.json"
 # What the viewer takes from a project's rtlib (PROJECT_FORMAT.md, "The rtlib interface")
 REQUIRED = {"devices": ["ArraySpec"], "rawpaths": ["RawPaths"],
@@ -41,6 +43,17 @@ _LOCK = threading.RLock()                             # library imports and the 
 
 class ProjectError(Exception):
     pass
+
+
+def environment() -> dict:
+    """Versions of what every rtlib depends on, in this viewer's Python."""
+    out = {}
+    for d in DEPENDENCIES:
+        try:
+            out[d] = importlib.metadata.version(d)
+        except importlib.metadata.PackageNotFoundError:
+            out[d] = None
+    return out
 
 
 @dataclass
@@ -64,13 +77,7 @@ class Lib:
         return self.rawpaths.RawPaths
 
     def describe(self) -> dict:
-        deps = {}
-        for d in DEPENDENCIES:
-            try:
-                deps[d] = importlib.metadata.version(d)
-            except importlib.metadata.PackageNotFoundError:
-                deps[d] = None
-        return {"path": str(self.path), "version": self.version, "commit": self.commit, "environment": deps}
+        return {"path": str(self.path), "version": self.version, "commit": self.commit, "environment": environment()}
 
 
 _LIBS: dict[str, Lib] = {}

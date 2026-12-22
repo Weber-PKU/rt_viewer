@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>RT viewer</title>
+<meta name="rtv-version" content="{{version}}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 <link rel="stylesheet" href="/static/css/app.css">
@@ -12,7 +13,7 @@
 </head>
 <body>
 <header id="top">
-  <div class="brand"><span class="brand-mark"></span><span class="label">RT viewer</span></div>
+  <div class="brand"><span class="brand-mark"></span><span class="label">RT viewer</span><span class="brand-v" id="brandV"></span></div>
   <div class="pills" id="pageMode" title="Explore one link, export the run, or read what the run is"></div>
   <div class="hgroup proj">
     <span class="label dim">Project</span>
@@ -31,11 +32,10 @@
   </div>
   <div class="hgroup explore-only">
     <span class="label dim">Compare</span>
-    <button class="btn-text" id="refSave" title="Freeze the current run, parameters and path selection as the reference; then change anything and compare (a tracked run: the same run and tick, with the Parameters frozen now)">Save reference</button>
+    <button class="btn-text" id="refSave" title="Freeze the current run, parameters and path selection as the reference; then change anything and compare. In a tracking run the reference follows the time.">Save reference</button>
     <span class="ref-chip" id="refChip" hidden><span class="ref-tag">Ref</span><span id="refText"></span><span class="ref-diff" id="refDiff"></span><button class="btn-round sm" id="refClear" title="Drop the reference"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg></button></span>
     <div class="pills" id="cmpMode" hidden></div>
   </div>
-  <span class="tk-badge" id="tkBadge" hidden title="A moving world, every path stored each millisecond">tracking</span>
   <div class="spacer"></div>
   <div id="busy" class="busy" hidden><span class="dot"></span><span id="busyText">computing</span></div>
   <div class="hgroup explore-only">

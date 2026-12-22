@@ -3,7 +3,7 @@
 // Every response (current A, reference B) is drawn with its own settings: its frame times, ports, frequency grid,
 // markers and station. The reference frame shown is the one at the same physical time as the current frame.
 import { $, h, esc, fmt, fmtInt, pct, db10, debounce, decode, download, CLASSES, CLASS_NAME, CLASS_SHORT, CLASS_COLOR,
-  TYPE_NAME, matColor, matName, SEQ_STOPS, cssGradient, drawnRelMin } from './util.js';
+  TYPE_NAME, matColor, matName, SEQ_STOPS, cssGradient, drawnRelMin, more, antennaText, slants, hz } from './util.js';
 import { heatmap, lines, empty as emptyChart, attachHover } from './charts.js';
 import { antennaGrid, beamDomain, antFreq, binFreq, binRange, isEmpty, nearest, arcLength } from './dsp.js';
 import { SceneView } from './scene3d.js';
@@ -103,7 +103,8 @@ async function init() {
   });
   agentGroup = new THREE.Group(); trackGroup = new THREE.Group();
   scene.scene.add(agentGroup, trackGroup);
-  const page = { getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene };
+  const openAt = (link, tick) => { setMode('explore'); if (isTrack()) S.tick = clamp(tick, TR().time.start_ms, TR().time.stop_ms); selectLink(link, true); if (isTrack()) { trackReadout(); drawPot(); } };
+  const page = { open: openAt, getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene };
   initOverview(page); initExportView(page);
   attachHover($('charts'), $('chartTip')); attachHover($('exBelow'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
@@ -155,26 +156,27 @@ async function init() {
   $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
   document.querySelectorAll('.collapsible').forEach(el => el.onclick = () => { el.classList.toggle('closed'); $(el.dataset.target).hidden = el.classList.contains('closed'); });
   document.addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.key === 'Escape') closeModal();
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || S.mode === 'overview' || !S.det.A) return;
+    const links = S.mode === 'explore';                  // Export shows the world's time, not one link; the Overview neither
     if (isTrack()) {                                     // a tracked world: left and right step the world time, up and down the links
       const big = e.ctrlKey || e.altKey ? 100 : e.shiftKey ? 10 : 1;
       if (e.key === 'ArrowRight') { setTick(S.tick + big); e.preventDefault(); }
       if (e.key === 'ArrowLeft') { setTick(S.tick - big); e.preventDefault(); }
-      if (e.key === 'ArrowDown') { stepLink(1); e.preventDefault(); }
-      if (e.key === 'ArrowUp') { stepLink(-1); e.preventDefault(); }
-    } else {
+      if (links && e.key === 'ArrowDown') { stepLink(1); e.preventDefault(); }
+      if (links && e.key === 'ArrowUp') { stepLink(-1); e.preventDefault(); }
+    } else if (links) {
       if (e.key === 'ArrowRight') { stepLink(1); e.preventDefault(); }
       if (e.key === 'ArrowLeft') { stepLink(-1); e.preventDefault(); }
     }
-    if (e.key === ' ') { togglePlay(); e.preventDefault(); }
-    if (e.key === 'Escape') closeModal();
+    if (e.key === ' ' && !['BUTTON', 'SUMMARY'].includes(e.target.tagName) && (links || isTrack())) { togglePlay(); e.preventDefault(); }
   });
   setupScrub(); setupSplit(); setupSceneResize(); buildCharts(); setRatePills(); setupSteps();
   $('tickIn').onchange = () => setTick(+$('tickIn').value);
   window.addEventListener('resize', debounce(() => { renderCharts(); if (!$('modal').hidden) drawModal(); }, 120));
 
   const r = await get('/api/runs');
-  S.runs = r.runs; S.projects = r.projects;
+  S.runs = r.runs; S.projects = r.projects; checkVersion(r.viewer);
   setupProjects();
   const url = new URLSearchParams(location.search);
   const defRun = p => p && p.default_run && S.runs.find(x => x.project === p.key && x.path === p.default_run);
@@ -193,6 +195,13 @@ async function init() {
   }
 }
 
+// The page is read from disk at every load, the server's code when it started: after an update they differ until a restart.
+function checkVersion(v) {
+  const page = document.querySelector('meta[name=rtv-version]').content, run = v && v.version;
+  $('brandV').textContent = run ? 'v' + run : '';
+  S.stale = page === run ? null : { kind: 'version', text: `The viewer on disk is newer (${page.startsWith('{') ? 'updated' : 'v' + page}) than the running one${run ? ` (v${run})` : ''}. Restart it: close its window and start it again.` };
+}
+
 // ------------------------------------------------------------------------------------------- views
 // Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Overview: what the run is.
 function setMode(m) {
@@ -205,11 +214,11 @@ function setMode(m) {
     hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
     pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], S.shape || '3d', v => scene.setView(v)); scene.setView(S.shape || '3d');
     if (S.linkId !== null) selectLink(S.linkId);
-    requestAnimationFrame(() => { scene.resize(); renderAll(); });     // what was drawn while hidden had no size
+    requestAnimationFrame(() => { scene.resize(); applyCompare(); });  // the comparison comes back; what was drawn while hidden had no size
   }
   if (m === 'export') {
     if (was !== 'export') S.shape = scene.mode;
-    scene.setCompare('off'); scene.setOpts({ link: false }); scene.setStations('A', S.det.A.stations, '*', null);
+    scene.setCompare('off'); for (const id of ['tagA', 'tagB', 'splitHandle']) $(id).hidden = true; scene.setOpts({ link: false }); scene.setStations('A', S.det.A.stations, '*', null);
     pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], 'plan', v => scene.setView(v)); scene.setView('plan');
     requestAnimationFrame(() => { scene.resize(); frameRun(); });
     if (isTrack()) { colourCarrier(); renderTrackTimeline(); }
@@ -307,7 +316,7 @@ function setupProjects() {
   const sel = $('projSel');
   const fill = () => {
     sel.innerHTML = '';
-    for (const p of S.projects) sel.append(h('option', { value: p.key, title: p.path }, p.name + ({ tracked: ' · tracking', static: ' · static' }[p.kind] || ` · ${p.runs} runs`)));
+    for (const p of S.projects) sel.append(h('option', { value: p.key, title: p.path, disabled: !p.runs }, p.name + (!p.runs ? ' · no runs yet' : { tracked: ' · tracking', static: ' · static' }[p.kind] || ` · ${p.runs} runs`)));
     const cur = S.runs.find(r => r.id === S.runA);
     if (cur) sel.value = cur.project;
     const p = S.projects.find(x => cur && x.key === cur.project);
@@ -356,9 +365,11 @@ async function openProject() {
     const r = await postJson('/api/projects/open', { path });
     await reloadRuns();
     const p = r.project, run = r.runs.find(x => x.path === p.default_run) || r.runs[0];
-    $('projPop').hidden = true; $('projMsg').textContent = '';
-    if (run) { fillRunSelects(run.id); await loadRun(run.id, null); }
-    else $('projMsg').textContent = 'opened, but it holds no run this viewer reads';
+    if (run) { $('projPop').hidden = true; $('projMsg').textContent = ''; fillRunSelects(run.id); await loadRun(run.id, null); }
+    else {                                               // stays open, so that the answer is seen
+      const why = (p.skipped || []).map(x => x.reason);
+      await fillProjectPop(); $('projMsg').textContent = `Opened, but it holds no run this viewer reads${why.length ? ': ' + why[0] : '.'}`;
+    }
     S.fillProjects();
   } catch (e) { $('projMsg').textContent = e.message; }
 }
@@ -384,10 +395,11 @@ function fillRunSelects(sel) {
   for (const r of S.runs.filter(r => !proj || r.project === proj)) (groups[r.path.split('/').slice(0, -1).join('/')] ||= []).push(r);
   for (const [g, rs] of Object.entries(groups)) {
     const og = h('optgroup', { label: g });
-    for (const r of rs) og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links${r.track ? ' · tracked world' : ''}`));
+    for (const r of rs) og.append(h('option', { value: r.id }, `${r.name} · ${r.links} links`));
     A.append(og);
   }
   if (sel) A.value = sel;
+  A.parentElement.hidden = A.options.length < 2;             // a packed project holds one run: nothing to choose
   A.onchange = () => { if (A.value) loadRun(A.value, S.linkId); };
 }
 
@@ -439,61 +451,20 @@ function applyCompare() {
   renderAll();
 }
 
-function renderTrackRunCard(d) {
-  const i = d.info, T = d.track.time, sy = d.system || {}, lib = d.library || {}, sc = i.scene || {};
-  const cnt = c => d.track.agents.filter(a => a.class === c).length;
-  const pn = ['', 'first', 'diffuse', 'third'];
-  const rows = [
-    ['Window', `${T.start_ms}–${T.stop_ms} ms · ${fmtInt(T.stop_ms - T.start_ms + 1)} ticks of 1 ms`],
-    ['Files', `blocks of ${T.block_ms} ms · previews every ${T.preview_ms} ms`],
-    ['Scene', `${sc.version ?? '—'} · ${sc.detail ?? '—'} · ${sc.rt_dir || 'rt'}${sc.clutter ? ' · clutter' : ''}`],
-    ['Agents', `${cnt('pedestrian')} walking · ${cnt('standing')} standing · ${cnt('cyclist')} cyclists · ${cnt('car')} cars`],
-    ['UEs', `${d.track.ues.length} · orientation ${d.track.orientation_policy === 'heading' ? 'along the heading' : 'fixed per UE'}`],
-    ['Per ms', `${d.track.passes.map(n => pn[n]).join(' and ')} pass · every path of the window`],
-    ['Preview', `diffuse paths and interaction points, every ${T.preview_ms} ms`],
-    ['Sionna RT', i.sionna_rt || '—'],
-    ['rtlib', `${lib.path || '—'}${lib.version ? ' · ' + lib.version : ''}${lib.commit ? ' · ' + lib.commit : ''}`],
-    ['Code', i.code_version || '—'],
-    ['Run time', `${typeof i.seconds === 'number' ? fmt(i.seconds / 60, 1) + ' min' : '—'} on ${i.host || '—'}`],
-    ['Links', `${d.links.length}: ${d.stations.length} stations (${d.stations.map(s => s.name).join(', ')}) × ${d.track.ues.length} UEs`],
-    ['Carrier', `${fmt(d.summary.frequency_hz / 1e9, 2)} GHz · ${sy.num_prb} PRB · ${sy.scs_hz / 1e3} kHz · RBG ${sy.rbg_size}`],
-  ];
-  $('runHead').textContent = d.summary.group;
-  $('runBody').innerHTML = '';
-  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name),
-    h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
-    ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)));
-}
-
+// The few facts needed while exploring; how the run was made and checked is in the Overview.
 function renderRunCard(d) {
-  if (d.track) return renderTrackRunCard(d);
-  const i = d.info, sy = d.system || {}, pas = d.passes || {};
-  const mech = c => !c ? '—' : [c.los && 'LOS', c.specular_reflection && 'specular', c.diffraction && ('diffraction' + (c.diffraction_lit_region ? ' (lit region)' : '') + (c.edge_diffraction ? ' + edges' : '')),
-    c.diffuse_reflection && 'diffuse', c.refraction && 'refraction'].filter(Boolean).join(', ');
-  const num = x => typeof x === 'number' ? x.toExponential(2).replace('e+', 'e') : '—';
-  const pass = (c, k) => !c ? '—' : `${mech(c)} · depth ${c.max_depth ?? '—'} · ${num(c.samples_per_src)} ${k === 2 ? 'samples' : 'rays'}${c.seeds ? ' · seeds ' + c.seeds.join(',') : (c.seed !== undefined ? ' · seed ' + c.seed : '')}${k === 2 && i.vertex_top && i.vertex_top.pass2 ? ` · points of ${i.vertex_top.pass2} strongest` : ''}`;
-  const ov = i.material_overrides ? Object.entries(i.material_overrides).map(([k, v]) => {
-    const law = v.model && v.model.law; return `${matName(k)}${law ? ` ε′ ${law[0]}, σ ${law[2]} S/m` : ' ' + JSON.stringify(v)}`;
-  }).join('; ') : 'none';
-  const ver = (pas['1'] || pas['2'] || {}).versions || {};
-  const sc = i.scene || {};
-  const lib = d.library || {}, env = lib.environment || {};
+  const sy = d.system || {}, T = d.track && d.track.time, st = d.stations[0] || {}, users = new Set(d.links.map(l => T ? l.ue : l.point ?? l.id)).size;
   const rows = [
-    ['Scene', `${sc.version ?? '—'} · ${sc.detail ?? '—'} · ${sc.rt_dir || 'rt'}${sc.clutter ? ' · clutter' : ''}`],
-    ['Materials', `library v${i.library_version ?? '—'} · overrides: ${ov}`],
-    ['Pass 1', pass(i.pass1, 1)], ['Pass 2', pass(i.pass2, 2)], ...(i.pass3 ? [['Pass 3 (transmission)', pass(i.pass3, 3)]] : []),
-    ['Sionna RT', `${i.sionna_rt || '—'}${ver.mitsuba ? ' · mitsuba ' + ver.mitsuba : ''}${ver.drjit ? ' · drjit ' + ver.drjit : ''}`],
-    ['rtlib', `${lib.path || '—'}${lib.version ? ' · ' + lib.version : ''}${lib.commit ? ' · ' + lib.commit : ''}${env['sionna-rt'] ? ' · here sionna-rt ' + env['sionna-rt'] : ''}`],
-    ['Code', i.code_version || '—'],
-    ['Run time', `${typeof i.seconds === 'number' ? fmt(i.seconds / 60, 1) + ' min' : '—'} on ${i.host || '—'}${i.gpu_peak_mib ? ' · GPU peak ' + fmtInt(i.gpu_peak_mib) + ' MiB' : ''}`],
-    ['Created', i.created || '—'], ['Links', `${d.links.length} over ${d.stations.length} stations (${d.stations.map(s => s.name).join(', ')})`],
-    ['Carrier', `${fmt(d.summary.frequency_hz / 1e9, 2)} GHz · ${sy.num_prb} PRB · ${sy.scs_hz / 1e3} kHz · RBG ${sy.rbg_size}`],
-  ];
-  $('runHead').textContent = d.summary.group;
-  $('runBody').innerHTML = '';
-  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name),
+    T && ['Time', `${fmt((T.stop_ms - T.start_ms) / 1000, 1)} s, every ms`],
+    ['Links', `${fmtInt(d.links.length)}: ${d.stations.length} stations × ${users} users`],
+    ['Station', antennaText(st.panel || sy.panel)], ['User', antennaText({ num_rows: 1, num_cols: 1, ...sy.ue })],
+    ['Carrier', `${hz(d.summary.frequency_hz)}, ${hz(sy.num_prb * 12 * sy.scs_hz)} wide`],
+  ].filter(Boolean);
+  $('runHead').textContent = '';
+  $('runBody').replaceChildren(h('div', { class: 'run-title' }, d.info.name || d.summary.name),
     h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
-    ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)));
+    ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)),
+    h('button', { class: 'btn-text sm run-more', onclick: () => setMode('overview') }, 'How it was made and checked'));
 }
 
 // ------------------------------------------------------------------------------------------- links
@@ -575,7 +546,7 @@ function stepLink(k) {
 }
 
 function updateUrl() {
-  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}${S.mode === 'explore' ? '' : '&view=' + S.mode}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
+  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}${S.mode === 'explore' ? '' : '&view=' + S.mode}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref && !isTrack() ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
 }
 
 function currentLink() { return S.det.A && S.det.A.links.find(l => l.id === S.linkId); }
@@ -703,14 +674,14 @@ function buildParams() {
   const nz = s.noise;
   const mk = (k, lo, hi, st_, u) => { const [i_, v_] = slider({ min: lo, max: hi, step: st_, value: nz[k], fmt: x => fmt(x, 0, u), onChange: x => { nz[k] = x; changed(); } }); return [i_, v_]; };
   group('noise', 'Noise model', [prow('Tx power', ...mk('p_tot_dbm', 0, 46, 1, ' dBm')), prow('Noise fig.', ...mk('nf_db', 0, 15, 0.5, ' dB')),
-    prow('Interference', ...mk('iot_db', 0, 30, 1, ' dB')), h('div', { class: 'note' }, '−174 dBm/Hz over the PRB bandwidth; MRT gain of the panel.')]);
+    prow('Interference', ...mk('iot_db', 0, 30, 1, ' dB')), h('div', { class: 'note' }, '−174 dBm/Hz over the PRB bandwidth. Interference is one fixed allowance here, not computed from other cells.')]);
   // ports
   const Q = s.ue.polarization || ue.polarization, Sx = s.bs.polarization || panel.polarization;
   const M = (s.bs.num_rows || panel.num_rows) * (s.bs.num_cols || panel.num_cols);
   const portBody = [prow('Element', ...slider({ min: 1, max: Math.max(M, 2), step: 1, value: s.port.m + 1, fmt: x => '#' + x, onChange: x => { s.port.m = Math.min(x, M) - 1; changed(); } }))];
   if (twoSlants(Q)) portBody.push(prow('UE slant', pillsEl([[0, '1'], [1, '2']], s.port.q, x => { s.port.q = +x; changed(); })));
   if (twoSlants(Sx)) portBody.push(prow('BS slant', pillsEl([[0, '1'], [1, '2']], s.port.s, x => { s.port.s = +x; changed(); })));
-  portBody.push(h('div', { class: 'note' }, 'The element shown in time × frequency; the slant pair shown in the antenna views and metrics and used for the panel power of the paths.'));
+  portBody.push(h('div', { class: 'note' }, 'The element shown in time × frequency; the slant pair of the antenna views, panel power, eType II loss and path powers. The SNR uses every port.'));
   group('port', 'Ports', portBody);
   renderParamSummaries();
 }
@@ -849,6 +820,7 @@ function renderAll() {
 
 function showWarn(ws) {
   const box = $('warnBox');
+  if (S.stale) ws = [S.stale, ...ws];
   box.innerHTML = '';
   box.hidden = !ws.length;
   for (const w of ws) {
@@ -883,17 +855,18 @@ function frameIdx(r) {
 
 // ------------------------------------------------------------------------------------------- metrics
 const panelSize = r => r && r.channel ? `${r.channel.rows} × ${r.channel.cols}` : (r ? `${r.resolved.bs_array.num_rows} × ${r.resolved.bs_array.num_cols}` : '');
+const pairNote = r => slants(r.resolved.bs_array.polarization) * slants(r.resolved.ue_element.polarization) > 1 ? `; for user slant ${r.resolved.port.q + 1} and station slant ${r.resolved.port.s + 1} (Parameters, Ports)` : '';
 const METRICS = [
-  ['Panel power', r => r.metrics.panel.panel_power_db[frameIdx(r)], 'dB', 1, r => `mean element power of the ${panelSize(r)} panel channel at this frame (RBG centres)`],
-  ['SNR', r => r.metrics.panel.snr_db[frameIdx(r)], 'dB', 1, () => 'rtlib.metrics.snr_db: transmit power, −174 dBm/Hz, noise figure and interference allowance, MRT gain'],
+  ['Panel power', r => r.metrics.panel.panel_power_db[frameIdx(r)], 'dB', 1, r => `mean element power of the ${panelSize(r)} panel channel at this frame (RBG centres)${pairNote(r)}`],
+  ['SNR', r => r.metrics.panel.snr_db[frameIdx(r)], 'dB', 1, r => { const a = r.resolved.bs_array, n = a.num_rows * a.num_cols * slants(a.polarization), z = r.settings.noise; return `One layer over all ${n} station ports with full channel knowledge, received along the user's strongest direction. ${z.p_tot_dbm} dBm, noise figure ${z.nf_db} dB, ${z.iot_db} dB allowed for interference (Parameters, Noise model)`; }],
   ['Delay spread', r => r.metrics.omni?.ds_ns, 'ns', 1, () => 'power-weighted RMS delay (omni)'],
   ['K-factor', r => r.metrics.omni?.k_factor_db, 'dB', 1, () => 'line-of-sight power over the rest (omni); — without a selected LOS path'],
   ['ASD', r => r.metrics.omni?.asd_deg, '°', 1, () => 'azimuth spread of departure, TR 38.901 Annex A'],
   ['ASA', r => r.metrics.omni?.asa_deg, '°', 1, () => 'azimuth spread of arrival'],
   ['ZSD', r => r.metrics.omni?.zsd_deg, '°', 1, () => 'zenith spread of departure'],
   ['ZSA', r => r.metrics.omni?.zsa_deg, '°', 1, () => 'zenith spread of arrival'],
-  ['eType II loss', r => r.metrics.panel.et2_loss_db?.[frameIdx(r)], 'dB', 2, () => 'direction-energy loss of the Rel-16 eType II report (et2:2); 4 × 8 panel only'],
-  ['Particip. ratio', r => r.metrics.panel.spatial_pr?.[frameIdx(r)], '', 2, () => 'effective number of directions of the spatial covariance over RBGs; 4 × 8 panel only'],
+  ['eType II loss', r => r.metrics.panel.et2_loss_db?.[frameIdx(r)], 'dB', 2, r => `direction-energy loss of the Rel-16 eType II report (et2:2); 4 × 8 panel only${pairNote(r)}`],
+  ['Particip. ratio', r => r.metrics.panel.spatial_pr?.[frameIdx(r)], '', 2, r => `effective number of directions of the spatial covariance over RBGs; 4 × 8 panel only${pairNote(r)}`],
 ];
 
 // Tracked worlds: the first and third pass are counted per ms, the diffuse paths are the preview's strongest ones.
@@ -956,12 +929,14 @@ function renderContrib() {
   const sh = A.shares[basis], f = s.filters, cnt = A.counts;
   const shB = B && !B.shares[basis].empty ? B.shares[basis] : null;
   const notes = () => {
-    box.append(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} rays${p.n_points ? ` and ${fmtInt(p.n_points)} scatter points` : ''} drawn of ${fmtInt(p.n_drawable)} paths with stored points (${fmtInt(p.n_selected)} ${f.prune_channel ? 'in the channel' : 'selected'}); diffuse points are stored for the strongest paths of each link only.`));
+    const say = [];
+    say.push(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} rays${p.n_points ? ` and ${fmtInt(p.n_points)} scatter points` : ''} drawn of ${fmtInt(p.n_drawable)} paths with stored points (${fmtInt(p.n_selected)} ${f.prune_channel ? 'in the channel' : 'selected'}); diffuse points are stored for the strongest paths of each link only.`));
     if (A.track) {
       const t = A.track, d = t.preview_distance_ms;
-      box.append(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of ${fmtInt(t.paths_per_ms)} per-ms paths have points; the rest are counted, not drawn.`));
+      say.push(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of ${fmtInt(t.paths_per_ms)} per-ms paths have points; the rest are counted, not drawn.`));
     }
     if (p.basis_note) box.append(h('div', { class: 'note warn' }, 'Drawing ' + p.basis_note + '.'));
+    box.append(more('drawn', `${fmtInt(p.n_drawn + p.n_points)} of ${fmtInt(p.n_selected)} paths drawn`, ...say));
     if (S.ref) {
       const l = currentLink(), a = effective(s, S.det.A, l), b = effective(S.ref.settings, S.det.B || S.det.A, l);
       if (!same(a.filters, b.filters) || !same(a.draw, b.draw))
@@ -969,8 +944,7 @@ function renderContrib() {
     }
   };
   if (sh.empty) { box.append(h('div', { class: 'note' }, 'This link has no power in this basis (no path, or every path left out).')); notes(); return; }
-  if (basis === 'panel' && !sh.defined) box.append(h('div', { class: 'note warn' }, 'Panel shares leave out the diffuse pass (not valid for these antenna settings).'));
-  if (A.diffuse_excluded) box.append(h('div', { class: 'note warn' }, 'Diffuse pass not in the panel channel: it holds only for the polarisation and orientation it was traced with.'));
+  if (A.diffuse_excluded) box.append(h('div', { class: 'note warn', title: 'It holds only for the station polarisation and orientation it was traced with. An export can solve it again for these antennas (diffuse: full).' }, 'Without the diffuse paths for these antennas.'));
   // mechanisms
   const stack = h('div', { class: 'stack' }, ...CLASSES.map(c => h('i', { class: f.classes.includes(c) ? '' : 'off', style: { flex: `${sh.class[c] || 0} 1 0`, background: CLASS_COLOR[c] }, title: `${CLASS_NAME[c]} ${pct(sh.class[c], 2)}` })));
   const list = h('div', { class: 'share-list' + (shB ? ' ab' : '') });
@@ -996,14 +970,16 @@ function renderContrib() {
   // materials
   const mats = Object.entries(sh.material).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const hb = h('div', { class: 'hbars' });
-  for (const [m, v] of mats) {
+  const hbMore = h('div', { class: 'hbars' });
+  for (const [k, [m, v]] of mats.entries()) {
     const off = f.materials_off.includes(m);
-    hb.append(check(!off, () => { f.materials_off = off ? f.materials_off.filter(x => x !== m) : [...f.materials_off, m]; refresh(); }, `include paths touching ${matName(m)}`),
+    (k < 5 || off ? hb : hbMore).append(check(!off, () => { f.materials_off = off ? f.materials_off.filter(x => x !== m) : [...f.materials_off, m]; refresh(); }, `include paths touching ${matName(m)}`),
       h('span', { class: 'k' + (off ? ' off' : ''), title: `${matName(m)}: ${fmtInt(cnt.material[m].all)} paths touch it` }, matName(m), h('span', { class: 'cnt' }, kfmt(cnt.material[m].all))), h('span', { class: 'bar' }, h('i', { style: { width: Math.max(0.5, v * 100) + '%', background: '#6f6f6c' } }),
       shB && shB.material[m] !== undefined && shB.material[m] !== null ? h('i', { class: 'b', style: { width: Math.max(0.5, shB.material[m] * 100) + '%' }, title: 'reference ' + pct(shB.material[m]) }) : null), h('span', { class: 'v' }, pct(v, 1)));
   }
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials'), h('span', { class: 'r mini' }, 'off removes every path touching it')), h('div', { class: 'note', style: { marginTop: 0, marginBottom: '5px' } }, 'Power of the paths touching each material (overlapping, not additive).'), hb);
-  box.append(h('div', { class: 'note' }, `The ${f.prune_channel ? 'channel (pruned selection)' : 'selection'} holds ${pct(sh.selected, 1)} of the ${basis === 'panel' ? 'panel' : 'omni'} power${shB ? ` (reference ${pct(shB.selected, 1)})` : ''}; channel views and metrics use it only.`));
+  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Materials'), h('span', { class: 'r mini', title: 'Power of the paths touching each material. A path touching two counts in both, so the shares do not add up to one.' }, 'off removes every path touching it')), hb);
+  if (hbMore.children.length) box.append(more('mats', `${hbMore.children.length / 4} weaker materials`, hbMore));
+  box.append(h('div', { class: 'note' }, `The ${f.prune_channel ? 'channel (pruned selection)' : 'selection'} holds ${pct(sh.selected, 1)} of the ${basis === 'panel' ? 'panel' : 'omni'} power${shB ? ` (reference ${pct(shB.selected, 1)})` : ''}.`));
   notes();
 }
 
@@ -1494,7 +1470,7 @@ function drawChart(id, plot, sub) {
     // stored metrics at the run's settings; the SNR with each side's noise model over its run's bandwidth
     const val = (l, k, det, nz) => {
       const m = l.stored || {};
-      if (k === 'snr_db') { const sy = det.system, bw = sy.num_prb * 12 * sy.scs_hz; return m.panel_power_db == null ? NaN : nz.p_tot_dbm + m.panel_power_db + 10 * Math.log10(32) - (nz.noise_dbm_hz + nz.nf_db + nz.iot_db + 10 * Math.log10(bw)); }
+      if (k === 'snr_db') { const sy = det.system, bw = sy.num_prb * 12 * sy.scs_hz; return m.layer_gain_db == null ? NaN : nz.p_tot_dbm + m.layer_gain_db - (nz.noise_dbm_hz + nz.nf_db + nz.iot_db + 10 * Math.log10(bw)); }
       return m[k] ?? NaN;
     };
     const xs = Array.from({ length: n }, (_, i) => walkDist(i));
@@ -1531,12 +1507,11 @@ const renderFrameViews = () => { for (const id of ['ant', 'beam', 'af', 'tf', 's
 
 // ------------------------------------------------------------------------------------------- tracked worlds: the scene
 // What differs for a tracked world: the charts over frames are replaced by the power over the window, the parameters of
-// motion and frames go, a reference cannot be saved, and the scene holds the agents and the UE tracks.
+// motion and frames go, a reference is the same run at the same tick, and the scene holds the agents and the UE tracks.
 function setTrackMode(on) {
   document.body.classList.toggle('tracked', on);
-  $('tkBadge').hidden = !on; $('steps').hidden = !on; $('tickBox').hidden = !on;
+  $('steps').hidden = !on; $('tickBox').hidden = !on;
   for (const c of CHARTS) chartEls[c.id].card.hidden = c.track ? !on : (on && ['tf', 'ser'].includes(c.id));
-  $('refSave').disabled = on; $('refSave').title = on ? 'A reference cannot be saved for a tracked world' : 'Freeze the current run, parameters and path selection as the reference; then change anything and compare';
   S._rateMode = null;
   if (!on) $('tlNote').textContent = '';
 }
@@ -1668,7 +1643,7 @@ function drawPotChart(plot, sub) {
   const vl = [{ x: S.tick, color: '#6a4ce2', dash: [] }];
   const pt = S.resp.A && S.resp.A.track && S.resp.A.track.preview_tick;
   if (pt != null) vl.push({ x: pt, color: '#b9b9b9', dash: [2, 3] });
-  sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · per ms, all tracked paths · click to move the time${note}`;
+  sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · path gain per ms, without diffuse · click to move the time${note}`;
   lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: vl, range: 70, pad: 4, floorGaps: true, xlabel: 'tick (ms)', ylabel: 'dB', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
 }
 function plotClick(plot) {

@@ -203,3 +203,37 @@ def test_access_key(srv):
         assert req(port, "GET", "/api/runs", headers={"Cookie": cookie["Cookie"] + "x"})[0] == 401
     finally:
         httpd.shutdown()
+
+
+def test_the_page_and_the_server_say_their_version(srv, monkeypatch):
+    port, store = srv
+    page = req(port, "GET", "/")[1].decode()
+    assert f'<meta name="rtv-version" content="{P.VERSION}">' in page
+    assert req(port, "GET", "/api/runs")[1]["viewer"] == {"version": P.VERSION}
+    monkeypatch.setattr(P, "VERSION", "0.9.0")                         # a server that started before an update of the files
+    assert req(port, "GET", "/api/runs")[1]["viewer"]["version"] == "0.9.0" and 'content="0.9.0"' not in req(port, "GET", "/")[1].decode()
+
+
+def test_export_tools_that_do_not_fit_are_named(srv, monkeypatch, tmp_path):
+    import export
+    port, store = srv
+    a = req(port, "GET", "/api/about")[1]
+    assert a["tools"]["problem"] is None and a["tools"]["interface"] >= export.NEEDS and a["version"] == P.VERSION
+    monkeypatch.setattr(export, "NEEDS", 99)
+    assert "older than this viewer needs" in req(port, "GET", "/api/about")[1]["tools"]["problem"]
+    spec = {"spec": {"run": run_id(store)}}
+    st, out = req(port, "POST", "/api/export/plan", spec)
+    assert st == 422 and "update sionna-rt-weber" in out["error"]
+    monkeypatch.setattr(export, "RTFLOW", tmp_path / "none")
+    assert "clone github.com/Weber-PKU/sionna-rt-weber" in req(port, "GET", "/api/about")[1]["tools"]["problem"]
+
+
+def test_a_static_export_is_checked_before_it_starts(srv):
+    port, store = srv
+    ask = lambda **s: req(port, "POST", "/api/export/plan", {"spec": {"run": run_id(store), "diffuse": "full", **s}})
+    assert ask()[0] == 200
+    for spec, words in (({"settings": {"bs": {"polarization": "V"}}}, "hold for cross-polarised"), ({"settings": {"bs": {"orientation_deg": [1, 2, 3]}}}, "own orientation"),
+                        ({"settings": {"bs": {"polarisation": "V"}}}, "polarisation"), ({"filters": {"classes": ["diffuse"]}, "diffuse": "none"}, "selection is empty")):
+        st, out = ask(**spec)
+        assert st == 400 and words in out["error"], (spec, out)
+    assert ask(settings={"bs": {"polarization": "V"}}, diffuse="none")[0] == 200

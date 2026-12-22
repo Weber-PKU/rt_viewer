@@ -32,6 +32,14 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 export const $ = id => document.getElementById(id);
+// A folded part of a card: details for those who ask. It stays open or closed when the card is drawn again.
+const OPEN = new Set();
+export function more(key, title, ...kids) {
+  const d = h('details', { class: 'more' }, h('summary', {}, title), ...kids);
+  d.open = OPEN.has(key);
+  d.addEventListener('toggle', () => { if (d.open) OPEN.add(key); else OPEN.delete(key); });
+  return d;
+}
 // Text for innerHTML: project data (names of stations, roads, materials) may hold markup characters.
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -44,6 +52,15 @@ export const fmtInt = v => (v === null || v === undefined) ? '—' : Math.round(
 export const pct = (v, d = 1) => (v === null || v === undefined || !isFinite(v)) ? '—' : (v * 100 < 0.05 && v > 0 ? '<0.1' : (v * 100).toFixed(d)) + '%';
 export const db10 = x => 10 * Math.log10(Math.max(x, 1e-300));
 export const deg = r => r * 180 / Math.PI;
+
+export const hz = v => { const a = Math.abs(v), t = (x, u) => `${+x.toFixed(3)} ${u}`.replace('-', '−'); return a >= 1e9 ? t(v / 1e9, 'GHz') : a >= 1e6 ? t(v / 1e6, 'MHz') : t(v / 1e3, 'kHz'); };
+export const POL_TEXT = { V: 'V', H: 'H', VH: 'V + H', cross: '±45°' }, PATTERN_TEXT = { tr38901: '38.901 element', iso: 'isotropic', dipole: 'dipole', hw_dipole: 'λ/2 dipole' };
+export const slants = p => p === 'VH' || p === 'cross' ? 2 : 1;
+// "4 × 8, ±45°, 64 ports, 38.901 element" of an array {num_rows, num_cols, polarization, pattern}
+export function antennaText(a) {
+  const n = a.num_rows * a.num_cols * slants(a.polarization);
+  return `${a.num_rows * a.num_cols > 1 ? `${a.num_rows} × ${a.num_cols}, ` : ''}${POL_TEXT[a.polarization] || a.polarization}, ${n} port${n > 1 ? 's' : ''}, ${PATTERN_TEXT[a.pattern] || a.pattern}`;
+}
 
 export function debounce(fn, ms) {
   let t;

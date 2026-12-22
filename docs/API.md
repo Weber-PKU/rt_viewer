@@ -1,0 +1,69 @@
+# API
+
+The page uses this interface, and scripts can too. The server listens on `http://localhost:8765` by default and accepts requests from its own page or from programs, not from other web sites.
+
+All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32, with complex values as a trailing [re, im] axis. POST bodies are JSON (`Content-Type: application/json`, at most 1 MiB). Errors carry `{error}` with status 400 (invalid request or settings), 403 (another host or origin), 404 (unknown run, link or path), 413 (body too large), 415 (not JSON) or 422 (the run's files are inconsistent or unsupported).
+
+| Request | Returns |
+|---|---|
+| `GET /api/runs` | `viewer` (version), `projects` (key, name, path, formats, rtlib path, version, commit and environment, skipped run folders with reasons) and `runs`: id (`<project key>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene, walk, frequency_hz |
+| `GET /api/projects` | the open projects, the recently opened folders, and `can_open` (whether the page may open and close projects) |
+| `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open |
+| `POST /api/projects/close` | body `{key}` |
+| `GET /api/run?id=<run>[&bs=<station>]` | `summary`, `info` (run.json), `meta` (meta.json without the job and materials), `project`, `library` (rtlib path, version, commit, environment), `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top and pack per pass), `siblings` (runs of the same group), `walks`, `walk_H` (the stored channel of the walk steps and the run's RBG frequencies), `system`, `defaults`, `notes`. Starts loading the run's stations in the background, `bs` first. For a tracked run the same fields, with the links at the start of the window, and `track` (time, agents, UEs, UE tracks, passes). |
+| `POST /api/track/world` | body `{run, tick}`: the agents and the UEs present at the tick of a tracked run, with their poses |
+| `POST /api/track/series` | body `{run, link, kind, keys, from}`: the state of the power-over-time job of a link (`total` or `paths`) and its samples from index `from` as base64 float32; poll until `status` is `done` |
+| `GET /api/track/mesh?run=<run>&part=<name>` | a PLY of `scene/agents/` |
+| `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
+| `POST /api/link` | body `{run, link, settings, want_h}` (and `tick` for a tracked run), see below |
+| `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
+| `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the export tools it uses (path, commit, interface) with `problem` when they do not fit |
+| `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run; `basis` is `v` (as the page's path gain) or `vv` (runs checked before 2026-12-22) |
+| `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
+| `GET /api/status` | loaded stations, stations being loaded, cache use and budget |
+
+`settings` overrides any part of the defaults (`defaults` in `/api/run`, `DEFAULTS` in `engine.py`). `null` means "as in the run". An invalid or unknown field is named in the 400 answer.
+
+```
+bs:           num_rows, num_cols, vertical_spacing, horizontal_spacing (wavelengths), pattern, polarization,
+              orientation_deg [azimuth, downtilt, roll]
+ue:           pattern, polarization, orientation_deg [yaw, pitch, roll]
+motion:       speed_kmh (3), heading_deg (0)
+freq:         num_prb (1-275), scs_khz (15, 30, 60, 120), rbg_size
+time:         span_ms (100), step_ms (1)        span 0 gives the single instant t = 0; at most 2001 frames
+noise:        p_tot_dbm (44), nf_db (9), iot_db (20), noise_dbm_hz (-174)
+tau_ref:      "absolute" | "los"
+tau_ref_link: link whose line-of-sight delay is the reference (the first step of a walk), or null
+filters:      classes [los, specular, diffraction, diffuse], depths (null = all), materials_off [], prune_channel
+draw:         n (100), rel_db (-40), basis ("panel" | "omni"), diffuse_points
+port:         q (user slant), s (station slant), m (element of the time x frequency view)
+```
+
+The response of `/api/link`:
+
+| Field | Content |
+|---|---|
+| `link`, `station`, `stored_metrics` | the link, its station and its row of `metrics.json` |
+| `settings`, `resolved` | the merged settings, and what they resolve to: arrays, orientations, velocity, carrier and wavelength, frequencies of the PRBs and RBGs, SCS, frame times with the effective span and step, reference delay, the clamped ports, the power basis (slant pair, ranking basis), the time over which the frames hold |
+| `diffuse_excluded`, `excluded_passes`, `warnings`, `no_power` | whether the diffuse pass was left out of the channel and why; the other warnings (coarser step, metrics unavailable, frames beyond 0.25 m); whether no selected path enters the channel |
+| `classes`, `materials`, `counts` | path counts by class, interaction count, material and pass: all paths and those in the effective selection; `total.filtered` counts the paths that pass the filters before pruning |
+| `shares` | per basis (`panel`, `omni`): shares by class, interaction count and material over all paths, the share held by the effective selection, the total power; all null for a link without power |
+| `spectra` | per view (`delay`, `aod_az`, `aoa_az`, `aod_el`, `aoa_el`, `doppler`): bin range, label, and power per class and bin `[4, bins]` for both bases, effective selection only; `delay.overflow` is the share of the selected power beyond the window |
+| `metrics` | `omni`: `propagation_metrics` of the effective selection. `panel`: panel power, SNR, eType II loss and participation ratio per frame (null where the frame has no power) |
+| `paths` | `rays` (the drawn paths: points, class, interaction types and materials, delay, power in both bases and relative to the strongest, departure and arrival angles, Doppler), `scatter` (diffuse scatter points and their relative power), the ranking basis and why it fell back to omni, counts of selected, drawable and drawn paths and points |
+| `channel` | `H` [frames, PRBs, ports] with the indices and times of the frames it holds, `tf` [frames, PRBs] for one element, the port layout (Q, S, rows, cols) |
+| `H0` | the channel at the RBG centres and t = 0 [RBGs, ports], the counterpart of `H.npy` |
+| `timing` | seconds spent loading, on the antenna terms, on the channel and on the paths |
+
+## Exports
+
+The body of the first four is `{spec}`: the run id (`run`), a `name` for the folder, and the request of an export as described at the top of [`rtlib/exportspec.py`](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/rtlib/exportspec.py). The body of the last three is `{run, id}`.
+
+| Request | Returns |
+|---|---|
+| `POST /api/export/plan` | shape, axes, frequency and antenna facts, size and time of the export, how the time is known (`test`, `earlier`, `typical`), and `blocked` when this computer cannot do it. A request that cannot be carried out is answered with 400 and the reason |
+| `POST /api/export/test` | tries a small piece in the background. `plan` then uses the result |
+| `POST /api/export/start` | starts the export and returns its state |
+| `POST /api/export/server` | `text`: the same export as commands for the server that made the run |
+| `POST /api/export/stop`, `/resume`, `/discard` | stop an export, go on from its last checkpoint, or delete an unfinished one |
+| `GET /api/exports?run=<run>` | the exports of the run's project, newest first, with state and progress. `elsewhere` marks one that another process writes |

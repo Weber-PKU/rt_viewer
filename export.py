@@ -17,8 +17,11 @@ An export that was stopped or interrupted keeps its files and its checkpoint; re
 Every export is a folder <project>/exports/<time>_<name>/ with an export.json, so the list of exports is read from the
 project and survives a restart of the viewer.
 
-Environment variables: RTV_RTFLOW (rtflow folder, default ../sionna_rt_weber/rtflow), RTV_WEBER3_PYTHON (Python with the
-custom build, default the venv sionna_weber3).
+A running export holds a lock on its folder (rtlib/exportlock.py), so an export started by another viewer, or by this one
+before it was restarted, is still seen as running; it can be watched and stopped, and is never started twice.
+
+Environment variables: RTV_RTFLOW (rtflow folder, default the one of ../sionna_rt_weber or ../sionna-rt-weber),
+RTV_WEBER3_PYTHON (Python with the custom build, default the venv sionna_weber3).
 """
 from __future__ import annotations
 
@@ -27,6 +30,8 @@ import json
 import os
 import shlex
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -42,7 +47,11 @@ import projects
 
 TIMES = projects.RECENT.parent / "export_times.json"          # speeds of earlier exports on this computer
 HERE = Path(__file__).resolve().parent
-RTFLOW = Path(os.environ.get("RTV_RTFLOW", HERE.parent / "sionna_rt_weber" / "rtflow"))
+FOLDERS = ("sionna_rt_weber", "sionna-rt-weber")              # next to this folder: our name, and the name `git clone` gives
+RTFLOW = Path(os.environ["RTV_RTFLOW"]) if os.environ.get("RTV_RTFLOW") else next(
+    (p for f in FOLDERS if (p := HERE.parent / f / "rtflow").is_dir()), HERE.parent / FOLDERS[0] / "rtflow")
+NEEDS = 2                                                     # rtlib/exportspec.py INTERFACE this viewer was written for
+BUSY = 3                                                      # exit code of the tool: another process writes the folder
 WEBER3_PY = Path(os.environ.get("RTV_WEBER3_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
                                 ("Scripts/python.exe" if os.name == "nt" else "bin/python")))
 TOOL = RTFLOW / "tools" / "track_export.py"
@@ -54,13 +63,40 @@ def is_tracked(run) -> bool:
     return getattr(run, "kind", None) == "track"
 
 
-def _xs():
-    """The request rules of the installed tool (its rtlib/exportspec.py)."""
+def _xs(module: str = "exportspec"):
+    """The request rules of the installed tool (its rtlib/exportspec.py), or another module of its rtlib. A tool older than
+    this viewer is refused with what to do, instead of failing halfway."""
     try:
         lib = projects.load_rtlib(RTFLOW)
-        return importlib.import_module(f"{lib.name}.exportspec")
+        xs = importlib.import_module(f"{lib.name}.exportspec")
     except (projects.ProjectError, ImportError) as e:
-        raise engine.DataError(f"no export tool at {RTFLOW}: {e} (set RTV_RTFLOW)") from e
+        raise engine.DataError(f"exports need the tools of sionna-rt-weber, and there are none at {RTFLOW}: clone "
+                               f"github.com/Weber-PKU/sionna-rt-weber next to this viewer, or set RTV_RTFLOW ({e})") from e
+    have = getattr(xs, "INTERFACE", 1)
+    if have < NEEDS:
+        raise engine.DataError(f"the tools at {RTFLOW} are older than this viewer needs (interface {have}, needed {NEEDS}): "
+                               "update sionna-rt-weber")
+    return xs if module == "exportspec" else importlib.import_module(f"{lib.name}.{module}")
+
+
+def tools_info() -> dict:
+    """Which export tools this viewer uses and whether they fit it, for the page (Overview)."""
+    out = {"path": str(RTFLOW), "needs": NEEDS, "interface": None, "commit": None, "problem": None}
+    try:
+        out["interface"] = _xs().INTERFACE
+        f = RTFLOW / "CODE_VERSION"
+        out["commit"] = f.read_text().strip() if f.exists() else projects.load_rtlib(RTFLOW).commit
+    except engine.DataError as e:
+        out["problem"] = str(e)
+    return out
+
+
+def _holder(out: Path) -> dict | None:
+    """The process writing an export folder now ({pid, host}), or None."""
+    try:
+        return _xs("exportlock").holder(out)
+    except engine.DataError:
+        return None
 
 
 def _request(spec: dict) -> dict:
@@ -79,7 +115,7 @@ def full_problem() -> str | None:
 def resolve(store, spec: dict):
     run = store.run(spec["run"])
     if not is_tracked(run):
-        return run, _static_plan(run, spec)
+        return run, _static_plan(store, run, spec)
     xs = _xs()
     try:
         return run, xs.plan(run.info, run.links, list(run.stations.values()), run.objects, _request(spec))
@@ -178,9 +214,12 @@ def measure(store, spec: dict) -> dict:
     with _LOCK:
         t = _TESTS.get(key)
         if t is None or t["status"] == "error":
-            for old in _TESTS.values():                      # the choices moved on: an unfinished older trial is not wanted
-                if old["status"] == "running" and old.get("process"):
-                    old["process"].kill()
+            for k, old in list(_TESTS.items()):              # the choices moved on: an unfinished older trial is not wanted
+                if old["status"] == "running":
+                    old["cancelled"] = True                  # forgotten, not failed: coming back to it tries again
+                    _TESTS.pop(k)
+                    if old.get("process"):
+                        old["process"].kill()
             t = _TESTS[key] = {"status": "running"}
             threading.Thread(target=_measure, args=(t, run, _request(spec), _kind(p.summary())), daemon=True).start()
     return {"status": t["status"]}
@@ -193,6 +232,8 @@ def _measure(t: dict, run, request: dict, kind: dict):
         py = WEBER3_PY if request.get("diffuse") == "full" else sys.executable
         t["process"] = subprocess.Popen([str(py), "-s", str(TOOL), str(run.path), str(d / "request.json"), str(d), "--test"],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+        if t.get("cancelled"):
+            t["process"].kill()
         err = t["process"].communicate()[1]
         if t["process"].returncode != 0:
             raise RuntimeError((err.strip().splitlines() or ["the trial ended early"])[-1])
@@ -264,12 +305,16 @@ def _folder(store, run_id: str, jid: str) -> tuple:
 
 
 def _state(out: Path) -> str:
-    """running, done, stopped, interrupted, error or unknown."""
+    """running, done, stopped, interrupted, error or unknown. Running is what holds the folder's lock, whoever started it."""
     with _LOCK:
         job = _JOBS.get(str(out))
+    if job is not None and job.status == "running" or _holder(out):
+        return "running"
     if job is not None:
         return job.status
     r = _record(out)
+    if not r and (out / "request.json").exists():
+        return "interrupted"                                 # cut off before its first record
     return {"running": "interrupted"}.get(r.get("status"), r.get("status")) or ("done" if r.get("finished") else "unknown")
 
 
@@ -278,14 +323,27 @@ def stop(store, run_id: str, jid: str) -> dict:
     _, out = _folder(store, run_id, jid)
     with _LOCK:
         job = _JOBS.get(str(out))
-    if job is None or job.status != "running":
+    if job is not None and job.status == "running":
+        job.stop = True
+        return job.summary()
+    who = _holder(out)                                       # started by another viewer, or by this one before a restart
+    if who is None:
         raise engine.BadRequest("this export is not running")
-    job.stop = True
-    return job.summary()
+    if who.get("host") != socket.gethostname() or not who.get("pid"):
+        raise engine.BadRequest(f"this export runs on {who.get('host') or 'another computer'}; stop it there")
+    os.kill(int(who["pid"]), signal.SIGTERM)
+    for _ in range(50):
+        if _holder(out) is None:
+            _mark(out, status="stopped", finished=time.strftime("%Y-%m-%d %H:%M:%S %z"))
+            return {"id": out.name, "status": "stopped"}
+        time.sleep(0.1)
+    raise engine.BadRequest("the export did not stop; try again")
 
 
 def resume(store, run_id: str, jid: str) -> dict:
     run, out = _folder(store, run_id, jid)
+    if _state(out) == "running":
+        raise engine.BadRequest("this export is running")
     if not is_tracked(run) or _state(out) not in ("stopped", "interrupted", "error") or not (out / "request.json").exists():
         raise engine.BadRequest("this export cannot be continued")
     info = plan(store, {**json.loads((out / "request.json").read_text()), "run": run_id})
@@ -315,7 +373,21 @@ def _record(out: Path) -> dict:
 
 def _mark(out: Path, **kw):
     """Update a folder's export.json (the tool writes it; the viewer adds what the tool cannot say: stopped, failed early)."""
-    (out / "export.json").write_text(json.dumps({"format": "rtflow.export/2", **_record(out), **kw}, indent=1))
+    tmp = out / "export.json.tmp"
+    tmp.write_text(json.dumps({"format": "rtflow.export/2", **_record(out), **kw}, indent=1))
+    for k in range(20):                                       # Windows: a reader may hold the old file open
+        try:
+            return os.replace(tmp, out / "export.json")
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(tmp, out / "export.json")
+
+
+def _progress(out: Path) -> dict:
+    try:
+        return json.loads((out / "progress.json").read_text())
+    except (OSError, ValueError):
+        return {}
 
 
 def _run_tool(job: Job, run, diffuse: str, kind: dict):
@@ -329,12 +401,13 @@ def _run_tool(job: Job, run, diffuse: str, kind: dict):
                     p.kill(); p.wait()
                     _mark(job.out, status="stopped", finished=time.strftime("%Y-%m-%d %H:%M:%S %z"))
                     return job.finish("stopped")
-                try:
-                    g = json.loads((job.out / "progress.json").read_text())
-                    job.done, job.left_s = g["done"], g.get("left_s")
-                except (OSError, ValueError, KeyError):
-                    pass
+                g = _progress(job.out)
+                job.done, job.left_s = g.get("done", job.done), g.get("left_s", job.left_s)
                 time.sleep(0.3)
+        if p.returncode == BUSY:                              # another process has the folder: its export goes on, untouched
+            with _LOCK:
+                _JOBS.pop(str(job.out), None)
+            return None
         rec = _record(job.out)
         if p.returncode != 0 or rec.get("status") != "done":
             tail = (job.out / "export.log").read_text(errors="replace").strip().splitlines()[-1:]
@@ -351,6 +424,13 @@ def _run_tool(job: Job, run, diffuse: str, kind: dict):
     except Exception as e:  # noqa: BLE001 -- reported in the page
         traceback.print_exc()
         job.finish("error", f"{type(e).__name__}: {e}")
+
+
+def _size(f: Path) -> int:
+    try:
+        return f.stat().st_size if f.is_file() and f.name != "export.lock" else 0
+    except OSError:                                           # a temporary file that is gone again
+        return 0
 
 
 def listing(store, run_id: str) -> list:
@@ -370,7 +450,7 @@ def listing(store, run_id: str) -> list:
                 "ticks": ticks.get("count") if ticks else len(r.get("ticks_ms") or []) or None,
                 "start_ms": ticks.get("start_ms"), "stop_ms": ticks.get("stop_ms"),
                 "diffuse": r.get("diffuse"), "layout": r.get("layout"), "shape": r.get("shape"),
-                "bytes": sum(f.stat().st_size for f in d.iterdir() if f.is_file()), "seconds": r.get("seconds")}
+                "bytes": sum(_size(f) for f in d.iterdir()), "seconds": r.get("seconds")}
         try:                                                  # how far an unfinished one got
             st = json.loads((d / "state.json").read_text())
             item.update(done=st["done"], total=item["ticks"] * item["links"])
@@ -382,6 +462,9 @@ def listing(store, run_id: str) -> list:
             item.update({k: s[k] for k in ("error", "elapsed_s", "left_s")})
             if s["status"] == "running":
                 item.update(done=s["done"] or item.get("done", 0), total=s["total"])
+        elif item["status"] == "running":                     # another process writes it
+            g = _progress(d)
+            item.update(done=g.get("done", item.get("done", 0)), total=g.get("total", item.get("total")), left_s=g.get("left_s"), elsewhere=True)
         out.append(item)
     return out
 
@@ -400,17 +483,20 @@ def server_commands(store, spec: dict) -> dict:
         raise engine.BadRequest("this project does not say on which server it was made (PROVENANCE.json, server)")
     out = f"{srv['project_dir']}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
     q = shlex.quote
-    lines = [f"# on {srv['alias']}; set GPU to a card that is free", f"GPU={srv.get('gpu') or 0}",
-             f"mkdir -p {q(out)} && cat > {q(out)}/request.json <<'EOF'", json.dumps(_request(spec)), "EOF",
-             f"CUDA_VISIBLE_DEVICES=$GPU ~/venvs/sionna_weber3/bin/python -s ~/rtflow/tools/track_export.py {q(srv['run_dir'])} "
-             f"{q(out)}/request.json {q(out)}",
+    lines = [f"# on {srv['alias']}; set GPU to a card that is free. Running these lines again goes on where an export stopped",
+             f"GPU={srv.get('gpu') or 0}; PY=~/venvs/sionna_weber3/bin/python; OUT={q(out)}",
+             f'grep -qE "^INTERFACE = ({NEEDS}|[{NEEDS + 1}-9]|[1-9][0-9])" ~/rtflow/rtlib/exportspec.py || echo "~/rtflow is older than this viewer: sync it first (rtflow/scripts/sync_server.sh)"',
+             "mkdir -p $OUT && cat > $OUT/request.json <<'EOF'", json.dumps(_request(spec)), "EOF",
+             f"CUDA_VISIBLE_DEVICES=$GPU setsid nohup $PY -s ~/rtflow/tools/track_export.py {q(srv['run_dir'])} $OUT/request.json $OUT "
+             "> $OUT/export.log 2>&1 < /dev/null &",
+             "# how far it is: cat $OUT/progress.json   (the file is gone when the export is done: export.json then says done)",
              "# then on this computer (Git Bash)",
              f"scp -r {srv['alias']}:{q(out)} {q(Path(run.project.path).as_posix() + '/exports/')}"]
     return {"text": "\n".join(lines)}
 
 
 # ----------------------------------------------------------------------------------------------- static runs
-def _static_plan(run, spec: dict) -> dict:
+def _static_plan(store, run, spec: dict) -> dict:
     ask = spec.get("links", "all")
     ids = sorted(run.link) if ask in ("all", None) else [int(i) for i in ask]
     bad = [i for i in ids if i not in run.link]
@@ -424,8 +510,20 @@ def _static_plan(run, spec: dict) -> dict:
                     "materials_off": f.get("materials_off") or [], "prune_channel": False}
     if spec.get("diffuse", "none") == "none":
         s["filters"]["classes"] = [c for c in s["filters"]["classes"] if c != "diffuse"]
+    if not s["filters"]["classes"] or s["filters"]["depths"] == []:
+        raise engine.BadRequest("the path selection is empty: nothing to export")
     s["time"] = {**s["time"], "span_ms": 0.0}
     rs = engine.resolve(run, run.link[ids[0]], s)
+    if "diffuse" in s["filters"]["classes"]:                 # said before the export starts, not after
+        for bs in sorted({run.link[i]["bs"] for i in ids}):
+            if 2 in run.passes(bs):
+                have = store.check_pass_meta(run, bs, 2)["tx"]
+                want = engine.resolve(run, next(run.link[i] for i in ids if run.link[i]["bs"] == bs), s)
+                if have["ports"]["polarization"] != want.bs_array.polarization:
+                    raise engine.BadRequest(f"the diffuse paths of this run hold for {have['ports']['polarization']}-polarised stations only; with "
+                                            f"{want.bs_array.polarization} choose diffuse: none")
+                if np.max(np.abs(engine.wrap_angle(np.asarray(have["orientation"]) - want.bs_ort))) > 1e-6:
+                    raise engine.BadRequest("the diffuse paths of this run hold for the stations' own orientation only; choose diffuse: none")
     F = len(rs.freqs_prb if spec.get("freq") == "prb" else rs.freqs_rbg)
     K = rs.ue_elem.num_slants * rs.bs_array.num_ports
     Q, N = rs.ue_elem.num_slants, rs.bs_array.num_ports
@@ -438,8 +536,10 @@ def _static_plan(run, spec: dict) -> dict:
 
 
 def _run_static(job: Job, store, run, spec: dict, p: dict):
+    lock = _xs("exportlock").acquire(job.out)
     try:
         s, files, rs = p["settings"], {}, None
+        _mark(job.out, status="running", request=_request(spec), links=[{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]], ticks={"count": 1})
         for lid in p["ids"]:
             if job.stop:
                 _mark(job.out, status="stopped", request=_request(spec))
@@ -469,3 +569,6 @@ def _run_static(job: Job, store, run, spec: dict, p: dict):
         err = str(e) if isinstance(e, engine.BadRequest) else f"{type(e).__name__}: {e}"
         _mark(job.out, status="error", error=err, request=_request(spec))
         job.finish("error", err)
+    finally:
+        if lock is not None:
+            lock.close()

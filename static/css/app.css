@@ -436,3 +436,14 @@ body[data-view=export] #sceneWrap { flex: 1 1 auto; height: auto !important; min
 .xp-item .asking { color: #c0262d; border-color: #c0262d; }
 .xp-bar { height: 3px; margin: 5px 0; background: var(--fill-2); border-radius: 2px; overflow: hidden; }
 .xp-bar i { display: block; height: 100%; background: var(--accent); }
+
+/* folded details, version, Overview */
+.brand-v { font: 10px var(--mono); color: var(--ink-3); }
+.more { margin-top: 8px; border-top: 1px solid var(--line-2); padding-top: 6px; }
+.more > summary { cursor: pointer; font-size: 11px; color: var(--ink-2); list-style-position: inside; user-select: none; }
+.more > summary:hover { color: var(--accent); }
+.more[open] > summary { margin-bottom: 6px; }
+.rp-raw { max-height: 320px; overflow: auto; margin: 0; font: 11px/1.45 var(--mono); color: var(--ink-2); }
+.rp-grid .btn-text { margin-left: 8px; }
+.rp-grid td.dim { color: var(--ink-3); }
+.run-more { margin-top: 7px; }

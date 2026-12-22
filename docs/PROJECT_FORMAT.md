@@ -69,7 +69,7 @@ The physics belongs to the project. The viewer imports the project's own rtlib u
 
 A project whose rtlib lacks one of these is refused when it is opened. Runs of `campus_rt.rt_run/4` also need `trackrun.TrackRun` (with `link_store`, `chains`) and `trackstore`; without them the run is listed but fails when opened, with the reason. The page shows the rtlib path, `__version__` and git commit of every run.
 
-The private module name isolates rtlib only. Its dependencies are those of the viewer's Python environment and are shared by all open projects: sionna-rt, mitsuba, drjit, torch and numpy (their versions are shown with the rtlib). campus_rt's `metrics.panel_metrics` also needs `eiwmac/csi_fb.py` from the eiw_mac code (`$EIW_CODE`, or `code/` next to campus_rt) and CUDA; without them the viewer shows the other metrics and warns that eType II loss and participation ratio are unavailable.
+The private module name isolates rtlib only. Its dependencies are those of the viewer's Python environment and are shared by all open projects: sionna-rt, mitsuba, drjit, torch and numpy (their versions are shown with the rtlib). When `metrics.panel_metrics` fails, the viewer shows the other metrics and warns that eType II loss and participation ratio are unavailable.
 
 ## Trust
 
@@ -87,5 +87,5 @@ Producers keep three rules.
 
 - **Show new data.** Write the run folders under a runs folder of the project. The viewer rescans when the page reloads its run list (`/api/runs`); a run whose files changed is read again, and a removed run disappears. A new project is opened from the page (Project, +, then the folder path) or with `server.py --project <folder>`, and closed from the same menu.
 - **Point someone at a view.** Share the page address, which carries the run, the link and the reference run: `http://localhost:8765/?run=pilot_8s:campus_pku/pilot_8s&link=23&tick=4500` (add `&view=export` or `&view=overview` for the other views).
-- **Use the numbers in a script.** Request `POST /api/link` (see README.md) and read the JSON, or export JSON or CSV from the page.
-- **Ask.** Questions about the data go to the project's `maintainer`, and questions about the viewer to this repository's README.
+- **Use the numbers in a script.** Request `POST /api/link` (see [API.md](API.md)) and read the JSON, or export JSON or CSV from the page.
+- **Ask.** Questions about the data go to the project's `maintainer`, and questions about the viewer to this repository's issues.

@@ -121,10 +121,39 @@ def test_selection_without_los_has_no_k_factor():
 @pytest.mark.parametrize("scs", [15, 30, 60])
 def test_single_prb_snr_uses_its_bandwidth(scs):
     lib = STORE.run(RUN).lib
-    r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "freq": {"num_prb": 1, "scs_khz": scs, "rbg_size": 1}})
-    p = r["metrics"]["panel"]["panel_power_db"][0]
-    want = float(lib.metrics.snr_db(p, 30.0, -174.0, 7.0, 20.0, 12 * scs * 1e3))
-    assert abs(r["metrics"]["panel"]["snr_db"][0] - want) < 1e-9
+    r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "freq": {"num_prb": 1, "scs_khz": scs, "rbg_size": 1}, "bs": {"polarization": "V"},
+                                                   "ue": {"polarization": "V"}, "filters": {"classes": ["los", "specular", "diffraction"]}})
+    p = r["metrics"]["panel"]["panel_power_db"][0]                       # one port at each end: MRT over the 32 elements
+    want = float(lib.metrics.snr_db(p, 44.0, -174.0, 9.0, 20.0, 12 * scs * 1e3))
+    assert abs(r["metrics"]["panel"]["snr_db"][0] - want) < 1e-5
+
+
+@pytest.mark.parametrize("bs, ue", [("V", "V"), ("cross", "V"), ("V", "cross"), ("cross", "cross")])
+def test_snr_is_one_layer_over_every_port(bs, ue):
+    """The SNR is that of the strongest singular direction of the whole channel, whatever slant pair the views show."""
+    out = []
+    for q, s in ((0, 0), (1, 1)):
+        r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "bs": {"polarization": bs}, "ue": {"polarization": ue}, "port": {"q": q, "s": s},
+                                                       "filters": {"classes": ["los", "specular", "diffraction"]}}, want_h=False)
+        H = np.frombuffer(base64.b64decode(r["H0"]["b64"]), np.float32).reshape(r["H0"]["shape"])
+        H = (H[..., 0] + 1j * H[..., 1]).reshape(len(H), 2 if ue == "cross" else 1, -1)
+        gain = (np.linalg.svd(H, compute_uv=False)[:, 0] ** 2).mean()
+        want = 44 + 10 * np.log10(gain) - (-174 + 9 + 20 + 10 * np.log10(106 * 12 * 15e3))
+        assert H.shape[-1] == (64 if bs == "cross" else 32) and abs(r["metrics"]["panel"]["snr_db"][0] - want) < 1e-3
+        out.append(r["metrics"]["panel"]["snr_db"][0])
+    assert abs(out[0] - out[1]) < 1e-9
+
+
+def test_path_gain_of_slanted_diffuse_paths_takes_both_slants():
+    lp = STORE.link_paths(STORE.run(RUN), link_ids()[0])
+    d = next(p for p in lp.passes if p.k == 2)
+    assert d.traced_tx.polarization == "cross"
+    assert np.allclose(lp.omni[lp.pass_of == 2], (np.abs(d.a) ** 2).sum((1, 2)) / 2, rtol=1e-5)
+
+
+def test_a_misspelt_setting_is_refused():
+    with pytest.raises(E.BadRequest, match="settings.bs.polarisation"):
+        E.compute_link(STORE, RUN, link_ids()[0], {"bs": {"polarisation": "V"}})
 
 
 def test_long_span_keeps_the_span_and_says_so():

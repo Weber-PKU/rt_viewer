@@ -2,6 +2,8 @@
 pilot_8s and is skipped when it is absent."""
 from __future__ import annotations
 
+import sys
+import subprocess
 import base64
 import json
 import time
@@ -88,7 +90,7 @@ def test_series_total_and_path(svc):
     assert j["status"] == "done" and j["done"] == j["total"] == 8001
     tot = dec(j["series"]["total"])
     x = svc.run(RUN).trackrun().paths_at(0, 120)
-    p = (np.abs(x["a"]) ** 2).sum((1, 2)) / 2
+    p = (np.abs(x["a"][:, :, 0]) ** 2).sum(1)                          # V transmitter, both receive ports
     assert tot[120] == pytest.approx(10 * np.log10(p.sum()), abs=0.01)
     k = int(np.argmax(p))
     key = [[int(x["pass"][k]), int(x["chain"][k])]]
@@ -251,3 +253,56 @@ def test_projects_root_opens_what_arrives(tmp_path):
     assert pr.summary()["kind"] == "tracked" and store.open_roots() == []
     store.close_project(pr.key)
     assert store.open_roots() == []                                  # closed by the user: stays closed
+
+
+def test_an_export_of_a_viewer_that_is_gone(svc, tmp_path, monkeypatch):
+    """It goes on by itself and is seen as running: not started twice, not discarded, and it can be stopped and continued."""
+    run = svc.store.run(RUN)
+    monkeypatch.setattr(run.project, "path", tmp_path)
+    out = tmp_path / "exports" / "x_other"
+    out.mkdir(parents=True)
+    req = {"links": [0, 1, 2, 3], "t0_ms": 0, "t1_ms": 8000, "device": "cpu"}
+    (out / "request.json").write_text(json.dumps(req))
+    other = subprocess.Popen([sys.executable, "-s", str(export.TOOL), str(run.path), str(out / "request.json"), str(out)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)       # as the viewer before left it
+    try:
+        t0 = time.time()
+        while not (out / "progress.json").exists() and time.time() - t0 < 40:
+            time.sleep(0.2)
+        (x,) = export.listing(svc.store, RUN)
+        assert (x["status"], x["elsewhere"], x["resumable"], x["total"]) == ("running", True, False, 4 * 8001)
+        for act in (export.resume, export.discard):
+            with pytest.raises(engine.BadRequest):
+                act(svc.store, RUN, "x_other")
+        again = subprocess.run([sys.executable, "-s", str(export.TOOL), str(run.path), str(out / "request.json"), str(out)], capture_output=True, text=True)
+        assert again.returncode == export.BUSY and str(other.pid) in again.stdout and other.poll() is None
+        assert export.stop(svc.store, RUN, "x_other")["status"] == "stopped"
+        assert other.wait(10) is not None
+        (x,) = export.listing(svc.store, RUN)
+        assert x["status"] == "stopped" and x["resumable"]
+        export.discard(svc.store, RUN, "x_other")
+    finally:
+        other.kill()
+
+
+def test_a_trial_that_was_overtaken_is_forgotten_not_failed(svc):
+    a, b = ({"run": RUN, "links": [0], "t0_ms": 0, "t1_ms": 99, "device": "cpu", "freq": f} for f in ("rbg", "prb"))
+    export.measure(svc.store, a)
+    export.measure(svc.store, b)                                        # the choice moved on
+    p = export.plan(svc.store, a)
+    assert p["test"] is None and p["test_error"] is None
+    for t in export._TESTS.values():
+        t.get("process") and t["process"].kill()
+
+
+def test_overview_power_is_the_path_gain_of_the_page(svc):
+    """The export table and the power chart show the page's path gain (V transmitter, both receive ports, no diffuse)."""
+    ov = server.run_overview(svc.store.run(RUN), bins=8001)
+    r = engine.compute_link(svc.store, RUN, 9, {"filters": {"classes": ["los", "specular", "diffraction"]}}, want_h=False, tick=4500)
+    want = r["metrics"]["omni"]["path_gain_db"]
+    job = svc.series(RUN, 9, "total")
+    while job["status"] == "running":
+        time.sleep(0.2); job = svc.series(RUN, 9, "total")
+    assert abs(dec(job["series"]["total"])[4500] - want) < 0.01
+    if ov["basis"] == "v":                                              # a run checked before 2026-12-22 holds V-V only
+        assert abs(ov["links"]["9"]["db"][4500] - want) < 0.06          # written with one decimal

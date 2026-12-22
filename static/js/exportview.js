@@ -4,12 +4,11 @@
 // Every rule lives in the export tool (rtflow rtlib/exportspec.py): the page builds a request and shows what the
 // server says about it (/api/export/plan).
 import * as THREE from 'three';
-import { $, h, fmt, fmtInt, debounce, copyText, CLASSES, CLASS_NAME, ACCENT } from './util.js';
+import { $, h, fmt, fmtInt, debounce, copyText, hz, CLASSES, CLASS_NAME, ACCENT } from './util.js';
 import { heatmap, empty } from './charts.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
 const span = s => s >= 5400 ? (s / 3600).toFixed(1) + ' h' : s >= 90 ? Math.round(s / 60) + ' min' : Math.max(1, Math.round(s)) + ' s';
-const hz = v => { const a = Math.abs(v), t = (x, u) => `${+x.toFixed(3)} ${u}`.replace('-', '−'); return a >= 1e9 ? t(v / 1e9, 'GHz') : a >= 1e6 ? t(v / 1e6, 'MHz') : t(v / 1e3, 'kHz'); };
 const POL = [['V', 'V'], ['H', 'H'], ['VH', 'V + H'], ['cross', '±45°']];
 const FORMS = new Map();                      // run id -> form, kept while the page is open
 let C = null, X = null, det = null, alive = 0, on = false, timer = null, ov = { links: {} }, marks = null, plan = null;
@@ -21,15 +20,20 @@ export function initExportView(ctx) {         // {getRun, getSettings, getLink, 
 }
 export const exportOn = () => on;
 
-// The current system: 64 station ports (4 x 8, +-45 deg) and a user with one +-45 deg pair, whatever antennas the run
+// It starts small: the link of the Explore view and one second from the time shown. All links and the whole run are one
+// click away. The antennas are the current system: 64 station ports (4 x 8, +-45 deg) and a user with one +-45 deg pair, whatever antennas the run
 // was made with; the stored paths hold both polarizations. The grid is the run's.
 function newForm() {
   const sy = det.system || {}, T = det.track && det.track.time, p = sy.panel || {};
-  return { name: det.summary.name, links: new Set(det.links.map(l => l.id)), t0: T ? T.start_ms : 0, t1: T ? T.stop_ms : 0, step: 1,
-    channels: true, paths: false, freq: 'rbg', prbs: sy.num_prb, scs: sy.scs_hz / 1e3, rbg: sy.rbg_size, diffuse: T ? 'none' : 'full', filtered: false,
+  const id = C.getLink(), now = T ? Math.max(T.start_ms, Math.min(C.getTick(), T.stop_ms - 999)) : 0;
+  return { name: det.summary.name, links: new Set(det.links.some(l => l.id === id) ? [id] : [det.links[0].id]), t0: now, t1: T ? Math.min(now + 999, T.stop_ms) : 0, step: 1,
+    channels: true, paths: false, freq: 'rbg', prbs: sy.num_prb, scs: sy.scs_hz / 1e3, rbg: sy.rbg_size, diffuse: T ? 'none' : 'full', filters: 'all', facing: 'run', turned: 'run', earlier: null,
     layout: 'links', episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute',
-    rows: 4, cols: 8, vs: p.vertical_spacing ?? 0.5, hs: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', bsPol: 'cross', uePol: 'cross' };
+    rows: 4, cols: 8, vs: p.vertical_spacing ?? 0.5, hs: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', bsPol: T || diffusePol() === 'cross' ? 'cross' : p.polarization, uePol: 'cross', uePattern: (sy.ue || {}).pattern || 'iso' };
 }
+
+// The polarization a static run's diffuse paths were traced with: they hold for that one only.
+const diffusePol = () => { const s = det.stations[0] || {}, t = (s.traced_ports || {}).pass2 || (((det.passes || {})['2'] || {}).tx_ports); return t ? t.polarization : 'cross'; };
 
 // The path selection of the Explore view as filters, or null when it keeps every path.
 function pageFilters() {
@@ -40,11 +44,12 @@ const filterText = f => [f.classes.length < CLASSES.length ? 'only ' + f.classes
   f.depths ? `${f.depths.join(', ')} interactions` : '', (f.materials_off || []).length ? `without ${f.materials_off.join(', ')}` : ''].filter(Boolean).join('; ');
 
 function request() {
-  const st = C.getSettings() || {}, f = pageFilters(), tr = det.track;
+  const st = C.getSettings() || {}, e = X.earlier || {}, tr = det.track, from = (how, page, old) => how === 'explore' ? page ?? null : how === 'earlier' ? old ?? null : null;
+  const f = X.filters === 'explore' ? pageFilters() : X.filters === 'earlier' ? e.filters : null;
   return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse,
-    ...(X.filtered && f ? { filters: f } : {}),
-    settings: { bs: { num_rows: X.rows, num_cols: X.cols, vertical_spacing: X.vs, horizontal_spacing: X.hs, pattern: X.pattern, polarization: X.bsPol, orientation_deg: (st.bs || {}).orientation_deg ?? null },
-      ue: { polarization: X.uePol, orientation_deg: (st.ue || {}).orientation_deg ?? null }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
+    ...(f ? { filters: f } : {}),
+    settings: { bs: { num_rows: X.rows, num_cols: X.cols, vertical_spacing: X.vs, horizontal_spacing: X.hs, pattern: X.pattern, polarization: X.bsPol, orientation_deg: from(X.facing, (st.bs || {}).orientation_deg, e.facing) },
+      ue: { pattern: X.uePattern, polarization: X.uePol, orientation_deg: from(X.turned, (st.ue || {}).orientation_deg, e.turned) }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
     ...(tr ? { t0_ms: X.t0, t1_ms: X.t1, step_ms: X.step, channels: X.channels, paths: X.paths, layout: X.layout } : {}),
     ...(tr && X.layout === 'dataset' ? { episode_ms: X.episode, split: X.split, user_ports: X.userPorts } : {}) };
 }
@@ -116,7 +121,15 @@ function build() {
       link('Whole run', () => range(T.start_ms, T.stop_ms)), link('1 s from here', () => range(C.getTick(), C.getTick() + 999), 'One second from the time shown above'))), h('div', { class: 'card-body' }, el.chart)),
     h('section', { class: 'card xp-samplecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Trial'), el.sampleSub), h('div', { class: 'card-body' }, el.sample))] : []));
 
-  const f = pageFilters(); if (!f) X.filtered = false;
+  // what may come from the Explore view or from an earlier export, each named where it is chosen
+  const f = pageFilters(), st = C.getSettings() || {}, e = X.earlier || {}, angles = v => v.map(x => fmt(x, 0) + '°').join(', ');
+  const sources = (key, base, page, old, tip) => {
+    const opts = [[base[0], base[1]], ...(page ? [['explore', 'as in Explore', tip(page)]] : []), ...(old ? [['earlier', 'as in the export', tip(old)]] : [])];
+    if (!opts.some(o => o[0] === X[key])) X[key] = base[0];
+    return opts.length > 1 ? pills(opts, key, () => { build(); changed(); }) : null;
+  };
+  const chosenText = (key, page, old, tip) => X[key] === 'explore' ? tip(page) : X[key] === 'earlier' ? tip(old) : '';
+  const pathsFrom = sources('filters', ['all', 'all'], f, e.filters, filterText), facing = sources('facing', ['run', 'as in the run'], (st.bs || {}).orientation_deg, e.facing, angles), turned = sources('turned', ['run', 'as in the run'], (st.ue || {}).orientation_deg, e.turned, angles);
   const facts = k => (el[k] = h('div', { class: 'xp-note' }));
   el.ds = h('div', {}, row('Episode', num('episode', 1, 1e6, 66), mini('ms, file'), (() => { const i = h('input', { class: 'input sm', value: X.split, style: { width: '58px' } }); i.oninput = () => { X.split = i.value.trim(); changed(); }; return i; })(), mini('.pt')),
     row('User ports', pills([['combined', 'one layer', 'Combined with the strongest receive direction per RBG and tick, as the v39 data'], ['both', 'both', 'Keep the two user ports as an axis of their own']], 'userPorts')));
@@ -130,7 +143,7 @@ function build() {
       h('div', { class: 'card-body' },
         tr ? row('Content', check('channels', 'Channel H'), check('paths', 'Path tables', 'Every path of every tick: coefficient, delay, Doppler, directions, interactions')) : '',
         row('Diffuse', pills(tr ? [['none', 'none'], ['preview', 'preview'], ['full', 'full']] : [['none', 'none'], ['full', 'as traced']], 'diffuse')), facts('fDiffuse'),
-        f ? row('Paths', pills([[false, 'all'], [true, 'as in Explore', filterText(f)]], 'filtered')) : '', f ? h('div', { class: 'xp-note' }, `Explore keeps ${filterText(f)}.`) : '',
+        pathsFrom ? row('Paths', pathsFrom) : '', chosenText('filters', f, e.filters, filterText) ? h('div', { class: 'xp-note' }, chosenText('filters', f, e.filters, filterText)) : '',
         tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'))),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Frequency')), h('div', { class: 'card-body' },
       row('Points', pills([['rbg', 'per RBG'], ['prb', 'per PRB']], 'freq')),
@@ -139,7 +152,8 @@ function build() {
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Antennas')), h('div', { class: 'card-body' },
       row('Station', num('rows', 1, 64, 40), mini('×'), num('cols', 1, 64, 40), pills(POL, 'bsPol')),
       row('Element', pick('pattern', [['tr38901', '38.901'], ['iso', 'isotropic'], ['dipole', 'dipole'], ['hw_dipole', 'λ/2 dipole']]), num('vs', 0.01, 10, 58, 0.05), mini('×'), num('hs', 0.01, 10, 58, 0.05), mini('λ')),
-      row('User', pills(POL, 'uePol')), facts('fAnt')))),
+      facing ? row('Facing', facing) : '',
+      row('User', pills(POL, 'uePol')), row('', pick('uePattern', [['iso', 'isotropic'], ['tr38901', '38.901'], ['dipole', 'dipole'], ['hw_dipole', 'λ/2 dipole']])), turned ? row('Turned', turned) : '', facts('fAnt')))),
     h('section', { class: 'card xp-foot' }, el.sum, el.cost, el.how, h('div', { class: 'xp-act' }, el.name, tr ? link('For the server', server, 'The same export as commands for the server that made the project') : '', el.go), el.cmd));
   drawWorld();
 }
@@ -168,9 +182,10 @@ function drawLinks() {
   el.table.replaceChildren(h('table', {},
     h('thead', {}, h('tr', {}, h('th', {}, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...names.map(n => h('th', {}, box(det.links.filter(l => l.bs === n).map(l => l.id), n, 'hd', `Every link of station ${n}`))))),
     h('tbody', {}, ...users.map(u => h('tr', {}, h('th', { title: kind.get(u) || null }, box(of(u), grouped ? (tr ? `UE ${u}` : `Point ${u}`) : `Link ${u}`, 'hd', `Every station of this user${kind.get(u) ? ` (${kind.get(u)})` : ''}`)),
-      ...names.map(n => { const l = at.get(`${u}|${n}`), p = l && power(l); return h('td', {}, l ? box([l.id], p === null || p === undefined ? `${l.id}` : p.toFixed(0).replace('-', '−'), 'cell', `Link ${l.id}${p === null || p === undefined ? '' : `: mean power ${p} dB`}`) : ''); }))))));
+      ...names.map(n => { const l = at.get(`${u}|${n}`), p = l && power(l); return h('td', {}, l ? box([l.id], p === null || p === undefined ? `${l.id}` : p.toFixed(0).replace('-', '−'), 'cell', `Link ${l.id}${p === null || p === undefined ? '' : `: mean path gain ${p} dB`}`) : ''); }))))));
   el.table.scrollTop = top;
-  el.count.textContent = `${X.links.size} of ${det.links.length} · mean power, dB`;
+  el.count.textContent = `${X.links.size} of ${det.links.length} · path gain, dB`;
+  el.count.title = ov.basis === 'vv' ? 'Mean over the run, V to V, without diffuse' : det.track ? 'Mean over the run, V transmitter and both receive ports, without diffuse' : 'V transmitter and both receive ports';
   drawTime(); drawWorld(); changed();
 }
 
@@ -263,9 +278,9 @@ function show(p) {
   el.fFreq.replaceChildren(facts([['Carrier', `${hz(f.carrier_hz)}, λ ${(f.wavelength_m * 100).toFixed(2)} cm`], ['Bandwidth', `${hz(f.bandwidth_hz)} (${f.num_prb} PRB of ${hz(f.prb_hz)})`],
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
     ['RBGs', `${f.rbgs} of ${hz(f.rbg_hz)}${f.last_rbg_hz !== f.rbg_hz ? `, the last ${hz(f.last_rbg_hz)}` : ''}`]]));
-  const st = C.getSettings() || {}, turn = (st.bs || {}).orientation_deg;
-  el.fAnt.replaceChildren(facts([['Station', `${f.station_ports} ports, elements ${f.element_spacing_m.map(v => (v * 100).toFixed(1)).join(' × ')} cm apart`], ['User', `${f.user_ports} port${f.user_ports > 1 ? 's' : ''}, omnidirectional, each user's own orientation`],
-    ['Facing', turn ? `${turn.map(v => fmt(v, 0) + '°').join(', ')} (set in Explore)` : det.stations.map(s => `${s.name} ${fmt(s.azimuth_deg, 0)}°`).join(', ') + `; tilt ${[...new Set(det.stations.map(s => fmt(s.downtilt_deg, 1)))].join(', ')}°`]]));
+  const sent = request().settings, turn = sent.bs.orientation_deg, uturn = sent.ue.orientation_deg;
+  el.fAnt.replaceChildren(facts([['Station', `${f.station_ports} ports, elements ${f.element_spacing_m.map(v => (v * 100).toFixed(1)).join(' × ')} cm apart`], ['User', `${f.user_ports} port${f.user_ports > 1 ? 's' : ''}, ${uturn ? `turned to ${uturn.map(v => fmt(v, 0) + '°').join(', ')}` : "each user's own orientation"}`],
+    ['Facing', turn ? `${turn.map(v => fmt(v, 0) + '°').join(', ')}` : det.stations.map(s => `${s.name} ${fmt(s.azimuth_deg, 0)}°`).join(', ') + `; tilt ${[...new Set(det.stations.map(s => fmt(s.downtilt_deg, 1)))].join(', ')}°`]]));
   drawSample(p.sample);
 }
 const facts = rows => h('div', { class: 'xp-facts' }, ...rows.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)]));
@@ -308,7 +323,7 @@ function item(x) {
     b.classList.add('asking'); b.textContent = 'Delete its files?'; setTimeout(() => { if (b.classList.contains('asking')) { b.classList.remove('asking'); b.textContent = 'Discard'; } }, 4000);
   }, 'Delete what this unfinished export has written');
   return h('div', { class: 'xp-item', title: x.path },
-    h('div', { class: 'xp-line' }, h('span', { class: `xp-state ${x.status}` }, run || x.resumable && x.total ? `${x.status} ${Math.round(part * 100)} %` : x.status), h('span', { class: 'mono xp-id' }, x.id)),
+    h('div', { class: 'xp-line' }, h('span', { class: `xp-state ${x.status}`, title: x.elsewhere ? 'Started by another viewer, or by this one before it was restarted' : null }, run || x.resumable && x.total ? `${x.status} ${Math.round(part * 100)} %` : x.status), h('span', { class: 'mono xp-id' }, x.id)),
     h('div', { class: 'dim' }, facts_, run && x.left_s ? ` · about ${span(x.left_s)} left` : ''),
     x.error || x.warnings.length ? h('div', { class: 'xp-err' }, x.error || x.warnings.join('; ')) : '',
     run || x.resumable && x.total ? h('div', { class: 'xp-bar' }, h('i', { style: { width: part * 100 + '%' } })) : '',
@@ -317,8 +332,9 @@ function item(x) {
 }
 function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};
-  Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
-    channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', filtered: !!q.filters, layout: q.layout || 'links',
+  const old = { filters: q.filters || null, facing: b.orientation_deg || null, turned: u.orientation_deg || null };
+  Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', uePattern: u.pattern ?? (sy.ue || {}).pattern ?? 'iso', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
+    channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links',
     episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', rows: b.num_rows ?? sy.panel.num_rows, cols: b.num_cols ?? sy.panel.num_cols,
     vs: b.vertical_spacing ?? d.vs, hs: b.horizontal_spacing ?? d.hs, pattern: b.pattern ?? d.pattern, bsPol: b.polarization ?? sy.panel.polarization, uePol: u.polarization ?? sy.ue.polarization });
   FORMS.set(det.summary.id, d); X = d; build(); drawLinks(); poll();

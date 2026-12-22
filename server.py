@@ -33,17 +33,12 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-# The eType II loss and participation ratio call eiwmac/csi_fb.py (rtlib.metrics looks in $EIW_CODE). When unset, use a
-# `code` folder next to this viewer if it holds that file, so packed projects and rtflow's rtlib find it too.
-import os  # noqa: E402
-if not os.environ.get("EIW_CODE") and (HERE.parent / "code" / "eiwmac" / "csi_fb.py").exists():
-    os.environ["EIW_CODE"] = str(HERE.parent / "code")
 import engine  # noqa: E402
 import projects  # noqa: E402
 import track  # noqa: E402
 
 STATIC = HERE / "static"
-VERSION = str(int(time.time()))   # static URLs carry it, so a restarted server is never hidden by the browser cache
+STAMP = str(int(time.time()))     # static URLs carry it, so a restarted server is never hidden by the browser cache
 MAX_BODY = 1 << 20
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 mimetypes.add_type("text/javascript", ".js")
@@ -91,6 +86,14 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+def layer_gain_db(run, link_id) -> float:
+    """engine.layer_gain of a link's stored channel (H.npy, the run's antennas) in dB."""
+    import torch
+    H = np.asarray(run.H_row(link_id))
+    q = 2 if run.system()["ue"]["polarization"] in ("VH", "cross") else 1
+    return float(engine.db(engine.layer_gain(torch.as_tensor(H.reshape(1, H.shape[0], q, -1)))[0].item(), 1e-300))
+
+
 def run_details(store: engine.Store, run_id: str) -> dict:
     run = store.run(run_id)
     links = []
@@ -98,6 +101,8 @@ def run_details(store: engine.Store, run_id: str) -> dict:
         m = run.metrics.get(l["id"], {})
         links.append({**l, "stored": {k: m.get(k) for k in ("path_gain_db", "panel_power_db", "et2_loss_db", "spatial_pr",
                                                            "ds_ns", "k_factor_db", "has_los", "n_paths")}})
+        if run.walks and run.H is not None:                  # the SNR along a walk: one layer over all ports, as the Metrics card
+            links[-1]["stored"]["layer_gain_db"] = layer_gain_db(run, l["id"])
     mats = {}
     for oid, o in sorted(run.objects.items()):
         key = engine.material_key(o["material"])
@@ -139,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
     bind_host = "127.0.0.1"
     allow_remote_projects = False
     key: str | None = None                                # access key every request must carry (--key-file)
-    server_version = "rt-viewer/1"
+    server_version = "rt-viewer/" + projects.VERSION
 
     def log_message(self, fmt, *args):  # quiet: only errors are printed
         pass
@@ -259,7 +264,9 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/index.html"):
-            html = (STATIC / "index.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{VERSION}/')
+            page = (HERE / "VERSION").read_text(encoding="utf-8").strip()      # of the files on disk: the page is read from there
+            html = (STATIC / "index.html").read_text(encoding="utf-8").replace('"/static/', f'"/static/{STAMP}/')
+            html = html.replace("{{version}}", page)
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if u.path == "/track":                               # the address of the first tracked-world page
             self.send_response(302)
@@ -276,7 +283,12 @@ class Handler(BaseHTTPRequestHandler):
             self.store.open_roots()
             self.store.rescan()
             prs, runs = self.store.snapshot()
-            return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs]})
+            return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs],
+                               "viewer": {"version": projects.VERSION}})
+        if u.path == "/api/about":                           # this viewer and the export tools it uses
+            import export
+            return self._json({"version": projects.VERSION, "formats": sorted(projects.SUPPORTED_FORMATS), "tools": export.tools_info(),
+                               "environment": {d: v for d, v in projects.environment().items()}})
         if u.path == "/api/projects":
             prs, _ = self.store.snapshot()
             return self._json({"open": [p.summary() for p in prs], "recent": projects.recent(),
@@ -424,17 +436,19 @@ def run_health(run) -> dict:
 
 
 def run_overview(run, bins: int = 240) -> dict:
-    """Mean power of every link and its course over the window in `bins` steps, from the run's check record
-    (check/series.npz); {"links": {}} for a run without it."""
+    """Mean path gain of every link (first and third pass) and its course over the window in `bins` steps, from the run's
+    check record (check/series.npz); {"links": {}} for a run without it. `basis`: "v" the page's path gain (V transmitter,
+    both receive ports), "vv" the V-V port, which records before 2026-12-22 hold (tools/track_check.py --series adds the other)."""
     f = Path(run.path) / "check" / "series.npz"
     if getattr(run, "kind", None) != "track" or not f.exists():
         return {"links": {}}
     with np.load(f) as z:
-        P, ids = z["power_vv"].astype(np.float64), z["link"]
+        basis = "v" if "power_v" in z else "vv"
+        P, ids = z[f"power_{basis}"].astype(np.float64), z["link"]
     edges = np.unique(np.linspace(0, P.shape[1], min(bins, P.shape[1]) + 1).astype(int))
     m = np.add.reduceat(P, edges[:-1], axis=1) / np.diff(edges)
     db = lambda x: np.where(x > 0, 10 * np.log10(np.maximum(x, 1e-300)), np.nan)
-    return {"t_ms": (run.t0 + (edges[:-1] + edges[1:] - 1) / 2).tolist(),
+    return {"basis": basis, "t_ms": (run.t0 + (edges[:-1] + edges[1:] - 1) / 2).tolist(),
             "links": {str(int(i)): {"mean_db": round(float(db(P[k].mean())), 1), "db": np.round(db(m[k]), 1).tolist()}
                       for k, i in enumerate(ids)}}
 
@@ -457,8 +471,10 @@ def warmup(store: engine.Store):
 def make_server(store, host="127.0.0.1", port=8765, allow_remote_projects=False, key=None):
     handler = type("BoundHandler", (Handler,), {"store": store, "bind_host": host,
                                                 "allow_remote_projects": allow_remote_projects, "key": key})
-    srv = ThreadingHTTPServer((host, port), handler)
-    srv.daemon_threads = True
+    kind = type("Server", (ThreadingHTTPServer,), {"daemon_threads": True,
+                                                   # on Windows this option lets two viewers share a port, and the older one answers
+                                                   "allow_reuse_address": sys.platform != "win32"})
+    srv = kind((host, port), handler)
     return srv
 
 
@@ -470,6 +486,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--cache-gb", type=float, default=6.0, help="memory for loaded station passes")
     ap.add_argument("--no-warmup", action="store_true")
+    ap.add_argument("--open", action="store_true", help="open the page in the browser once the server listens")
     ap.add_argument("--allow-remote-projects", action="store_true",
                     help="with a non-loopback --host: let the page open and close projects (runs their rtlib)")
     ap.add_argument("--key-file", help="file holding an access key every request must carry (for a non-loopback --host)")
@@ -492,10 +509,16 @@ def main():
             print(f"cannot open project {f}: {e}", flush=True)
     if opened:
         projects.remember_all(opened)
+    try:
+        srv = make_server(store, a.host, a.port, a.allow_remote_projects, key)
+    except OSError as e:
+        sys.exit(f"cannot listen on port {a.port}: {e}. A viewer may already run there: close it first, or choose another --port")
+    if a.open:
+        import webbrowser
+        threading.Timer(0.3, webbrowser.open, (f"http://localhost:{a.port}/",)).start()
     if not a.no_warmup:
         threading.Thread(target=warmup, args=(store,), daemon=True).start()
-    srv = make_server(store, a.host, a.port, a.allow_remote_projects, key)
-    print(f"RT viewer on http://{'localhost' if is_loopback(a.host) else a.host}:{a.port}/", flush=True)
+    print(f"RT viewer v{projects.VERSION} on http://{'localhost' if is_loopback(a.host) else a.host}:{a.port}/", flush=True)
     if not is_loopback(a.host):
         print(("listening beyond this computer, access key required" if key else
                "warning: listening beyond this computer; anyone who can reach it can read the runs and start exports")

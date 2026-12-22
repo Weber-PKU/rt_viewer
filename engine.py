@@ -1,6 +1,6 @@
 """Data and channel engine of the RT viewer.
 
-Reads run folders of the format campus_rt.rt_run/1 (campus_rt/RUN_FORMAT.md; /2 and the tracked worlds of /4, see track.py,
+Reads run folders of the format campus_rt.rt_run/1 (rtflow docs/RUN_FORMAT.md; /2 and the tracked worlds of /4, see track.py,
 read the same way) of the open projects (projects.py,
 PROJECT_FORMAT.md) through the project's rtlib (RawPaths.load) and computes,
 for one link and one set of viewer settings, everything the page shows: the paths split by class, depth and
@@ -410,7 +410,7 @@ class LinkPaths:
     depth: np.ndarray          # int8 [P]
     matsets: np.ndarray        # bool [P, materials]: the path touches material m
     pass_of: np.ndarray        # int8 [P]
-    omni: np.ndarray           # [P] power for a V isotropic transmitter, both receive ports (rtlib.metrics)
+    omni: np.ndarray           # [P] power for a V isotropic transmitter, both receive ports (v_port)
     tau: np.ndarray
     k_t: np.ndarray
     k_r: np.ndarray
@@ -431,6 +431,15 @@ class LinkPaths:
         return per + self.k_t.nbytes * 2 + self.tau.nbytes * 2 + self.matsets.nbytes + self.types.nbytes * 9 + 1024
 
 
+def v_port(p: "PassPaths") -> np.ndarray:
+    """[P, R, 1] coefficients of a pass for a V-polarised isotropic transmitter, the convention of every path gain on the page:
+    the V port of a pass traced with V (or V and H). A diffuse pass traced with +-45 deg ports has no V port and cannot be
+    mixed into one (LESSONS 16); its slants are taken with equal shares, sqrt(mean power)."""
+    if p.traced_tx.polarization == "cross":
+        return np.sqrt((np.abs(p.a) ** 2).mean(-1, keepdims=True)).astype(p.a.dtype)
+    return p.a[:, :, :1]
+
+
 def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths:
     """The LinkPaths of one link from its passes (PassPaths): classes, depths, materials, omni power, concatenated arrays."""
     bs = link["bs"]
@@ -443,7 +452,7 @@ def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths
     matsets = np.zeros((len(types), len(run.materials)), bool)
     rr, cc = np.nonzero(mats >= 0)
     matsets[rr, mats[rr, cc]] = True
-    omni = np.concatenate([(np.abs(p.a[:, :, 0]) ** 2).sum(1) for p in parts]).astype(np.float64)
+    omni = np.concatenate([(np.abs(v_port(p)[:, :, 0]) ** 2).sum(1) for p in parts]).astype(np.float64)
     return LinkPaths(run.uid, link, run.stations[bs], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
                      matsets, np.concatenate([np.full(len(p.tau), p.k, np.int8) for p in parts]), omni,
                      np.concatenate([p.tau for p in parts]), np.concatenate([p.k_t for p in parts]).reshape(-1, 3),
@@ -698,7 +707,7 @@ DEFAULTS = {
     "motion": {"speed_kmh": 3.0, "heading_deg": 0.0},
     "freq": {"num_prb": None, "scs_khz": None, "rbg_size": None},
     "time": {"span_ms": 100.0, "step_ms": 1.0},
-    "noise": {"p_tot_dbm": 30.0, "nf_db": 7.0, "iot_db": 20.0, "noise_dbm_hz": -174.0},
+    "noise": {"p_tot_dbm": 44.0, "nf_db": 9.0, "iot_db": 20.0, "noise_dbm_hz": -174.0},      # TR 38.901 Table 7.8-1 (UMi); iot_db is ours
     "tau_ref": "absolute",                     # absolute (0, as H.npy) | los (line-of-sight distance / c)
     "tau_ref_link": None,                      # link whose line-of-sight delay is the reference (a walk's first step)
     "filters": {"classes": list(CLASSES), "depths": None, "materials_off": [], "prune_channel": False},
@@ -750,6 +759,9 @@ def validate(s: dict) -> dict:
     for g in ("bs", "ue", "motion", "freq", "time", "noise", "filters", "draw", "port"):
         if not isinstance(s.get(g), dict):
             raise BadRequest(f"settings.{g} must be an object")
+        extra = sorted(set(s[g]) - set(DEFAULTS[g]))
+        if extra:                                                       # a misspelt field must not be ignored
+            raise BadRequest(f"unknown field settings.{g}.{extra[0]}; it has {', '.join(sorted(DEFAULTS[g]))}")
     b, u = s["bs"], s["ue"]
     for k in ("num_rows", "num_cols"):
         _num(b.get(k), f"bs.{k}", 1, 64, integer=True, none=True)
@@ -1163,7 +1175,7 @@ def omni_metrics(lp: LinkPaths, sel):
         return None
     idx = np.nonzero(sel)[0]
     R = max(p.a.shape[1] for p in lp.passes)
-    A = np.concatenate([np.pad(p.a[:, :, :1], [(0, 0), (0, R - p.a.shape[1]), (0, 0)]) for p in lp.passes])[idx]
+    A = np.concatenate([np.pad(v_port(p), [(0, 0), (0, R - p.a.shape[1]), (0, 0)]) for p in lp.passes])[idx]
     a = np.moveaxis(A, 0, -1)[None]                                                       # [1, R, 1, V]
     raw = lp.lib.RawPaths(a, lp.tau[idx][None].astype(np.float32), lp.k_t[idx][None].astype(np.float32),
                           lp.k_r[idx][None].astype(np.float32), np.zeros((1, len(idx)), np.float32),
@@ -1173,9 +1185,21 @@ def omni_metrics(lp: LinkPaths, sel):
     return {k: _f(np.asarray(v)[0]) for k, v in m.items()}
 
 
+def layer_gain(H):
+    """Power gain [T] of one layer sent with full channel knowledge over every station port and received along the user's
+    strongest direction, per RBG, averaged over RBGs: the largest eigenvalue of H H^H for H [T, G, Q, N]. For one user port
+    it is the power summed over the station ports (MRT). The same layer as rtflow's training datasets (h = u^H H)."""
+    p = (H.abs() ** 2).sum(-1)                                                            # [T, G, Q]
+    if H.shape[2] == 1:
+        return p[..., 0].mean(1)
+    a, c = p[..., 0], p[..., 1]
+    b = (H[..., 0, :] * H[..., 1, :].conj()).sum(-1).abs()
+    return ((a + c) / 2 + (((a - c) / 2) ** 2 + b ** 2).sqrt()).mean(1)
+
+
 def panel_series(H_rbg, rs: Resolved, noise: dict):
-    """Panel power, eType II loss, participation ratio (rtlib.metrics.panel_metrics) and SNR (rtlib.metrics.snr_db)
-    per frame, for the resolved UE slant and BS slant; eType II and PR need the 4 x 8 panel. Frames without power
+    """Panel power, eType II loss, participation ratio (rtlib.metrics.panel_metrics) per frame for the resolved UE slant and
+    BS slant, and the SNR (rtlib.metrics.snr_db) of one layer over all ports (layer_gain); eType II and PR need the 4 x 8 panel. Frames without power
     get None. Returns (series, warning or None)."""
     import torch
     panel_metrics, snr_db = rs.lib.metrics.panel_metrics, rs.lib.metrics.snr_db
@@ -1199,9 +1223,10 @@ def panel_series(H_rbg, rs: Resolved, noise: dict):
                 warn = f"eType II loss and participation ratio unavailable: {e}"
         out["et2_loss_db"], out["spatial_pr"] = et2, pr
     bw = len(rs.freqs_prb) * 12 * rs.scs_hz
-    snr = snr_db(np.where(live, p_db, 0.0), noise["p_tot_dbm"], noise["noise_dbm_hz"], noise["nf_db"], noise["iot_db"],
-                 bw) + 10 * math.log10(M / 32)
-    out["snr_db"] = np.where(live, snr, np.nan)
+    gain = layer_gain(H_rbg.reshape(T, G, Q, S * M)).cpu().numpy().astype(np.float64)       # snr_db adds the 32 of its panel
+    snr = snr_db(db(gain, 1e-300) - 10 * math.log10(32), noise["p_tot_dbm"], noise["noise_dbm_hz"], noise["nf_db"],
+                 noise["iot_db"], bw)
+    out["snr_db"] = np.where(gain > 0, snr, np.nan)
     return {k: [_f(x) for x in np.asarray(v)] for k, v in out.items()}, warn
 
 

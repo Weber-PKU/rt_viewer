@@ -3,6 +3,7 @@ import { $, fmt, h } from './util.js';
 import { numInput, pillsEl, prow, selectEl, slider, toggle } from './controls.js';
 import { currentLink, curStation, effective, isTrack, S, same, twoSlants } from './state.js';
 import { refreshSoon } from './request.js';
+import { polarNow } from './polarview.js';
 
 // Keeps the ports within the panel and the slants that exist.
 function clampPorts() {
@@ -22,8 +23,8 @@ export function buildParams() {
   requestAnimationFrame(() => { $('left').scrollTop = scroll; });
   clampPorts();
   box.innerHTML = '';
-  const changed = () => { renderParamSummaries(); refreshSoon(); };
-  const rebuilt = () => { clampPorts(); buildParams(); refreshSoon(); };     // the Ports group depends on these
+  const changed = () => { renderParamSummaries(); polarNow(); refreshSoon(); };
+  const rebuilt = () => { clampPorts(); buildParams(); polarNow(); refreshSoon(); };     // the Ports group depends on these
   const group = (key, title, body, closed = true) => {
     if (wasOpen) closed = !wasOpen.has(key);                 // keep the groups as the user left them
     const g = h('div', { class: 'pgroup' + (closed ? ' closed' : ''), 'data-key': key },
@@ -41,7 +42,7 @@ export function buildParams() {
     const tr = curStation().orientation.map(r => r * 180 / Math.PI);
     const names = [['Azimuth', 0, -180, 180], ['Downtilt', 1, -30, 60], ['Roll', 2, -90, 90]];
     for (const [n, i, lo, hi] of names) {
-      const [inp, val] = slider({ min: lo, max: hi, step: 0.5, value: s.bs.orientation_deg[i], snap: [tr[i]], fmt: x => fmt(x, 1, '°'), onChange: x => { s.bs.orientation_deg[i] = x; changed(); } });
+      const [inp, val] = slider({ min: lo, max: hi, step: 0.5, value: s.bs.orientation_deg[i], snap: [tr[i]], fmt: x => fmt(x, 1, '°'), onInput: x => { s.bs.orientation_deg[i] = x; polarNow(); }, onChange: changed });
       ortBox.append(prow(n, inp, val));
     }
     ortBox.append(h('div', { class: 'note' }, 'The sliders snap to the traced angles, where the diffuse pass holds.'));
@@ -64,7 +65,7 @@ export function buildParams() {
     ueBox.innerHTML = '';
     if (!s.ue.orientation_deg) return;
     for (const [n, i] of [['Yaw', 0], ['Pitch', 1], ['Roll', 2]]) {
-      const [inp, val] = slider({ min: -180, max: 180, step: 1, value: s.ue.orientation_deg[i], fmt: x => fmt(x, 0, '°'), onChange: x => { s.ue.orientation_deg[i] = x; changed(); } });
+      const [inp, val] = slider({ min: -180, max: 180, step: 1, value: s.ue.orientation_deg[i], fmt: x => fmt(x, 0, '°'), onInput: x => { s.ue.orientation_deg[i] = x; polarNow(); }, onChange: changed });
       ueBox.append(prow(n, inp, val));
     }
   };

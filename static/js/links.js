@@ -8,6 +8,8 @@ import { updateUrl } from './main.js';
 import { buildParams } from './params.js';
 import { refresh } from './request.js';
 import { applyTracks, colourCarrier, fetchWorld } from './world.js';
+import { drawPot } from './overtime.js';
+import { polarNow } from './polarview.js';
 
 export function buildLinkFilters(d) {
   const tk = !!d.track;
@@ -87,6 +89,13 @@ export function stepLink(k) {
   selectLink(L[(i + k + L.length) % L.length].id);
 }
 
+// Select a drawn path (null: none): it is marked in the scene and described in its card.
+export function selectPath(ray, which = 'A') {
+  S.pinned = ray ? { ray, which } : null;
+  scene.highlight(ray, which);
+  renderDetail(); polarNow(); drawPot();
+}
+
 export function selectLink(id, reframe = false, keepCamera = false) {
   const prevBs = currentLink()?.bs;
   S.linkId = id;
@@ -98,7 +107,7 @@ export function selectLink(id, reframe = false, keepCamera = false) {
   if (!keepCamera) scene.frameLink();
   if (isTrack()) { colourCarrier(); applyTracks(); fetchWorld(S.tick); }
   scene.setStations('A', S.det.A.stations, l.bs, null);
-  S.pinned = null; scene.highlight(null); renderDetail();
+  selectPath(null);
   updateUrl();
   const w = (S.det.A.walks || []).find(w => w.links.includes(id)) || null;
   if (!w) S.walk = null;

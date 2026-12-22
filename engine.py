@@ -1199,8 +1199,8 @@ def layer_gain(H):
 
 def panel_series(H_rbg, rs: Resolved, noise: dict):
     """Panel power, eType II loss, participation ratio (rtlib.metrics.panel_metrics) per frame for the resolved UE slant and
-    BS slant, and the SNR (rtlib.metrics.snr_db) of one layer over all ports (layer_gain); eType II and PR need the 4 x 8 panel. Frames without power
-    get None. Returns (series, warning or None)."""
+    BS slant, the SNR (rtlib.metrics.snr_db) of one layer over all ports (layer_gain), and the mean power of every pair of user
+    and station slants (port_pair_db [frame][user][station]); eType II and PR need the 4 x 8 panel. Frames without power get None. Returns (series, warning or None)."""
     import torch
     panel_metrics, snr_db = rs.lib.metrics.panel_metrics, rs.lib.metrics.snr_db
     arr = rs.bs_array
@@ -1227,7 +1227,10 @@ def panel_series(H_rbg, rs: Resolved, noise: dict):
     snr = snr_db(db(gain, 1e-300) - 10 * math.log10(32), noise["p_tot_dbm"], noise["noise_dbm_hz"], noise["nf_db"],
                  noise["iot_db"], bw)
     out["snr_db"] = np.where(gain > 0, snr, np.nan)
-    return {k: [_f(x) for x in np.asarray(v)] for k, v in out.items()}, warn
+    pair = (H_rbg.reshape(T, G, Q, S, M).abs() ** 2).mean(dim=(1, 4)).cpu().numpy().astype(np.float64)               # [T, Q, S]
+    res = {k: [_f(x) for x in np.asarray(v)] for k, v in out.items()}
+    res["port_pair_db"] = [[[_f(x) for x in row] for row in t] for t in np.where(pair > 0, db(pair, 1e-300), np.nan)]
+    return res, warn
 
 
 # ----------------------------------------------------------------------------------------------- drawn paths
@@ -1269,6 +1272,7 @@ def drawn_paths(lp: LinkPaths, run: Run, sel, pw: dict, d: dict, rs: Resolved):
         ob = [int(o) for o, t in zip(lp.objects[j], lp.types[j]) if t != 0]
         mats = [names[run.obj_mat[o]] if 0 <= o < len(run.obj_mat) and run.obj_mat[o] >= 0 else None for o in ob]
         kt, kr = lp.k_t[j], lp.k_r[j]
+        a = pp.a[jl].astype(np.complex128)
         out.append({"i": int(j), "pass": int(pp.k), "chain": None if pp.chain is None else int(pp.chain[jl]),
                     "cls": int(lp.cls[j]), "depth": int(lp.depth[j]),
                     "types": ty, "objects": ob, "materials": mats,
@@ -1277,7 +1281,8 @@ def drawn_paths(lp: LinkPaths, run: Run, sel, pw: dict, d: dict, rs: Resolved):
                     "p_omni_db": _f(db(pw["omni"][j])), "rel_db": _f(db(p[j] / pmax)),
                     "aod": [float(np.degrees(np.arctan2(kt[1], kt[0]))), float(np.degrees(np.arcsin(np.clip(kt[2], -1, 1))))],
                     "aoa": [float(np.degrees(np.arctan2(kr[1], kr[0]))), float(np.degrees(np.arcsin(np.clip(kr[2], -1, 1))))],
-                    "fd_hz": float(kr @ rs.velocity / lam)})
+                    "fd_hz": float(kr @ rs.velocity / lam), "kt": kt.tolist(), "kr": kr.tolist(),
+                    "m": np.stack([a.real, a.imag], -1).tolist()})              # the traced matrix [user port][station port] [re, im]
     sc_pos, sc_p = [], []                              # the diffuse interaction of each diffuse path kept as a point
     for j in np.nonzero(pts_mask)[0]:
         pi = int(np.searchsorted(loc, j, side="right") - 1)
@@ -1410,6 +1415,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         "settings": s,
         "resolved": {"bs_array": arr.to_dict(), "bs_orientation_deg": np.degrees(rs.bs_ort).tolist(),
                      "bs_orientation_traced_deg": np.degrees(rs.bs_ort_traced).tolist(),
+                     "traced": {str(p.k): {"tx": p.traced_tx.to_dict(), "tx_orientation": np.asarray(p.traced_tx_ort, float).tolist()} for p in lp.passes},
                      "ue_element": rs.ue_elem.to_dict(), "ue_orientation_deg": np.degrees(rs.ue_ort).tolist(),
                      "velocity": rs.velocity.tolist(), "speed_mps": speed, "frequency_hz": rs.fc, "wavelength_m": lam,
                      "fd_max_hz": speed / lam, "tau_ref_ns": rs.tau_ref * 1e9,

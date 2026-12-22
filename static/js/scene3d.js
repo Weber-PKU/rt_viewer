@@ -26,6 +26,27 @@ function clearGroup(g) {
   g.clear();
 }
 
+// The middle of every element on the front of a panel of width W and height H, in the panel's frame.
+function elementPlaces(arr, W, H) {
+  return Array.from({ length: arr.num_cols * arr.num_rows }, (_, k) => {
+    const c = Math.floor(k / arr.num_rows), r = k % arr.num_rows;
+    return new THREE.Vector3(0.115, (c + 0.5) * W / arr.num_cols - W / 2, H / 2 - (r + 0.5) * H / arr.num_rows);
+  });
+}
+function elementDots(arr, W, H, opacity) {
+  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(Math.min(W / arr.num_cols, H / arr.num_rows) * 0.26, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: opacity < 1, opacity }), arr.num_rows * arr.num_cols);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)), one = new THREE.Vector3(1, 1, 1);
+  elementPlaces(arr, W, H).forEach((p, k) => dots.setMatrixAt(k, m4.compose(p, q, one)));
+  return dots;
+}
+// Line segments of a width in pixels: [[from, to, colour], ...].
+function segments(list, width, o = {}) {
+  const geo = new LineSegmentsGeometry(), rgb = list.flatMap(([, , c]) => { const k = new THREE.Color(c); return [k.r, k.g, k.b, k.r, k.g, k.b]; });
+  geo.setPositions(list.flatMap(([a, b]) => [a.x, a.y, a.z, b.x, b.y, b.z])); geo.setColors(rgb);
+  return new LineSegments2(geo, new LineMaterial({ linewidth: width, vertexColors: true, worldUnits: false, ...o }));
+}
+
 export class SceneView {
   constructor(el, cb = {}) {
     this.el = el; this.cb = cb;
@@ -51,7 +72,7 @@ export class SceneView {
     this.clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 14);
     this.opacity = 0.85;
     this.groups = {};
-    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
+    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
     this.compare = 'off'; this.split = 0.5;
     this.raycaster = new THREE.Raycaster(); this.raycaster.params.Line2 = { threshold: 6 };
     this.raycaster.params.Points = { threshold: 1 };
@@ -146,6 +167,7 @@ export class SceneView {
     const g = this.groups['stations' + which]; clearGroup(g);
     for (const l of this.labels[which]) l.el.remove();
     this.labels[which] = [];
+    this.side[which].panel = null;
     if (!stations) { this.render(); return; }
     const lam = (resolved && resolved.wavelength_m) || this.side[which].lambda || 299792458 / 3.5e9;
     this.side[which].lambda = lam;
@@ -164,15 +186,8 @@ export class SceneView {
       const W = arr.num_cols * arr.horizontal_spacing * lam * PANEL_SCALE, H = arr.num_rows * arr.vertical_spacing * lam * PANEL_SCALE;
       const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, W, H), new THREE.MeshLambertMaterial({ color: color.board, transparent: !isA, opacity: op }));
       rot.add(board);
-      const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(Math.min(W / arr.num_cols, H / arr.num_rows) * 0.26, 10),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: !isA, opacity: op }), arr.num_rows * arr.num_cols);
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
-      let k = 0;
-      for (let c = 0; c < arr.num_cols; c++) for (let r = 0; r < arr.num_rows; r++) {
-        m4.compose(new THREE.Vector3(0.115, (c + 0.5) * W / arr.num_cols - W / 2, H / 2 - (r + 0.5) * H / arr.num_rows), q, new THREE.Vector3(1, 1, 1));
-        dots.setMatrixAt(k++, m4);
-      }
-      rot.add(dots);
+      if (isA) this.side[which].panel = { rot, arr, W, H };         // its elements are drawn by setSlants
+      else rot.add(elementDots(arr, W, H, op));
       const L = 16;
       const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), L, isA ? color.ink : color['ink-3'], 2.0, 1.0);
       if (!isA) { arrow.line.material.transparent = true; arrow.line.material.opacity = 0.5; arrow.cone.material.transparent = true; arrow.cone.material.opacity = 0.5; }
@@ -224,14 +239,13 @@ export class SceneView {
   setLink(which, link, station, resolved, t = 0) {
     const g = this.groups['ue' + which]; clearGroup(g);
     const sd = this.side[which];
-    sd.link = link; sd.station = station; sd.resolved = resolved; sd.ue = null;
+    sd.link = link; sd.station = station; sd.resolved = resolved; sd.ue = null; sd.ueRot = null;
     if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
     ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.75, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })));
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 8), new THREE.MeshLambertMaterial({ color: color.ink }));
-    rod.rotation.x = Math.PI / 2; rot.add(rod);                                    // local z: the axis of a V element
+    sd.ueRot = rot;                                                                 // its elements are drawn by setSlants
     rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, color.ink, 0.8, 0.45));
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.6, 40), new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
     ring.position.z = -link.position[2] + 0.05; ue.add(ring);
@@ -241,6 +255,38 @@ export class SceneView {
     }
     g.add(ue); sd.ue = ue; sd.base = new THREE.Vector3().fromArray(link.position);
     this.setFrame(t);
+  }
+
+  // The polarisation directions of a side's antennas, drawn on every element of the panel and at the user, and the way both
+  // are turned: {station, user} unit vectors in the antenna's own frame, one per slant, {stationAngles, userAngles} in rad.
+  setSlants(which, { station, user, stationAngles, userAngles }) {
+    const sd = this.side[which], ports = [color['port-1'], color['port-2']], v = a => new THREE.Vector3().fromArray(a);
+    const put = (parent, mesh) => { const old = parent.children.find(c => c.userData.slants); if (old) { parent.remove(old); old.geometry.dispose(); old.material.dispose(); } mesh.userData.slants = true; parent.add(mesh); };
+    if (sd.panel) {
+      const { rot, arr, W, H } = sd.panel, half = 0.4 * Math.min(W / arr.num_cols, H / arr.num_rows);
+      rot.rotation.copy(euler(stationAngles));
+      put(rot, segments(elementPlaces(arr, W, H).flatMap(p => station.map((a, i) => [p.clone().addScaledVector(v(a), -half), p.clone().addScaledVector(v(a), half), ports[i]])), 1.8));
+    }
+    if (sd.ueRot) {
+      sd.ueRot.rotation.copy(euler(userAngles));
+      put(sd.ueRot, segments(user.map((a, i) => [v(a).multiplyScalar(-1.7), v(a).multiplyScalar(1.7), ports[i]]), 3.5));
+    }
+    this.render();
+  }
+
+  // The ellipse of the selected path near the user, across its last stretch (null: none).
+  setEllipse(e) {
+    const g = this.groups.ellipse; clearGroup(g);
+    if (e) {
+      const p = e.points.map(q => new THREE.Vector3().fromArray(q));
+      g.add(segments(p.slice(1).map((q, i) => [p[i], q, color[e.color]]), 3, { depthTest: false, transparent: true })); g.children[0].renderOrder = 23;
+    }
+    this._ellipseWhich = e ? e.which : 'A';
+    this.render();
+  }
+  ellipsePlace(ray) {
+    const n = ray.pts.length, ue = ray.pts.slice(n - 3), last = Math.hypot(...[0, 1, 2].map(i => ray.pts[n - 6 + i] - ue[i])), d = Math.min(4, last / 2);
+    return ue.map((x, i) => x + d * ray.kr[i]);
   }
 
   // Moves each side's user along its own velocity to time t (s).
@@ -426,8 +472,9 @@ export class SceneView {
       this._setCam(vp);
       for (const w of SIDES) { const on = vp.which === w; const own = on && this.opts.link; this.groups[w].visible = own; this.groups['stations' + w].visible = on; this.groups['ue' + w].visible = own; }
       this.groups.hl.visible = this.opts.link && vp.which === (this._hlWhich || 'A');
+      this.groups.ellipse.visible = this.opts.link && vp.which === this._ellipseWhich;
       const vw = vp.scissor ? vp.full : vp.w, vx = vp.scissor ? 0 : vp.x;
-      for (const g of [this.groups.A, this.groups.B, this.groups.hl]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
+      for (const g of [this.groups.A, this.groups.B, this.groups.hl, this.groups.ellipse, this.groups['stations' + vp.which], this.groups['ue' + vp.which]]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
       r.setViewport(vx, 0, vw, h); r.setScissor(vp.x, 0, vp.w, h);
       r.render(this.scene, cam);
       for (const l of [...this.labels[vp.which], ...(vp.which === 'A' ? this.labels.M : [])]) {                         // labels of this side, inside its pane

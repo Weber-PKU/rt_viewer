@@ -7,10 +7,10 @@ import { pills } from './controls.js';
 import { attachHover } from './charts.js';
 import { clone, get, getJson, isTrack, PARAM_KEYS, postJson, S, scene, setScene, snap, stepMs } from './state.js';
 import { SceneView } from './scene3d.js';
-import { buildDrawControls, buildLayers, renderDetail, renderRunCard, sceneHover, setBasisPills } from './cards.js';
+import { buildDrawControls, buildLayers, renderRunCard, sceneHover, setBasisPills } from './cards.js';
 import { buildCharts, closeModal, drawModal, renderCharts } from './channelviews.js';
 import { drawWorld, hideExport, initExportView, showExport, toggleUser } from './exportview.js';
-import { buildLinkFilters, renderLinkList, selectLink, stepLink } from './links.js';
+import { buildLinkFilters, renderLinkList, selectLink, selectPath, stepLink } from './links.js';
 import { initNewRun, showNewRun } from './newrun.js';
 import { drawPot } from './overtime.js';
 import { initOverview, showOverview } from './overview.js';
@@ -28,7 +28,7 @@ async function init() {
   setScene(new SceneView($('scene'), {
     onPickUser: l => S.mode === 'export' ? toggleUser(l) : selectLink(l.id, false, true),          // a click in the scene keeps the view
     onHover: (hit, x, y) => sceneHover(hit, x, y),
-    onClickRay: (ray, which) => { S.pinned = ray ? { ray, which } : null; scene.highlight(ray, which || 'A'); renderDetail(); drawPot(); },
+    onClickRay: selectPath,
   }));
   initWorld();
   const openAt = (link, tick) => { setMode('explore'); if (isTrack()) S.tick = snap(tick); selectLink(link, true); if (isTrack()) { trackReadout(); drawPot(); } };
@@ -65,7 +65,7 @@ async function init() {
   $('prevLink').onclick = () => stepLink(-1);
   $('nextLink').onclick = () => stepLink(1);
   $('play').onclick = togglePlay;
-  $('unpin').onclick = () => { S.pinned = null; scene.highlight(null); renderDetail(); drawPot(); };
+  $('unpin').onclick = () => selectPath(null);
   $('resetPaths').onclick = () => {                      // selection and drawing back to the defaults
     S.settings.filters = clone(S.defaults.filters); S.settings.draw = clone(S.defaults.draw);
     S.view.basis = S.settings.draw.basis; setBasisPills();

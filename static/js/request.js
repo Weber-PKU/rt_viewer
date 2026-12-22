@@ -7,6 +7,7 @@ import { canvasesFor, chartEls, CHARTS, drawModal, renderCharts } from './channe
 import { renderRefChip } from './reference.js';
 import { renderTimeline } from './timeline.js';
 import { applyWorld } from './world.js';
+import { polarNow, renderPolar } from './polarview.js';
 
 // ------------------------------------------------------------------------------------------- requests
 let ctrl = null, reqNo = 0;
@@ -77,7 +78,7 @@ function renderEmpty(text) {
   for (const id of ['metrics', 'contrib']) $(id).innerHTML = '';
   $('metrics').append(h('div', { class: 'note' }, text));
   for (const c of CHARTS) { const { plot, sub } = chartEls[c.id]; sub.textContent = ''; const [cv] = canvasesFor(plot, 1); emptyChart(cv, 'no data'); }
-  renderDetail();
+  renderDetail(); renderPolar();
 }
 
 // After a refresh the pinned ray is the same path of the new response (same pass and index), or none.
@@ -102,7 +103,7 @@ function prep(r) {
 // ------------------------------------------------------------------------------------------- render all
 export function renderAll() {
   const A = S.resp.A; if (!A) return;
-  renderHero(); renderMetrics(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail();
+  renderHero(); renderMetrics(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail(); polarNow();
   const w = [...A.warnings];
   if (S.refState) w.push({ kind: 'ref', text: S.refState.text });
   if (S.resp.B) for (const x of S.resp.B.warnings) if (x.kind !== 'span') w.push({ text: 'Reference: ' + x.text });

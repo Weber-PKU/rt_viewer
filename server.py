@@ -315,9 +315,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/exports":                         # the exports of a run's project, running ones included
             import export
             return self._json({"exports": export.listing(self.store, self._need(q, "run"))})
-        if u.path == "/api/new/options":                     # New simulation: what the site offers
-            import newrun
-            return self._json(newrun.options(self.store))
+        if u.path.startswith("/api/new/"):
+            return self._new_get(u.path.removeprefix("/api/new/"), q)
         if u.path == "/api/run/overview":                    # power of every link over the window (tracked runs)
             return self._json(run_overview(self.store.run(self._need(q, "id"))))
         if u.path == "/api/run/health":                      # tracked runs: monitor summary, time per stage, sizes
@@ -329,6 +328,48 @@ class Handler(BaseHTTPRequestHandler):
                                "stations": [list(k) for k in c["keys"]], "loading": [list(k) for k in self.store.loading_keys()],
                                "links_cached": len(self.store.link_cache)})
         raise HttpError(404, "not found")
+
+    # New simulation: prepare a job, try one instant of it, follow the runs under way
+    def _new_get(self, what: str, q: dict):
+        import newrun
+        if what == "options":
+            return self._json({**newrun.options(self.store), "trial": {"problem": self._trial_problem()}})
+        if what == "world":                                  # the movement of a world
+            return self._json(newrun.world(self._need(q, "id")))
+        if what == "mesh":                                   # one mesh of a scene of the site
+            return self._file(newrun.mesh(self._need(q, "folder"), self._need(q, "file")), cache=True)
+        if what == "crowns":                                 # the tree crowns of a scene, for the map
+            return self._json({"crowns": newrun.crowns(self._need(q, "folder"))})
+        if what == "progress":
+            import progress
+            return self._json({"runs": progress.runs(self.store)})
+        raise HttpError(404, "not found")
+
+    def _new_post(self, what: str, b: dict):
+        import newrun
+        job = self._need(b, "job")
+        if what == "describe":
+            return self._json(newrun.describe(job))
+        if what == "save":
+            if not self._trusted():
+                raise HttpError(403, "saving a job is off for a server that others reach without a key (start it with --key-file)")
+            return self._json(newrun.save(self.store, job, b.get("server") or {}))
+        if what == "trial":
+            import trial
+            if why := self._trial_problem():
+                raise HttpError(403, why)
+            return self._json(trial.run(self.store, job, b.get("t_ms") or 0, self._need(b, "rays"), self._need(b, "links")))
+        raise HttpError(404, "not found")
+
+    def _trusted(self) -> bool:
+        """Whether whoever asks may write jobs and use the GPU: someone at this computer, or with the access key."""
+        return is_loopback(self.bind_host) or self.key is not None
+
+    def _trial_problem(self) -> str | None:
+        import trial
+        if not self._trusted():
+            return "trying an instant is off for a server that others reach without a key (start it with --key-file)"
+        return trial.problem()
 
     def _may_open(self) -> bool:
         return is_loopback(self.bind_host) or self.allow_remote_projects
@@ -352,13 +393,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(track.service(self.store).series(self._need(b, "run"), self._need(b, "link"),
                                                                b.get("kind") or "total", b.get("keys"), int(b.get("from") or 0),
                                                                b.get("settings")))
-        if u.path in ("/api/new/describe", "/api/new/save"):  # New simulation: check a job; write its file into the site
-            import newrun
-            if u.path.endswith("/describe"):
-                return self._json(newrun.describe(self._need(b, "job")))
-            if not (is_loopback(self.bind_host) or self.key):
-                raise HttpError(403, "saving a job is off for a server that others reach without a key (start it with --key-file)")
-            return self._json(newrun.save(self.store, self._need(b, "job"), b.get("server") or {}))
+        if u.path.startswith("/api/new/"):
+            return self._new_post(u.path.removeprefix("/api/new/"), b)
         if u.path in ("/api/projects/open", "/api/projects/close") and not self._may_open():
             raise HttpError(403, "opening and closing projects is off for a server reachable from other hosts "
                                  "(start it with --allow-remote-projects)")

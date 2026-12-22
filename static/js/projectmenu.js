@@ -46,7 +46,7 @@ async function fillProjectPop() {
   if (!pr.can_open) $('projMsg').textContent = 'This server is reachable from other hosts: projects are opened from its command line.';
 }
 
-async function reloadRuns() {
+export async function reloadRuns() {
   const all = await get('/api/runs');
   S.runs = all.runs; S.projects = all.projects; S.detCache = {};
 }

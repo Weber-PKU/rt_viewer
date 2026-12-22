@@ -40,6 +40,7 @@ TRACKED_PASSES = (1, 3)                 # per-ms store: first pass and, where a 
 CLASSES = ("los", "specular", "diffraction", "transmission")      # classes of the power-over-time plot
 SEQ_LETTER = {1: "R", 2: "S", 4: "T", 8: "D"}      # reflection, diffuse scattering, transmission, diffraction
 STEP_MS = 10                                        # knot spacing of world/traj.npz
+MOTION_STEP_MS = 100                                # knot spacing of the movement sent to the page
 PREVIEW_FILES = 4                                   # preview files kept in memory
 CURVES = ("delay_ns", "asd_deg", "asa_deg", "zsd_deg", "zsa_deg", "k_db", "doppler_hz", "switched")   # shown as stored
 CLS_DIFFUSE = 3                                     # engine.CLASSES index of the diffuse class
@@ -87,14 +88,14 @@ def omni_power(a: np.ndarray) -> np.ndarray:
 
 # ----------------------------------------------------------------------------------------------- world poses
 class Poses:
-    """Agents and UEs at any time from world/agents.json and traj.npz: cubic Hermite in position and unwrapped yaw on
+    """Agents and UEs at any time from agents.json and traj.npz of a world (a run keeps them in world/): cubic Hermite in position and unwrapped yaw on
     10 ms knots (sim/world/gen/README.md of the engine, Read poses). The UE sits at the carrier's position plus the mount
     offset rotated by the yaw; its orientation is a fixed draw per UE ("random") or the carrier's yaw ("heading")."""
 
-    def __init__(self, run_dir: Path, policy: str):
-        meta = json.loads((run_dir / "world" / "agents.json").read_text(encoding="utf-8"))
+    def __init__(self, folder: Path, policy: str = "random"):
+        meta = json.loads((folder / "agents.json").read_text(encoding="utf-8"))
         self.agents, self.ues = meta["agents"], meta["ues"]
-        with np.load(run_dir / "world" / "traj.npz", allow_pickle=False) as z:
+        with np.load(folder / "traj.npz", allow_pickle=False) as z:
             self.z = {k: z[k] for k in z.files}
         self.time_ms = self.z["time_ms"]
         self.duration_ms = int(self.time_ms[-1])
@@ -147,6 +148,18 @@ class Poses:
         else:
             ort = np.broadcast_to(self.fixed, pos.shape).copy()
         return pos, ort, vel, present[..., k]
+
+    def motion(self, start_ms: int = 0, stop_ms: int | None = None, step_ms: int = MOTION_STEP_MS) -> dict:
+        """The agents' movement for the page, which interpolates it to its own frame rate with the same rule (motion.js):
+        position, yaw and their rates every step_ms from start_ms on, float32 [steps, agents, 8] as x, y, z, yaw and their
+        rates per second, and presence [steps, agents]; the agents (id, class, asset) and the users (id, agent row, mount)."""
+        stop_ms = self.duration_ms if stop_ms is None else min(stop_ms, self.duration_ms)
+        t = np.arange(start_ms, stop_ms + step_ms, step_ms)
+        p, y, v, w, present = self.pose(np.minimum(t, self.duration_ms))
+        state = np.concatenate([p, y[..., None], v, w[..., None]], -1)
+        return {"start_ms": start_ms, "stop_ms": stop_ms, "step_ms": step_ms, "steps": len(t), "state": engine.b64(state),
+                "present": engine.b64(present), "agents": [{"id": a["id"], "class": a["class"], "asset": a["asset_id"]} for a in self.agents],
+                "users": [{"id": u["id"], "agent": int(k), "mount": self.mount[i].tolist()} for i, (u, k) in enumerate(zip(self.ues, self.carrier))]}
 
 
 # ----------------------------------------------------------------------------------------------- the run
@@ -265,7 +278,7 @@ class TrackInfo:
             return self._poses
         with self.lock:
             if self._poses is None:
-                self._poses = Poses(self.path, (self.info.get("world") or {}).get("ue_orientation", "random"))
+                self._poses = Poses(self.path / "world", (self.info.get("world") or {}).get("ue_orientation", "random"))
             return self._poses
 
     def has_pass(self, bs: str, n: int) -> bool:

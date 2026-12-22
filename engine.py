@@ -487,6 +487,7 @@ class Store:
         self.track = None                                # track.Service, created on first use (track.service)
         self.roots: list[Path] = []                      # folders whose projects are opened (open_roots)
         self.closed: set[Path] = set()                   # projects of those folders the user closed
+        self.trials: dict[str, Run] = {}                 # runs of one instant outside every project (trial.py)
         for d in project_dirs:
             self.open_project(d, allow_outside_lib=allow_outside_lib)
 
@@ -569,6 +570,8 @@ class Store:
 
     def run(self, run_id) -> Run:
         with self.lock:
+            if run_id in self.trials:
+                return self.trials[run_id]
             if run_id not in self.runs:
                 self.rescan()
             if run_id not in self.runs:

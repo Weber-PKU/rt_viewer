@@ -1,4 +1,4 @@
-// RT viewer: the start of the page, its views (Explore, Export, Overview, New simulation) and opening a run.
+// RT viewer: the start of the page, its views (Explore, Simulation, Export) and opening a run.
 //
 // Every response (current A, reference B) is drawn with its own settings: its frame times, ports, frequency grid,
 // markers and station. The reference frame shown is the one at the same physical time as the current frame.
@@ -11,11 +11,11 @@ import { buildDrawControls, buildLayers, renderRunCard, sceneHover, setBasisPill
 import { buildCharts, closeModal, drawModal, renderCharts } from './channelviews.js';
 import { drawWorld, hideExport, initExportView, showExport, toggleUser } from './exportview.js';
 import { buildLinkFilters, renderLinkList, selectLink, selectPath, stepLink } from './links.js';
-import { initNewRun, showNewRun } from './newrun.js';
+import { hideBench, initBench, showBench } from './bench.js';
 import { drawPot } from './overtime.js';
-import { initOverview, showOverview } from './overview.js';
+import { closeOverview, initOverview, openOverview, overviewOpen } from './overview.js';
 import { buildParams } from './params.js';
-import { fillRunSelects, setupProjects } from './projectmenu.js';
+import { fillRunSelects, reloadRuns, setupProjects } from './projectmenu.js';
 import { applyCompare, clearRef, renderRefChip, saveRef, setupSplit } from './reference.js';
 import { busy, refresh, showWarn } from './request.js';
 import { exportCharts, exportCsv, exportJson, exportScene } from './saveview.js';
@@ -32,8 +32,8 @@ async function init() {
   }));
   initWorld();
   const openAt = (link, tick) => { setMode('explore'); if (isTrack()) S.tick = snap(tick); selectLink(link, true); if (isTrack()) { trackReadout(); drawPot(); } };
-  const page = { open: openAt, getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene };
-  initOverview(page); initExportView(page); initNewRun(page);
+  const page = { open: openAt, getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene, openProject: openProjectIn };
+  initOverview(page); initExportView(page); initBench(page);
   attachHover($('charts'), $('chartTip')); attachHover($('exBelow'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
   $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
@@ -86,8 +86,8 @@ async function init() {
   $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
   document.querySelectorAll('.collapsible').forEach(el => el.onclick = () => { el.classList.toggle('closed'); $(el.dataset.target).hidden = el.classList.contains('closed'); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeModal();
-    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || ['overview', 'new'].includes(S.mode) || !S.det.A) return;
+    if (e.key === 'Escape') { closeModal(); closeOverview(); }
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || S.mode === 'simulation' || overviewOpen() || !S.det.A) return;
     const links = S.mode === 'explore';                  // Export shows the world's time, not one link; the Overview neither
     if (isTrack()) {                                     // a tracked world: left and right step the world time, up and down the links
       const big = e.ctrlKey || e.altKey ? 100 : e.shiftKey ? 10 : stepMs();
@@ -115,7 +115,9 @@ async function init() {
   fillRunSelects(first);
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
   await loadRun(first, url.get('link') ? +url.get('link') : null, url.get('tick') !== null ? +url.get('tick') : null);
-  setMode(['export', 'overview', 'new'].includes(url.get('view')) ? url.get('view') : 'explore');
+  const view = { export: 'export', simulation: 'simulation', new: 'simulation' }[url.get('view')] || 'explore';       // new: addresses before v2
+  setMode(view);
+  if (url.get('view') === 'overview') openOverview();
   const cmp = url.get('ref') || url.get('cmp');
   if (cmp && S.runs.some(r => r.id === cmp && !r.track) && !isTrack()) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);
@@ -133,12 +135,12 @@ function checkVersion(v) {
 }
 
 // ------------------------------------------------------------------------------------------- views
-// Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Overview: what the run is.
+// Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Simulation: prepare the next run.
 export function setMode(m) {
   const was = S.mode; S.mode = m;
-  pills($('pageMode'), [['explore', 'Explore'], ['export', 'Export'], ['overview', 'Overview'], ['new', 'New simulation']], m, setMode);
+  pills($('pageMode'), [['explore', 'Explore'], ['simulation', 'Simulation'], ['export', 'Export']], m, setMode);
   document.body.dataset.view = m;
-  $('app').hidden = m === 'overview' || m === 'new'; $('ovPage').hidden = m !== 'overview'; $('nrPage').hidden = m !== 'new';
+  $('app').hidden = m === 'simulation'; $('benchPage').hidden = m !== 'simulation'; closeOverview();
   if (S.playing && m !== was) togglePlay();
   if (was === 'export' && m !== 'export') {
     hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
@@ -154,8 +156,7 @@ export function setMode(m) {
     if (isTrack()) { colourCarrier(); renderTrackTimeline(); }
     showExport().then(() => { if (isTrack()) fetchWorld(S.tick); else drawWorld(); });
   }
-  if (m === 'overview') showOverview($('ovPage'));
-  if (m === 'new') showNewRun($('nrPage'));
+  if (m === 'simulation') showBench($('benchPage')); else if (was === 'simulation') hideBench();
   updateUrl();
 }
 
@@ -175,6 +176,15 @@ async function runDetails(id, fresh = false) {
 function materialOfFile(d, file) {
   const stem = file.replace(/\.ply$/, ''), m = d.materials.find(m => m.objects.some(o => o.name.endsWith(stem)));
   return m ? m.key : stem;
+}
+
+// Open the default run of a project in one of the views, reading the list again if it is new.
+async function openProjectIn(key, view) {
+  if (!S.projects.some(p => p.key === key)) await reloadRuns();
+  const p = S.projects.find(x => x.key === key), run = S.runs.find(r => r.project === key && r.path === (p && p.default_run)) || S.runs.find(r => r.project === key);
+  if (!run) return;
+  fillRunSelects(run.id); setMode(view === 'export' ? 'export' : 'explore'); await loadRun(run.id, null);
+  if (view === 'overview') openOverview();
 }
 
 // A newer call supersedes an older one: its result is dropped, and the scene keeps the newest buildings only.

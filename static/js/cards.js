@@ -3,8 +3,8 @@ import { $, antennaText, CLASS_NAME, CLASS_SHORT, CLASSES, drawnRelMin, fmt, fmt
 import { CLASS_COLOR, cssGradient, seqStops } from './theme.js';
 import { check, pills, pillsEl, slider, toggle } from './controls.js';
 import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stepMs } from './state.js';
-import { setMode } from './main.js';
 import { refresh, renderAll } from './request.js';
+import { openOverview } from './overview.js';
 
 const tip = $('sceneTip');
 export function setBasisPills() {
@@ -24,7 +24,7 @@ export function renderRunCard(d) {
   $('runBody').replaceChildren(h('div', { class: 'run-title' }, d.info.name || d.summary.name),
     h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
     ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)),
-    h('button', { class: 'btn-text sm run-more', onclick: () => setMode('overview') }, 'How it was made and checked'));
+    h('button', { class: 'btn-text sm run-more', onclick: openOverview, title: 'How this run was made, its set-up, and whether it passed its checks' }, 'Details and checks'));
 }
 
 export function renderHero() {

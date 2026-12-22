@@ -1,4 +1,4 @@
-"""Tracked runs at another time step than 1 ms, the curves stored with a run, and the New simulation requests. The half-ms run is
+"""Tracked runs at another time step than 1 ms and the curves stored with a run. The half-ms run is
 made from the first 41 ms of pilot_8s (its solutions relabelled as 0, 0.5 ... 20 ms), so every answer is known."""
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ import pytest
 
 import engine
 import export
-import newrun
 import tools
 import track
 from conftest import TMP, TRACKED
@@ -119,31 +118,3 @@ def test_export_at_half_ms_equals_the_page(half, tmp_path):
     assert np.linalg.norm((a[..., 0] + 1j * a[..., 1]).ravel() - H[3].ravel()) < 3e-5 * np.linalg.norm(H[3])
     with pytest.raises(engine.BadRequest, match="multiple of the 0.5 ms"):
         export.plan(svc.store, {**ask, "step_ms": 0.75})
-
-
-def test_new_simulation(half, tmp_path, monkeypatch):
-    """A site with one world: what it offers, a job described and saved, and refused when it is wrong or there already."""
-    site = tmp_path / "site"
-    (site / "modeling/s/v1/rt/simple").mkdir(parents=True)
-    (site / "channels/s/worlds/w").mkdir(parents=True)
-    shutil.copytree(SRC / "world", site / "channels/s/worlds/w/data")
-    shutil.copy(SRC / "scene/scene.xml", site / "modeling/s/v1/rt/simple/s.xml")
-    (site / ".rtsite").write_text(json.dumps({"site": "s", "name": "mysite", "scene": {"version": "v1"}}))
-    stations = [{"name": n, "position": [x, 0, 10], "orientation": [0, 0.2, 0]} for n, x in (("A", 0), ("B", 50))]
-    (site / "channels/s/links_v1.json").write_text(json.dumps({"base_stations": stations, "links": [{"id": 0}]}))
-    monkeypatch.setenv("RTV_SITE", str(site))
-    svc, _ = half
-    o = newrun.options(svc.store)
-    assert [w["id"] for w in o["worlds"]] == ["w"] and len(o["worlds"][0]["users"]) == 16 and o["stations"] == ["A", "B"]
-    job = {**o["tracked"], "name": "mine", "discovery_ms": 40, "solve_ms": 2}
-    job["world"]["id"] = "w"
-    d = newrun.describe(job)
-    assert not d["problems"], d["problems"]
-    assert d["job"]["preview_ms"] % d["job"]["diffuse_discovery_ms"] == 0 and len(d["advice"]) == 1 and d["estimate"]["seconds"] > 60
-    r = newrun.save(svc.store, job, {"alias": "host", "projects": "/data/p", "gpu": 1})
-    with open(r["path"], encoding="utf-8") as f:
-        assert json.load(f)["solve_ms"] == 2
-    assert "pipeline.sh jobs/track/mine.json /data/p 1" in r["commands"] and "ssh host" in r["commands"]
-    with pytest.raises(engine.BadRequest, match="exists"):
-        newrun.save(svc.store, job, {})
-    assert "divide" in " ".join(newrun.describe({**job, "solve_ms": 3})["problems"])

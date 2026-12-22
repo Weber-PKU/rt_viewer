@@ -1,15 +1,22 @@
-// Overview: what the open run is, how it was made and whether it is sound, on one page. Plain words first; the raw records
-// and the versions are folded away below.
-import { h, fmt, fmtInt, pct, matName, more, antennaText, hz } from './util.js';
+// The window behind "Details and checks" of the Run card: what the open run is, how it was made and whether it is sound.
+// Plain words first; the raw records and the versions are folded away below.
+import { $, h, fmt, fmtInt, pct, matName, more, antennaText, hz } from './util.js';
 import { color } from './theme.js';
 
 let ctx = null, alive = 0;          // {getRun, getJson, open(link, tick)}
-export function initOverview(c) { ctx = c; }
+export function initOverview(c) {
+  ctx = c;
+  $('ovClose').onclick = closeOverview;
+  $('overview').onclick = e => { if (e.target === $('overview')) closeOverview(); };
+}
+export const overviewOpen = () => !$('overview').hidden;
+export function closeOverview() { $('overview').hidden = true; alive++; }
 
-export function showOverview(page) {
-  const r = ctx.getRun(); if (!r) return;
+export function openOverview() {
+  const r = ctx.getRun(), page = $('ovBody'); if (!r) return;
+  $('ovTitle').textContent = r.det.summary.name; $('overview').hidden = false; page.scrollTop = 0;
   const me = ++alive, box = title => { const b = h('div', { class: 'card-body rp-body' }); return [h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, title)), b), b]; };
-  const [c1, what] = box('Run'), [c2, setup] = box('Set-up'), [c3, checks] = box('Checks'), [c4, where] = box('Stations and users'), [c5, tech] = box('Records and versions');
+  const [c1, what] = box('What it is'), [c2, setup] = box('Set-up'), [c3, checks] = box('Checks'), [c4, where] = box('Stations and users'), [c5, tech] = box('Records and versions');
   page.replaceChildren(h('div', { class: 'ov-col' }, c1, c2, c3), h('div', { class: 'ov-col' }, c4, c5));
   const det = r.det, linked = new Set(det.links.map(l => det.track ? l.ue : l.point ?? l.id));
   what.append(kv(run(det, linked)));
@@ -25,7 +32,7 @@ const hours = s => s === null || s === undefined ? '—' : (s >= 3600 ? (s / 360
 // ------------------------------------------------------------------------------------------------ what it is, how it was made
 function run(det, linked) {
   const s = det.summary, i = det.info || {}, tr = det.track;
-  return [['Name', s.name], s.note && ['Note', s.note], ['Kind', tr ? `tracking: a moving world, every path stored every ${tr.time.step_ms || 1} ms` : 'static: fixed positions, one snapshot'],
+  return [s.note && ['Note', s.note], ['Kind', tr ? `tracking: a moving world, every path stored every ${tr.time.step_ms || 1} ms` : 'static: fixed positions, one snapshot'],
     tr && ['Time', `${fmt((tr.time.stop_ms - tr.time.start_ms) / 1000, 1)} s (${tr.time.start_ms}–${tr.time.stop_ms} ms)${tr.complete ? '' : ', not complete: ticks beyond the last block have no paths'}`],
     ['Links', `${fmtInt(s.links)}: ${s.stations.length} stations (${s.stations.join(', ')}) × ${linked.size} users`],
     tr && ['World', `${(i.world && i.world.spec && i.world.spec.id) || (i.world && i.world.kind) || ''}: ${count(tr, 'pedestrian')} walking, ${count(tr, 'standing')} standing, ${count(tr, 'cyclist')} cyclists, ${count(tr, 'car')} cars; ${tr.ues.length} of them carry a user`],
@@ -84,7 +91,7 @@ async function records(checks, tech, det, wanted) {
       let text; try { text = say(v.value); } catch { text = JSON.stringify(v.value).slice(0, 200); }
       const at = k === 'continuity' && v.value && v.value.worst_at;
       return h('tr', { title: v.criterion }, h('td', { class: v.verdict === 'pass' ? 'ok' : v.verdict === 'FAIL' ? 'bad' : 'dim' }, { pass: '✓', FAIL: '✗' }[v.verdict] || '·'), h('td', {}, ask),
-        h('td', {}, text, at && det.track ? h('button', { class: 'btn-text sm', title: `Link ${at.link} at ${at.tick} ms in Explore`, onclick: () => ctx.open(at.link, at.tick) }, 'Show it') : ''));
+        h('td', {}, text, at && det.track ? h('button', { class: 'btn-text sm', title: `Link ${at.link} at ${at.tick} ms in Explore`, onclick: () => { closeOverview(); ctx.open(at.link, at.tick); } }, 'Show it') : ''));
     })));
   }
   const total = Object.values(r.sizes || {}).reduce((a, b) => a + b, 0), sec = r.seconds, m = r.monitor;

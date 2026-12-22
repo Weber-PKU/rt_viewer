@@ -1,0 +1,126 @@
+// The scene of Simulation: what is being prepared, drawn as it changes and changed where it is drawn. Stations can be
+// picked, dragged and turned; users can be ticked (a moving world) or placed and dragged (a still scene); the world moves
+// with the time; the rays of a tried instant are shown.
+//
+// What can be taken hold of lies above the picture as small buttons that follow their point of the scene, so they are easy
+// to hit from any distance and work with the keyboard.
+import * as THREE from 'three';
+import { h } from './util.js';
+import { color, onTheme } from './theme.js';
+import { SceneView } from './scene3d.js';
+import { Bodies } from './bodies.js';
+
+const ARM = 16;                                                       // length of a station's arrow, as SceneView draws it
+const MAX_HANDLES = 200;                                              // more users than this are drawn as dots only
+
+export class BenchScene {
+  // on: {pickStation(name), moveStation(name, [x, y]), turnStation(name, azimuth), toggleUser(id), pickGround([x, y, z]), movePoint(i, [x, y]), changed()};
+  // the move calls come while dragging, `changed` once at the end.
+  constructor(el, on) {
+    this.el = el; this.on = on; this.handles = []; this.adding = null;
+    this.view = new SceneView(el, { onRender: () => this._follow() });
+    this.view.setOpts({ link: false, showBeam: true });
+    this.layer = h('div', { class: 'bh-layer' }); el.append(this.layer);
+    this.extra = new THREE.Group(); this.view.scene.add(this.extra);         // tracks and crowns
+    this.motion = null; this.bodies = null; this.time = 0; this.state = null; this.framed = false;
+    el.addEventListener('click', e => { if (this.adding && e.target.tagName === 'CANVAS' && !this._moved(e)) on.pickGround(this.view.surfaceAt(e.clientX, e.clientY)); });
+    el.addEventListener('pointerdown', e => { this.down = [e.clientX, e.clientY]; }, true);
+    onTheme(() => { this.view.retheme(); if (this.state) this.show(this.state); });
+  }
+  _moved(e) { return this.down && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4; }
+
+  async setMeshes(files) {
+    const key = JSON.stringify(files);
+    if (key === this.meshKey) return;
+    this.meshKey = key; await this.view.loadScene(files);
+  }
+  setMotion(motion) {
+    if (this.bodies) this.bodies.dispose();
+    this.motion = motion; this.bodies = motion ? new Bodies(motion.agents) : null;
+    if (this.bodies) this.view.scene.add(this.bodies.group);
+  }
+  // Click on the ground to place something ('station' or 'user'), or null.
+  setAdding(what) { this.adding = what; this.el.classList.toggle('adding', !!what); }
+
+  // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns}
+  show(s) {
+    this.state = s;
+    this.drawStations();
+    this.view.setUsers((s.dots || []).map((p, i) => ({ id: i, position: p, los: true, color: color.accent })));
+    this._lines(s); this._handles(s);
+    if (this.bodies) this.bodies.paint(new Set(this.motion.users.filter(u => s.users.has(u.id)).map(u => u.agent)));
+    this.setTime(this.time);
+    if (!this.framed && s.stations.length) { this.framed = true; this.frame(); }
+  }
+  // The stations alone, for every move of a drag: the handles stay as they are.
+  drawStations() {
+    const s = this.state;
+    this.view.setStations('A', s.stations.filter(x => x.on).map(x => ({ name: x.name, position: x.position, orientation: [x.azimuth_deg * Math.PI / 180, x.downtilt_deg * Math.PI / 180, 0], panel: s.panel })), '*', null);
+    for (const l of this.view.labels.A) l.el.remove(); this.view.labels.A = [];             // the handles carry the names
+  }
+  frame() {
+    const s = this.state, pts = [...s.stations.filter(x => x.on).map(x => x.position), ...(s.dots || []), ...(s.points || [])];
+    const ball = new THREE.Box3().setFromPoints(pts.map(p => new THREE.Vector3(...p))).getBoundingSphere(new THREE.Sphere()), v = this.view, narrow = Math.min(1, this.el.clientWidth / this.el.clientHeight);
+    const d = Math.max(60, ball.radius) / Math.sin(v.persp.fov * Math.PI / 360) / narrow;                                    // seen from the south, half from above
+    v.ctlP.target.set(ball.center.x, ball.center.y, 0); v.persp.position.set(ball.center.x - 0.2 * d, ball.center.y - 0.6 * d, 0.77 * d); v.ctlP.update(); v.frameAll(pts);
+  }
+  setTime(t) {
+    this.time = t;
+    if (this.motion) { this.bodies.move(this.motion.at(t)); for (const u of this.motion.usersNow()) { const g = this.handles.find(x => x.user === u.id); if (g) { g.at = u.position; g.hidden = !u.on; } } }
+    this.view.render();
+  }
+  // The rays of one link of a trial (an answer of /api/link), or null.
+  setRays(answer) { this.view.setOpts({ link: !!answer }); this.view.setPaths('A', answer); }
+
+  _lines(s) {
+    for (const c of [...this.extra.children]) { c.geometry.dispose(); c.material.dispose(); this.extra.remove(c); }
+    if (this.motion) for (const u of this.motion.users) {
+      const all = this.motion.track(u), on = s.users.has(u.id), i = t => Math.round((t - this.motion.start) / this.motion.step), part = on ? all.slice(i(s.window[0]), i(s.window[1]) + 1) : [];
+      for (const [pts, c, o] of [[all, color['ink-3'], 0.3], [part, color.accent, 0.95]]) if (pts.length > 1) this.extra.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], p[2] + 0.15))), new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: o })));
+    }
+    if (s.crowns && s.crowns.length) {
+      const m = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshLambertMaterial({ color: 0x6f9b57, transparent: true, opacity: 0.45, depthWrite: false }), s.crowns.length), q = new THREE.Quaternion();
+      s.crowns.forEach(([x, y, z, a, b, c], i) => m.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(a, b, c))));
+      this.extra.add(m);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------- handles
+  _handles(s) {
+    this.layer.replaceChildren(); this.handles = [];
+    const add = (at, attrs, text, o = {}) => { const el = h('button', attrs, text), g = { el, at, ...o }; this.handles.push(g); this.layer.append(el); return g; };
+    for (const x of s.stations) {
+      const edit = s.step === 'stations', g = add([...x.position.slice(0, 2), x.position[2] + 2.2], { class: `bh station${x.on ? ' on' : ''}${s.picked === x.name && edit ? ' picked' : ''}`, title: edit ? 'Click to edit, drag to move' : `Station ${x.name}` }, x.name);
+      g.el.onclick = () => { if (!g.dragged) this.on.pickStation(x.name); };
+      if (!edit) continue;
+      this._drag(g, x.position[2], p => { this.on.moveStation(x.name, p); g.at = [...p, x.position[2] + 2.2]; });
+      if (s.picked === x.name && x.on) {
+        const a = () => x.azimuth_deg * Math.PI / 180, tip = add([x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), x.position[2] - ARM * Math.sin(x.downtilt_deg * Math.PI / 180)], { class: 'bh turn', title: 'Drag to turn the station' }, '');
+        this._drag(tip, x.position[2], p => { const az = Math.atan2(p[1] - x.position[1], p[0] - x.position[0]) * 180 / Math.PI; this.on.turnStation(x.name, Math.round(az)); tip.at = [x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), tip.at[2]]; });
+      }
+    }
+    if (this.motion && s.step !== 'stations' && s.step !== 'scene') for (const u of this.motion.users) add([0, 0, 0], { class: 'bh user' + (s.users.has(u.id) ? ' on' : ''), title: `User ${u.id}: click to take it or leave it out`, onclick: () => this.on.toggleUser(u.id) }, String(u.id), { user: u.id });
+    if (s.points && s.points.length <= MAX_HANDLES) s.points.forEach((p, i) => { const g = add(p, { class: 'bh user on', title: 'Drag to move this user' }, String(i + 1)); this._drag(g, p[2], q => { this.on.movePoint(i, q); g.at = [...q, p[2]]; }); });
+  }
+  // Moves a handle in the horizontal plane of its point; `move` gets [x, y].
+  _drag(g, z, move) {
+    g.el.onpointerdown = e => {
+      if (e.button) return;
+      g.el.setPointerCapture(e.pointerId); g.dragged = false; const from = [e.clientX, e.clientY];
+      g.el.onpointermove = ev => {
+        if (!g.dragged && Math.hypot(ev.clientX - from[0], ev.clientY - from[1]) < 4) return;
+        const p = this.view.toPlane(ev.clientX, ev.clientY, z); if (!p) return;
+        g.dragged = true; move([+p[0].toFixed(2), +p[1].toFixed(2)]); this.view.render();
+      };
+    };
+    g.el.onpointerup = g.el.onpointercancel = () => { g.el.onpointermove = null; if (g.dragged) this.on.changed(); };
+  }
+  _follow() {
+    const w = this.el.clientWidth, hh = this.el.clientHeight;
+    for (const g of this.handles) {
+      const p = this.view.toScreen(g.at), show = p.seen && !g.hidden && p.x > -20 && p.x < w + 20 && p.y > -10 && p.y < hh + 10;
+      g.el.style.display = show ? '' : 'none';
+      if (show) g.el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -50%)`;
+    }
+  }
+}

@@ -186,7 +186,7 @@ export class SceneView {
       const W = arr.num_cols * arr.horizontal_spacing * lam * PANEL_SCALE, H = arr.num_rows * arr.vertical_spacing * lam * PANEL_SCALE;
       const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, W, H), new THREE.MeshLambertMaterial({ color: color.board, transparent: !isA, opacity: op }));
       rot.add(board);
-      if (isA) this.side[which].panel = { rot, arr, W, H };         // its elements are drawn by setSlants
+      if (isA && active !== '*') this.side[which].panel = { rot, arr, W, H };         // its elements are drawn by setSlants
       else rot.add(elementDots(arr, W, H, op));
       const L = 16;
       const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), L, isA ? color.ink : color['ink-3'], 2.0, 1.0);
@@ -486,6 +486,27 @@ export class SceneView {
       }
     }
     r.setScissorTest(false);
+    if (this.cb.onRender) this.cb.onRender();
+  }
+
+  // Where a point of the scene lies in the view, in pixels: {x, y, seen}.
+  toScreen(p) {
+    const v = new THREE.Vector3(p[0], p[1], p[2]).project(this.camera);
+    return { x: (v.x + 1) / 2 * this.el.clientWidth, y: (1 - v.y) / 2 * this.el.clientHeight, seen: v.z < 1 };
+  }
+  // The point at height z under a place of the view, or null; and the height of the ground or roof there.
+  toPlane(clientX, clientY, z) {
+    const hit = new THREE.Vector3();
+    return this._rayAt(clientX, clientY).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), hit) ? hit.toArray() : null;
+  }
+  surfaceAt(clientX, clientY) {
+    const hit = this._rayAt(clientX, clientY).intersectObjects(this.meshes || [], false)[0];
+    return hit ? hit.point.toArray() : this.toPlane(clientX, clientY, 0);
+  }
+  _rayAt(clientX, clientY) {
+    const r = this.el.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2), this.camera);
+    return ray;
   }
 
   screenshot() { this._render(); return this.renderer.domElement.toDataURL('image/png'); }

@@ -1,5 +1,7 @@
 // Light and dark. The colours are defined once, as custom properties in app.css; what draws on a canvas or in WebGL reads
 // them here. The page follows the computer's setting until one is chosen with the button in the header.
+import { GROUND } from './util.js';
+
 const NAMES = ['page', 'surface', 'line', 'ink', 'ink-2', 'ink-3', 'grid', 'axis', 'accent', 'track', 'track-off', 'c-los', 'c-spec', 'c-diffr', 'c-diffuse', 'c-transm', 'sky', 'edge', 'body', 'body-2', 'body-3', 'glass-blue', 'user', 'user-off', 'board', 'port-1', 'port-2', 'good', 'bad'];
 export const color = {};                                 // name -> colour now, e.g. color.ink, color['ink-2']
 const listeners = [];
@@ -35,7 +37,7 @@ const MATERIAL_COLOR = {
 };
 export function matColor(material) {
   const c = hexToRgb(MATERIAL_COLOR[material] || '#dcdcdc');
-  return isDark() ? rgbStr(c.map(v => Math.round(6 + 0.3 * v))) : rgbStr(c);
+  return isDark() ? rgbStr(c.map(v => Math.round((GROUND.has(material) ? 0.24 : 0.46) * v))) : rgbStr(c);
 }
 // A colour given as a name above or as a colour itself.
 export const paint = c => color[c] || c;

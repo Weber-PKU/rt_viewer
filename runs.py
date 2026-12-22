@@ -39,10 +39,11 @@ _TASKS: dict[str, "Task"] = {}
 
 
 # ----------------------------------------------------------------------------------------------- how the runs are
-def listing(store, trusted: bool) -> dict:
+def listing(store, trusted: bool, anywhere: bool = False) -> dict:
     """{computers: [{computer, name, engine, projects, age_s, asking, error}], tasks}, at once: what was heard last from every computer in use.
-    Whoever may only look gets the runs of the folders that this viewer opens, and nothing to do with them."""
-    places = here(store) + ([c for c in computers.kept() if c not in here(store)] if trusted else [])
+    Whoever may only look gets the runs of the folders that this viewer opens, and nothing to do with them. anywhere: see here()."""
+    mine = here(store, anywhere)
+    places = mine + ([c for c in computers.kept() if c not in mine and (anywhere or not c.here)] if trusted else [])
     opened, out = {str(p.path): p.key for p in store.snapshot()[0]}, []
     for c in places:
         now = _state(c).look(EVERY_HERE_S if c.here else EVERY_THERE_S)
@@ -56,9 +57,10 @@ def listing(store, trusted: bool) -> dict:
     return {"computers": out, "tasks": [t.told() for t in list(_TASKS.values()) if t.worth_telling()] if trusted else []}
 
 
-def here(store) -> list[Computer]:
-    """This computer, once for every folder of projects that the viewer opens; the engine's usual folder if it opens none."""
-    return [Computer(None, str(r)) for r in store.roots] or [Computer(None)]
+def here(store, anywhere: bool = False) -> list[Computer]:
+    """This computer, once for every folder of projects that the viewer opens. If it opens none: the engine's usual folder where any folder may be
+    looked into (anywhere), and none for a viewer that others reach, which shows only what it was started for."""
+    return [Computer(None, str(r)) for r in store.roots] or ([Computer(None)] if anywhere else [])
 
 
 def _state(c: Computer) -> Watch:
@@ -102,7 +104,8 @@ def _known(c: Computer, folder) -> dict:
     watch = _state(c)
     for fresh in (False, True):
         if fresh or watch.answer is None:
-            watch.put(_heard(c, c.ask(_status(c), timeout=30)))
+            asked = time.monotonic()
+            watch.put(_heard(c, c.ask(_status(c), timeout=30)), asked)
         if p := next((p for p in watch.answer["projects"] if p["folder"] == folder), None):
             return p
     raise engine.NotFound(f"There is no such run on {c.name}.")
@@ -187,11 +190,15 @@ class Task:
         finally:
             step["s"] = time.monotonic() - since
 
-    def run(self, step: dict, words: list[str], env: dict) -> tuple[int, list[str]]:
-        """One of the engine's scripts, in the site folder: (exit code, its lines). The step shows the line that came last."""
-        lines = deque(maxlen=200)
-        self.process = process = processtree.start(words, cwd=tools.site(), env={**os.environ, "PY": sys_python(), "PYTHONIOENCODING": "utf-8", **env}, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    def run(self, step: dict, words: list[str], env: dict, mark: str | None = None) -> tuple[int, list[str], list[str]]:
+        """One of the engine's scripts, in the site folder if there is one: (exit code, its last lines, the first ones from the one on that begins with
+        `mark`). The step shows the line that came last."""
+        lines, marked = deque(maxlen=200), []
+        with self.lock:                                   # a task that is given up at this moment starts nothing any more, or cancel() finds the process
+            if self.cancelled:
+                raise engine.DataError("Cancelled.")
+            self.process = process = processtree.start(words, cwd=tools.site(required=False) or Path.home(), env={**os.environ, "PY": sys_python(), "PYTHONIOENCODING": "utf-8", **env},
+                                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
         clock = threading.Timer(COPY_S, self._end)
         clock.daemon = True
         clock.start()
@@ -200,7 +207,9 @@ class Task:
                 if line.strip():
                     lines.append(line.rstrip())
                     step["says"] = lines[-1]
-            return process.wait(), list(lines)
+                    if len(marked) < 200 and (marked or mark and line.startswith(mark)):
+                        marked.append(lines[-1])
+            return process.wait(), list(lines), marked
         finally:
             clock.cancel()
             with self.lock:
@@ -209,11 +218,11 @@ class Task:
 
     def cancel(self) -> None:
         """Give up copying. A run that has started is not touched: it has a Stop of its own."""
-        self.cancelled = True
-        self._end()
+        self._end(cancelled=True)
 
-    def _end(self) -> None:
+    def _end(self, cancelled: bool = False) -> None:
         with self.lock:
+            self.cancelled = self.cancelled or cancelled
             if self.process is not None:
                 processtree.end(self.process)
 
@@ -279,6 +288,7 @@ def prepare(c: Computer) -> Task:
     """Copy engine and site to a server that has none yet, so that its graphics cards can be shown."""
     if c.here:
         raise engine.BadRequest("Engine and site are on this computer already.")
+    tools.site()                                          # without one here there is nothing to copy: say so before anything is asked
 
     def work(t: Task):
         _bring(t, c)
@@ -296,7 +306,7 @@ def _bring(t: Task, c: Computer) -> None:
     computers.keep(c)
     t.go_on()
     with t.step("Copy the engine and the site", "Look at what it says, then press Start again: what has been copied is no harm.") as s:
-        code, lines = t.run(s, [computers.bash(), _script("sync_server.sh"), c.alias], {"REMOTE": c.remote} if c.remote else {})
+        code, lines, _ = t.run(s, [computers.bash(), _script("sync_server.sh"), c.alias], {"REMOTE": c.remote} if c.remote else {})
         if code == 3:
             s["do"] = "Wait until that run is done, or name another folder under “Engine and site in”."
         if code:
@@ -308,6 +318,15 @@ def _script(name: str) -> str:
 
 
 # ----------------------------------------------------------------------------------------------- fetch
+VERDICTS = {0: "SOUND", 2: "ATTENTION", 1: "FAILED"}      # the doctor's words on a finished project, by the exit code that goes with each
+
+
+def _verdict(code: int, lines: list[str]) -> str | None:
+    """What the doctor said, from the lines after "fetched to"; None if it did not come to a word, or if the exit code tells something else."""
+    word = next((w for line in lines if (w := line.split(" ")[0]) in VERDICTS.values()), None)
+    return word if word == VERDICTS.get(code) else None
+
+
 def fetch(c: Computer, folder: str) -> Task:
     """Bring a finished project here, with the engine's script, which also checks every file of the copy."""
     p = _known(c, folder)
@@ -328,17 +347,18 @@ def fetch(c: Computer, folder: str) -> Task:
                 stop = threading.Event()
                 threading.Thread(target=_measure, args=(s, parts, p["bytes"], stop), daemon=True).start()
                 try:
-                    code, lines = t.run(s, [computers.bash(), _script("fetch_project.sh"), c.alias, p["folder"]], {"RT_PROJECTS": parts.as_posix()})
+                    code, lines, checked = t.run(s, [computers.bash(), _script("fetch_project.sh"), c.alias, p["folder"]], {"RT_PROJECTS": parts.as_posix()}, mark="fetched to ")
                 finally:
                     stop.set()
-                at = next((k for k, line in enumerate(lines) if line.startswith("fetched to ")), None)
-                if at is None:
+                if not checked:
                     raise engine.DataError(" ".join(lines[-3:]) or f"copying ended with code {code}")
                 s["says"], s["share"] = "", None
             with t.step("Check every file of the copy", "Fetch it again: a file may have been damaged on the way.") as s:
-                word = (lines[at + 1:] or ["FAILED"])[0].split(" ")[0]
+                word = _verdict(code, checked[1:])
+                if word is None:
+                    raise engine.DataError(f"The copy could not be checked: {lines[-1].strip() if checked[1:] else 'the doctor said nothing'}")
                 if word == "FAILED" and p["verdict"] != "FAILED":
-                    raise engine.DataError(" ".join(x.strip() for x in lines[at + 1:at + 4]) or "the doctor said nothing")
+                    raise engine.DataError(" ".join(x.strip() for x in checked[1:4]))
                 _take_place(parts / place.name, place)
                 t.result, s["says"] = str(place), f"The doctor says {word}. It is at {place}."
         finally:

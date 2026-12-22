@@ -473,7 +473,7 @@ body[data-view=export] #sceneWrap { flex: 1 1 auto; height: auto !important; min
 /* ------------------------------------------------------------------ new simulation */
 #benchPage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(350px, 420px) minmax(0, 1fr) 264px; gap: 10px; padding: 10px; }
 .bn-steps { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; } .bn-side { overflow-y: auto; }
-.bn-none { grid-column: 1 / -1; align-self: start; } .bn-wait { padding: 14px; }
+.bn-none { grid-column: 1 / -1; align-self: start; } .bn-alone { grid-column: 1 / -1; align-self: start; display: grid; gap: 10px; max-width: 760px; } .bn-wait { padding: 14px; }
 .bn-mid { min-height: 0; display: flex; flex-direction: column; gap: 10px; } .bn-scene { position: relative; flex: 1; min-height: 260px; } #benchScene { position: absolute; inset: 0; overflow: hidden; } #benchScene.adding canvas { cursor: crosshair; }
 .bn-scene .btn-text.glass { background: var(--glass); }
 .bn-hint { position: absolute; left: 50%; bottom: 14px; white-space: nowrap; transform: translateX(-50%); z-index: 3; background: var(--ink); color: var(--on-ink); border-radius: 999px; padding: 4px 14px; font-size: 12px; }

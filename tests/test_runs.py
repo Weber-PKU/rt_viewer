@@ -48,7 +48,7 @@ def home(site, tmp_path, monkeypatch):
 
 
 def calls(home):
-    return [json.loads(x) for x in (home / "calls.txt").read_text(encoding="utf-8").splitlines()] if (home / "calls.txt").exists() else []
+    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted((home / "calls").glob("*.json"))]
 
 
 def put(folder: Path, name: str, status: str, state: str, **more):
@@ -162,6 +162,49 @@ def test_what_was_heard_before_stays_while_a_server_is_away():
     assert w.answer == {"projects": [2]} and not w.error
 
 
+def test_the_question_that_was_asked_last_counts():
+    """A look in the background begins, somebody pauses the run, the look ends, and then the pause is answered: the list shows the pause."""
+    slow, go = threading.Event(), threading.Event()
+
+    def look():
+        slow.set(), go.wait(10)
+        return "before the pause"
+    w = computers.Watch(look)
+    w.look(0)
+    assert slow.wait(10)
+    asked = time.monotonic()                                                   # the pause, while the look is under way
+    go.set()
+    while w.asking:
+        time.sleep(0.01)
+    assert w.answer == "before the pause"
+    w.put("paused", asked)
+    assert w.answer == "paused" and w.look(1e9)["age_s"] < 1
+
+    def fails():
+        raise engine.DataError("away")
+    w.question, late = fails, time.monotonic() + 1e3
+    w.put("stopped", late)                                                     # and a look that began before it and fails says nothing against it
+    w._ask()
+    assert w.answer == "stopped" and not w.error
+
+
+def test_without_a_site_runs_elsewhere_are_followed_all_the_same(home, tmp_path, monkeypatch):
+    """A viewer that only looks after runs on a server. What takes a site says that there is none."""
+    folder = str(put(home / "p", "rests", "PAUSED", "paused").resolve())
+    monkeypatch.setenv("RTV_SITE", str(tmp_path / "no site"))
+    monkeypatch.delenv("RT_PROJECTS")
+    c = computers.Computer.of(HOST)
+    assert [p["name"] for p in runs._heard(c, c.ask(runs._status(c)))["projects"]] == ["rests"] and runs.doctor(c, folder)["verdict"] == "ATTENTION"
+    assert "nothing is running" in runs.steer(c, folder, "pause")["says"]
+    told = newrun.options(engine.Store((), 0.1))
+    assert set(told) == {"problem", "servers"} and "no site folder" in told["problem"] and told["servers"]["fetched_to"].endswith("rt_projects")
+    asked = len(calls(home))
+    for start in (lambda: runs.prepare(c), lambda: runs.start("jobs/track/x.json", c, [0])):
+        with pytest.raises(engine.DataError, match="no site folder"):
+            start()
+    assert len(calls(home)) == asked
+
+
 def test_a_server_without_an_engine_has_no_runs_yet(home):
     c = computers.Computer.of({**HOST, "remote": ""})
     assert runs._heard(c, c.ask(runs._status(c))) == {"engine": None, "projects": []} and runs._cards(c) == {"engine": None, "ready": False, "cards": None}
@@ -262,7 +305,47 @@ def test_a_start_is_not_made_twice_and_copying_can_be_given_up(home, job, tmp_pa
     assert ended(t, 10).state == "failed" and t.steps[-1]["says"] == "Cancelled." and not (home / "below/mysite/jobs").exists()
 
 
+@pytest.mark.parametrize("when", ["before it starts", "while it starts"])
+def test_giving_up_at_the_wrong_moment_leaves_nothing_at_work(home, tmp_path, monkeypatch, when):
+    """Cancel is pressed after the last look at it, and before the script is known as the one to end."""
+    ready, go, real = threading.Event(), threading.Event(), runs.processtree.start
+    (tmp_path / "long.sh").write_text("echo begun; sleep 60; echo done")
+
+    def slow(*words, **how):
+        if when == "while it starts":
+            ready.set()
+            time.sleep(0.5)
+        return real(*words, **how)
+    monkeypatch.setattr(runs.processtree, "start", slow)
+
+    def work(t):
+        with t.step("Copy") as s:
+            if when == "before it starts":
+                ready.set(), go.wait(10)
+            if t.run(s, [computers.bash(), (tmp_path / "long.sh").as_posix()], {})[0]:
+                raise engine.DataError("it ended early")
+    t = runs.Task("fetch", "x", computers.Computer.of(HOST), work)
+    assert ready.wait(10)
+    t.cancel(), go.set()
+    assert ended(t, 15).state == "failed" and t.steps[-1]["says"] == "Cancelled."
+
+
 # ------------------------------------------------------------------------------------------- fetching
+@pytest.mark.parametrize("said, code, verdict, taken", [
+    ("SOUND  project ready", 0, "SOUND", True), ("ATTENTION  project ready", 2, "ATTENTION", True), ("a warning of some library\nSOUND  project ready", 0, "SOUND", True), ("SOUND  project ready\n" + "  ok  a line\n" * 300, 0, "SOUND", True),
+    ("FAILED  project ready", 1, "FAILED", True),                               # as it was there: whoever fetches it wants to see why
+    ("FAILED  project ready", 1, "SOUND", False), ("Traceback (most recent call last):\nKeyError: 'x'", 1, "SOUND", False), ("no Python with NumPy found: set PY", 1, "SOUND", False),
+    ("Traceback (most recent call last):\nKeyError: 'x'", 1, "FAILED", False), ("SOUND  project ready", 137, "SOUND", False), ("", 0, "SOUND", False)])
+def test_only_a_copy_that_the_doctor_has_looked_at_takes_its_place(home, tmp_path, monkeypatch, said, code, verdict, taken):
+    (tmp_path / "said.txt").write_text(said, newline="\n")
+    (tmp_path / "fetch_project.sh").write_text(f'mkdir -p "$RT_PROJECTS/ready"; echo x > "$RT_PROJECTS/ready/STATUS"; echo "fetched to $RT_PROJECTS/ready"; cat "{(tmp_path / "said.txt").as_posix()}"; exit {code}', newline="\n")
+    monkeypatch.setattr(runs, "_script", lambda name: (tmp_path / name).as_posix())
+    monkeypatch.setattr(runs, "_known", lambda c, folder: {"name": "ready", "folder": folder, "state": "done", "verdict": verdict, "bytes": 10})
+    t, place = ended(runs.fetch(computers.Computer.of(HOST), "/home/me/p/ready")), tmp_path / "here/ready"
+    assert (t.state, place.exists(), [d.name for d in (tmp_path / "here").iterdir()]) == (("done", True, ["ready"]) if taken else ("failed", False, [])), t.told()
+    assert said.split("\n")[-1].strip() in t.steps[-1]["says"] or taken
+
+
 @pytest.fixture
 def finished(home, tmp_path, monkeypatch):
     """A finished project on the server, and an ssh for the engine's script that goes there."""
@@ -307,7 +390,7 @@ def test_fetching_takes_the_place_of_nothing(home, tmp_path):
 
 
 # ------------------------------------------------------------------------------------------- who may do it
-ACTIONS = ["cards", "start", "prepare", "cancel", "pause", "resume", "stop", "fetch", "keep"]
+ACTIONS = ["doctor", "cards", "start", "prepare", "cancel", "pause", "resume", "stop", "fetch", "keep"]
 
 
 @pytest.fixture
@@ -325,14 +408,16 @@ def ask(home, tmp_path, monkeypatch):
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         return httpd
 
-    def go(path, body=None, headers=None, shared=False, **how):
+    def go(path, body=None, headers=None, shared=False, roots=None, **how):
+        store.roots = [tmp_path / "mine"] if roots is None else roots
         key = (shared, *sorted(how.items()))
         httpd = made[key] = made.get(key) or viewer(shared, **how)
-        port = httpd.server_address[1]
+        port = go.ports[key] = httpd.server_address[1]
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
         c.request("GET" if body is None else "POST", path, body=None if body is None else json.dumps(body), headers={"Host": f"localhost:{port}", **({} if body is None else {"Content-Type": "application/json"}), **(headers or {})})
         r = c.getresponse()
         return r.status, json.loads(r.read())
+    go.ports = {}
     yield go
     for h in made.values():
         h.shutdown(), h.server_close()
@@ -359,11 +444,27 @@ def test_who_may_only_look_sees_this_computer_only(ask, home, tmp_path):
         time.sleep(0.05)
     assert len(told) == 1 and told[0]["projects"][0]["name"] == "halted" and told[0]["projects"][0]["can"] == []
     mine, folder = told[0]["computer"], told[0]["projects"][0]["folder"]
-    assert ask("/api/sim/doctor", {"computer": mine, "folder": folder}, shared=True)[1]["verdict"]
-    assert ask("/api/sim/doctor", {"computer": HOST, "folder": folder}, shared=True)[0] == 403
-    elsewhere = {"here": True, "projects": str(tmp_path)}
-    assert ask("/api/sim/doctor", {"computer": elsewhere, "folder": folder}, shared=True)[0] == 403
+    assert ask("/api/sim/doctor", {"computer": mine, "folder": folder}, shared=True)[0] == 403           # it reads every file, for minutes
+    assert ask("/api/sim/doctor", {"computer": mine, "folder": folder})[1]["verdict"] and "/api/sim/doctor" in server.COSTLY
     assert calls(home) == []
+
+
+def test_a_viewer_that_others_reach_shows_only_what_it_was_started_for(ask, home, tmp_path, monkeypatch):
+    """Started for single projects, it names no run of the folders that the owner uses otherwise, with a key or without."""
+    for k in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(k, str(tmp_path / "me"))
+    folder = put(tmp_path / "me/rt_projects", "private", "STOPPED", "stopped")
+    usual, other = computers.Computer(None), computers.Computer(None, str(tmp_path / "mine"))
+    computers.keep(usual), computers.keep(other)                                # runs were started there from this computer's own page
+    monkeypatch.setattr(server.projects, "recent", lambda: [str(tmp_path / "me/secret")])
+    for how in ({}, {"key": "k" * 20}):
+        ask("/api/sim/runs", shared=True, roots=[], **how)                      # only so that its port is known, which names the cookie
+        cookie = {"Cookie": f"rtv_key_{ask.ports[(True, *sorted(how.items()))]}={'k' * 20}"} if how else {}
+        asked = lambda path, body=None: ask(path, body, cookie, shared=True, roots=[], **how)
+        assert asked("/api/sim/runs") == (200, {"computers": [], "tasks": []}) and asked("/api/projects")[1]["recent"] == []
+        status, said = asked("/api/sim/doctor", {"computer": usual.told(), "folder": str(folder)})
+        assert status == 403 and ("--projects-root" if how else "read only") in said["error"]
+    assert len(ask("/api/sim/runs", roots=[])[1]["computers"]) == 2 and ask("/api/projects", roots=[])[1]["recent"]         # on this computer nothing has changed
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

@@ -349,6 +349,41 @@ def test_a_started_export_is_seen_by_everybody_at_once(svc, exports, tmp_path):
     assert who["pid"] != os.getpid()
 
 
+def test_a_trial_that_ends_while_the_plan_is_made_is_not_half_told(svc, monkeypatch):
+    """The page asks again as long as the trial runs. Were it told "done" without the figures of the trial, it would never show them."""
+    spec = {"run": RUN, "links": [0], "t0_ms": 0, "t1_ms": 99, "device": "cpu", "freq": "prb"}
+    key, seen = export._key(svc.store.run(RUN), spec), export._experience()
+    t = {"status": "running"}
+    monkeypatch.setitem(export._TESTS, key, t)
+    monkeypatch.setattr(export, "_experience", lambda: t.update(status="done", result={"load_s": 1, "link_tick_s": {"N": 0.1}, "decode_s": 0, "path_bytes": None, "sample": {"db": [[0]]}}) or seen)
+    p = export.plan(svc.store, spec)
+    assert p["test"] == "running" and p["known"] != "test"
+    p = export.plan(svc.store, spec)
+    assert p["test"] == "done" and p["known"] == "test" and p["sample"]
+
+
+def test_the_power_of_every_station_with_an_export(svc, exports, tmp_path):
+    """Of a user's serving link alone: it computes the links of the other stations too, and its time, progress and totals count them."""
+    run = svc.store.run(RUN)
+    one = run.links[0]
+    mine = [l for l in run.links if l["ue"] == one["ue"]]
+    spec = {"run": RUN, "links": [one["id"]], "t0_ms": 0, "t1_ms": 9, "device": "cpu"}
+    off, on = export.plan(svc.store, {**spec, "station_gain": False}), export.plan(svc.store, {**spec, "station_gain": True})
+    assert len(mine) > 1 and (off["links"], off["links_computed"], on["links"], on["links_computed"]) == (1, 1, 1, len(mine)) and export.plan(svc.store, spec)["links_computed"] == 1
+    assert export.plan(svc.store, {**spec, "layout": "dataset", "episode_ms": 10})["station_gain"] is True
+    long = {**spec, "t1_ms": 7999}
+    a, b = (export.plan(svc.store, {**long, "station_gain": g}) for g in (False, True))
+    assert b["known"] == a["known"] and b["seconds"] > 1.5 * a["seconds"] and export._key(run, spec) == export._key(run, {**spec, "station_gain": True})
+    assert export._key(run, {**spec, "diffuse": "full"}) == export._key(run, {**spec, "diffuse": "full", "station_gain": False}) != export._key(run, {**spec, "diffuse": "full", "layout": "dataset"})
+    job = export.start(svc.store, {**spec, "station_gain": True}, tmp_path)
+    while job.status == "running":
+        time.sleep(0.05)
+    assert job.status == "done" and job.total == 10 * len(mine), job.error
+    gain, H, about = np.load(job.out / "station_gain.npy"), np.load(job.out / f"H_link{one['id']}.npy"), export._record(job.out)
+    assert gain.shape == (10, 1, len(run.stations)) and np.allclose(gain[:, 0, about["station_gain"]["stations"].index(one["station"])], (np.abs(H) ** 2).mean((1, 2, 3)), rtol=1e-4)
+    assert export._computed(run, about) == len(mine) and export._computed(run, {**about, "station_gain": None}) == 1
+
+
 def test_the_end_of_an_export_is_written_only_by_who_holds_it(svc, exports):
     done, taken = exports("x_done", "done"), exports("x_taken", "running")
     assert export._close(done, status="stopped") == "done" and export._record(done)["status"] == "done"

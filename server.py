@@ -3,7 +3,7 @@
 Usage:  python -s server.py [--projects-root <folder>] [--project <folder> ...] [--port 8765] [--cache-gb 6] [--no-warmup]
 A project is a folder holding a .rtviewer manifest (docs/PROJECT_FORMAT.md). --projects-root opens every project inside a
 folder, also those that arrive while the viewer runs (reload the page). Without either option the viewer reopens the
-projects of the last session (~/.rtviewer/recent.json).
+projects of the last session (~/.rtviewer/recent.json), unless others can reach it: then it shows only what is named.
 Then open http://localhost:8765/.  API: docs/API.md.
 
 Requests are accepted from the page itself only: the Host header must name this server (a loopback name when it
@@ -54,12 +54,12 @@ REFUSALS = 16                     # told so at the same time; beyond that a conn
 WORKERS = 8                       # of the requests, how many may compute, load data or run the engine's tools at the same time
 TURN_S = 60                       # how long a request waits for one of these places
 COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
-          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/more", "/api/new/drop", "/api/new/save", "/api/new/brief"}
+          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/more", "/api/new/drop", "/api/new/save", "/api/new/brief", "/api/sim/doctor"}
 # What changes files, takes a GPU for work of its own, runs code or reaches another computer: only for someone at this computer, or with the
 # access key.
 WRITES = {"/api/new/save", "/api/new/more", "/api/new/drop", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
           "/api/export/discard", "/api/projects/open", "/api/projects/close", "/api/sim/cards", "/api/sim/start", "/api/sim/prepare", "/api/sim/task", "/api/sim/cancel",
-          "/api/sim/pause", "/api/sim/resume", "/api/sim/stop", "/api/sim/fetch", "/api/sim/keep"}
+          "/api/sim/pause", "/api/sim/resume", "/api/sim/stop", "/api/sim/fetch", "/api/sim/keep", "/api/sim/doctor"}      # the doctor reads every file of a project
 READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 mimetypes.add_type("text/javascript", ".js")
@@ -364,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
                                "environment": projects.environment()})
         if u.path == "/api/projects":
             prs, _ = self.store.snapshot()
-            return self._json({"open": [p.summary() for p in prs], "recent": projects.recent(),
+            return self._json({"open": [p.summary() for p in prs], "recent": projects.recent() if self._may_open() else [],
                                "can_open": self._may_open()})
         if u.path == "/api/track/mesh":                      # one part of a body (scene/agents/<part>.ply)
             run = track.service(self.store).run(self._need(q, "run"))
@@ -400,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._new_get(u.path.removeprefix("/api/new/"), q)
         if u.path == "/api/sim/runs":                        # the runs of every computer in use, as they were heard of last
             import runs
-            return self._json(runs.listing(self.store, self._trusted()))
+            return self._json(runs.listing(self.store, self._trusted(), self._may_open()))
         if u.path == "/api/sim/task":
             import runs
             return self._json(runs.task(self._need(q, "id")).told())
@@ -455,7 +455,7 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, "not found")
 
     def _sim_post(self, what: str, b: dict):
-        """Runs: start, steer and fetch them. Everything but a look at the doctor is among WRITES."""
+        """Runs: start, steer and fetch them, and ask the doctor about one. All of it is among WRITES."""
         import computers
         import newrun
         import runs
@@ -487,18 +487,19 @@ class Handler(BaseHTTPRequestHandler):
         """From another computer, a page may name no folder of this one that the viewer does not open anyway (--allow-remote-projects lifts it)."""
         import runs
         if c.here and not self._may_open() and c not in runs.here(self.store):
-            raise HttpError(403, "from another computer, runs are started and seen only in the folders that this viewer opens (start it with --allow-remote-projects for others)")
+            raise HttpError(403, "from another computer, runs are started and seen only in the folders that this viewer opens with --projects-root (start it with --allow-remote-projects for others)")
         if not c.here and not self._trusted():
             raise HttpError(403, READ_ONLY)
 
     def _options(self) -> dict:
-        """What a new simulation can choose from. Names of computers are for those who may use them."""
+        """What a new simulation can choose from. Names of computers, folders and jobs are for those who may use them."""
         import computers
         import newrun
         import trial
         out, why = newrun.options(self.store), self._trial_problem()
         if not self._trusted():
-            out["servers"] = {**out["servers"], "last": {"alias": "", "projects": computers.PROJECTS, "remote": ""}, "names": []}
+            out["servers"] = {**out["servers"], "last": {"alias": "", "projects": computers.PROJECTS, "remote": ""}, "names": [], "here": "", "fetched_to": ""}
+            out["names"] = []
         return {**out, "trial": {"problem": why, **({} if why else trial.where())}}
 
     def _trusted(self) -> bool:
@@ -731,13 +732,15 @@ def main():
         ap.error(f"others can reach {a.host}: give --key-file with an access key, or --read-only to let everyone look at the runs")
     if a.read_only and (is_loopback(a.host) or a.allow_remote_projects):
         ap.error("--read-only is for a --host that others reach, and without --allow-remote-projects")
+    if not is_loopback(a.host) and not (a.project or a.projects_root or a.allow_remote_projects):
+        ap.error(f"others can reach {a.host}: say what they are to see, with --projects-root or --project")
     key = Path(a.key_file).read_text().strip() if a.key_file else None
     if key is not None and (len(key) < 16 or not key.isalnum()):
         ap.error("the access key must be at least 16 letters and digits")
     store = engine.Store((), a.cache_gb)
     store.roots = [Path(r).resolve() for r in a.projects_root]
     opened = [p.path for p in store.open_roots()]
-    folders = a.project or ([] if a.projects_root else projects.recent())
+    folders = a.project or ([] if a.projects_root or not is_loopback(a.host) else projects.recent())      # others see only what is named
     for f in folders:
         try:
             pr = store.open_project(f)

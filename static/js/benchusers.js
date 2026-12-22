@@ -13,7 +13,7 @@ import { S } from './state.js';
 
 const DEVICE_M = 1.5, MPS = 1 / 3.6;                                       // a device above its floor, as the engine has it without a body; km/h in m/s
 // How somebody new is to be: whether a person walks, which car, how fast and where to. They stay for the next one.
-const next = { walks: false, heading: 0, walk_kmh: 3, car: null, drive_kmh: 20, course: 90 };
+const next = { walks: false, heading: 0, walk_kmh: 3, car: null, drive_kmh: null, course: 90 };
 let naming = '', making = false, said = '', glassOn = false, drop = { count: 40, indoor: 80, seed: 0, last: '' };
 
 export const users = {
@@ -111,18 +111,20 @@ const line = (name, text, look, drop, fresh = false) => h('div', { class: 'us-ro
 function newPeople(d) {
   const cars = B.options.cars || [], w = d.world; if (!w.id) return [];
   next.car ??= (cars[0] || {}).id;
-  const chosen = cars.find(c => c.id === next.car), text = b => b.building ? `${wherePoint(b)}, ${b.speed_mps ? `walks ${fmt(b.speed_mps * 3.6, 0)} km/h` : 'stands'}` : `${carWords(b.asset_id)}, ${fmt(b.speed_mps * 3.6, 0)} km/h, from ${fmt(b.at[0], 0)}, ${fmt(b.at[1], 0)}`;
+  const chosen = cars.find(c => c.id === next.car), usual = chosen && chosen.speed_limit_kmh, most = chosen && chosen.max_speed_limit_kmh; if (chosen) next.drive_kmh = Math.min(next.drive_kmh ?? usual, most);
+  const text = b => b.building ? `${wherePoint(b)}, ${b.speed_mps ? `walks ${fmt(b.speed_mps * 3.6, 0)} km/h` : 'stands'}` : `${carWords(b.asset_id)}, ${fmt(b.speed_mps * 3.6, 0)} km/h, from ${fmt(b.at[0], 0)}, ${fmt(b.at[1], 0)}`;
   const taken = n => B.options.worlds.some(x => x.id === n); let k = 2; while (taken(`${w.id}_${k}`)) k++;
   const name = h('input', { class: 'input sm us-name', value: naming || `${w.id}_${k}`, onchange: e => { naming = e.target.value.trim(); } });
   const go = h('button', { class: 'btn-text', disabled: making || !!S.readOnly, onclick: () => makeWorld(d, name.value.trim()) }, making ? 'Making it…' : 'Make this world');
   return [h('div', { class: 'label fd-group' }, 'More users'), note(`Whoever is added comes into a world of its own, with everything that ${w.id} has. A person inside is placed on the plan of a building, a car here.`),
-    ...(cars.length ? [row('In a car', selectEl(cars.map(c => [c.id, carLabel(c)]), next.car, v => { next.car = v; redraw(); }), numInput(next.drive_kmh, { min: 0, max: 130, onChange: v => { next.drive_kmh = v; } }), mini('km/h')),
-      row('Direction', numInput(next.course, { min: -180, max: 360, onChange: v => { next.course = v; } }), mini('°, 90 is north'), button('Place it on the map', () => startAdding('car'))), note(carSays(chosen))] : []),
+    ...(cars.length ? [row('In a car', selectEl(cars.map(c => [c.id, carLabel(c)]), next.car, v => { next.car = v; redraw(); }), numInput(next.drive_kmh, { min: 0, max: most, onChange: v => { next.drive_kmh = v; redraw(); } }), mini(`km/h, up to ${fmt(most, 0)}`)),
+      row('Direction', numInput(next.course, { min: -180, max: 360, onChange: v => { next.course = v; } }), mini('°, 90 is north'), button('Place it on the map', () => startAdding('car'))), note(carSays(chosen), next.drive_kmh > usual ? ` Cars of a world drive at most ${fmt(usual, 0)} km/h, and this one gets a limit of its own. The recommended settings were tried up to that speed. For a faster car, launch rays every 5 ms or more often (step 6).` : '')] : []),
     d.more.length ? h('div', { class: 'us-list' }, ...d.more.map((b, i) => line('+', text(b), b.building && (() => openHouse(b.building, b.floor, true)), act(() => { d.more.splice(i, 1); said = ''; }), true))) : null,
     d.more.length ? row('New world', name, go) : null, glassOn && d.has('refraction') ? note('Transmission through glass was switched on (step 4), because waves reach a user in a car through its windows.') : null, said ? h('div', { class: 'note warn' }, said) : null];
 }
 export function placeCar(p) {
-  B.draft.more.push({ class: 'car', asset_id: next.car, carries_ue: true, at: [+p[0].toFixed(1), +p[1].toFixed(1)], heading_deg: next.course, speed_mps: next.drive_kmh * MPS });
+  const usual = B.options.cars.find(c => c.id === next.car).speed_limit_kmh;
+  B.draft.more.push({ class: 'car', asset_id: next.car, carries_ue: true, at: [+p[0].toFixed(1), +p[1].toFixed(1)], heading_deg: next.course, speed_mps: next.drive_kmh * MPS, ...(next.drive_kmh > usual ? { speed_limit_kmh: next.drive_kmh } : {}) });
   said = ''; changed(); redraw();
 }
 // The engine makes the world. It then takes the place of the old one, with the same time, the users that were chosen and all new ones.

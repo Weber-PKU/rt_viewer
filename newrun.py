@@ -25,7 +25,13 @@ _FOLDERS: set[Path] = set()                             # mesh folders of valid 
 
 
 def options(store) -> dict:
-    """What the site offers, every field a job can hold, and where it can run (for the commands)."""
+    """What the site offers, every field a job can hold, and where it can run (for the commands). Without a site: only `problem`, which says so, and
+    `servers`, for runs can be followed and fetched all the same."""
+    try:
+        tools.site()
+    except engine.DataError as e:
+        reader.load()
+        return {"problem": str(e), "servers": _servers(store)}
     out = json.loads(tools.ask("options"))
     return {**out, "servers": _servers(store), "meshes": _meshes(out.get("scene_folder"))}
 
@@ -199,8 +205,8 @@ def _ssh_names() -> list[str]:
 
 
 def fetched_to() -> Path:
-    """Where fetch_project.sh puts a project (its own rule)."""
-    return Path(os.environ.get("RT_PROJECTS") or tools.site().parent / "rt_projects")
+    """Where fetch_project.sh puts a project (its own rule). Without a site: beside the viewer, where a site would be."""
+    return Path(os.environ.get("RT_PROJECTS") or (tools.site(required=False) or tools.HERE).parent / "rt_projects")
 
 
 def saved_job(rel) -> str:

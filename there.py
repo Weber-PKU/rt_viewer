@@ -3,7 +3,7 @@
 computers.py sends this file over ssh, and the server's own Python 3 runs it from there; nothing else is needed or left behind.
 `ask` comes with it as JSON, so that no name and no path ever becomes part of a shell line:
 
-    remote, site    the folder below the home that holds engine and site, and the name of the site's folder
+    remote, site    the folder below the home that holds engine and site, and the name of the site's folder; "" if the viewer has no site
     file            {path, text}: a job file, by its place in the site; or null
     commands        [{words, folder}]: words for `sim`; if a folder is named and is not there, the command is left out (answer null)
 
@@ -27,7 +27,7 @@ def main(ask):
     base = os.path.join(os.path.expanduser("~"), ask["remote"])
     engine, site = os.path.join(base, "sionna-rt-weber"), os.path.join(base, ask["site"])
     number = re.search(r"^INTERFACE = (\d+)", read(engine, "src/sionna/rt/sim/data/exportspec.py") or "", re.M)
-    out = {"engine": read(engine, "CODE_VERSION"), "site": read(site, "SITE_VERSION"), "interface": int(number[1]) if number else None, "answers": []}
+    out = {"engine": read(engine, "CODE_VERSION"), "site": read(site, "SITE_VERSION") if ask["site"] else None, "interface": int(number[1]) if number else None, "answers": []}
     if ask.get("file"):
         path = os.path.join(site, ask["file"]["path"])
         os.makedirs(os.path.dirname(path), exist_ok=True)

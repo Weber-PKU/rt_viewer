@@ -15,7 +15,8 @@ export const isInside = (boxes, x, y) => boxes.some(b => within(b, x, y));
 export const buildingAt = (buildings, x, y) => buildings.find(b => isInside(b.boxes, x, y)) || null;
 
 // The outer walls of boxes that touch or overlap, as seen from above: [[xa, ya, xb, yb], ...]. A side, or a part of one, that has another box
-// half a metre beyond it is not a wall: the engine counts such boxes as one room (House.outer_walls there).
+// half a metre beyond it is not a wall: the engine counts such boxes as one room. For a floor, give the parts that have it (wingsOn): what looks out
+// over the roof of a lower part is an outer wall there (House.outer_walls there).
 export function outerWalls(boxes) {
   const out = [];
   for (const b of boxes) for (const [axis, side] of [[0, 0], [0, 1], [2, 2], [2, 3]]) {
@@ -29,15 +30,15 @@ export function outerWalls(boxes) {
   }
   return out;
 }
-// How far a place inside is from the nearest outer wall of the building, in metres. This is the depth by which the engine weakens the paths of a
-// user, so all parts of the building count, whether they have the user's floor or not.
-export function depthOf(boxes, x, y) {
-  return Math.min(...outerWalls(boxes).map(([xa, ya, xb, yb]) => Math.hypot(x - Math.max(xa, Math.min(xb, x)), y - Math.max(ya, Math.min(yb, y)))));
+// How far a place on a floor is from the nearest outer wall of that floor, in metres: the depth by which the engine weakens the paths of a user
+// (House.depth there).
+export function depthOf(b, floor, x, y) {
+  return Math.min(...outerWalls(wingsOn(b, floor)).map(([xa, ya, xb, yb]) => Math.hypot(x - Math.max(xa, Math.min(xb, x)), y - Math.max(ya, Math.min(yb, y)))));
 }
 
 // "3rd floor of North / teaching, 6 m behind the wall, high-loss walls"; without a place the depth is left out, and without a kind the walls.
 export function placeWords(b, floor, at = null) {
-  const depth = at && isInside(wingsOn(b, floor), at[0], at[1]) ? depthOf(b.boxes, at[0], at[1]) : null;
+  const depth = at && isInside(wingsOn(b, floor), at[0], at[1]) ? depthOf(b, floor, at[0], at[1]) : null;
   return [`${nth(floor)} of ${b.name}`, depth === null ? '' : `${depth < 1 ? 'less than 1' : Math.round(depth)} m behind the wall`, b.walls ? `${kindName(b.walls).replace(' ', '-')} walls` : ''].filter(Boolean).join(', ');
 }
 export const ROOMS = 'Rooms are not modelled. The paths come from the street as if the building were not there, and are weakened by the wall and by how deep inside the user is.';

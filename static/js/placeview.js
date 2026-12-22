@@ -8,7 +8,7 @@ import { S } from './state.js';
 import { stepsOf, follow } from './taskview.js';
 
 const KEY = 'rtv.runs_on', EVERY_MS = 4000, SOON_MS = 500;
-let on = null, bringing = null;                                                // on: {here, alias, remote, cards: [0], projects: {server, here}}; bringing: engine and site on their way to a server
+let on = null, bringing = null;                                                // on: {here, alias, remote, cards: [0], projects: {server, here}}; bringing: {id, to} of the task that takes engine and site to a server
 
 export function place() {
   if (!on) {
@@ -59,10 +59,12 @@ function content(r, again) {
   return [r.error ? h('div', { class: 'note warn' }, r.error) : null, ...(rows.length ? rows : [r.error || !r.cards ? null : h('div', { class: 'note warn' }, 'It has no NVIDIA graphics card, or no driver for one.')]), rows.length ? null : byNumber(again)];
 }
 function bring() {
-  const b = h('button', { class: 'btn-text' }, 'Copy engine and site'), steps = h('div', {});
+  const b = h('button', { class: 'btn-text' }, 'Copy engine and site'), steps = h('div', {}), to = JSON.stringify(computer());
+  let over = false; whileOpen(() => { over = true; });
   const show = t => { steps.replaceChildren(...stepsOf(t)); b.disabled = t.state === 'running'; if (t.state !== 'running') bringing = null; };
-  b.onclick = async () => { b.disabled = true; try { bringing = await B.ctx.postJson('/api/sim/prepare', { computer: computer() }); follow(bringing.id, show); } catch (e) { steps.replaceChildren(h('div', { class: 'note warn' }, e.message)); b.disabled = false; } };
-  if (bringing) { b.disabled = true; follow(bringing.id, show); }
+  const look = () => { b.disabled = true; follow(bringing.id, show, () => !over && steps.isConnected); };                       // these rows are also made anew while the step stays open
+  b.onclick = async () => { b.disabled = true; try { bringing = { id: (await B.ctx.postJson('/api/sim/prepare', { computer: computer() })).id, to }; if (!over) look(); } catch (e) { steps.replaceChildren(h('div', { class: 'note warn' }, e.message)); b.disabled = false; } };
+  if (bringing && bringing.to === to) look();
   return h('div', {}, b, steps);
 }
 const gb = b => (b / 1e9).toFixed(1);

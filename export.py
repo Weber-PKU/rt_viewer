@@ -103,9 +103,12 @@ _TIMES_LOCK = threading.Lock()
 def _key(run, spec: dict) -> str:
     """Requests with one speed: the time range, step and layout do not matter, nor do the links while each costs its own
     time (with the full diffuse pass the links of a station share the cost)."""
-    r = {k: v for k, v in _request(spec).items() if k not in ("t0_ms", "t1_ms", "step_ms", "layout", "episode_ms", "split", "user_ports")}
+    r = {k: v for k, v in _request(spec).items() if k not in ("t0_ms", "t1_ms", "step_ms", "layout", "episode_ms", "split", "user_ports", "station_gain")}
     if r.get("diffuse") != "full":
         r.pop("links", None)
+    else:                                                     # the links that are computed only for the power of every station share it too
+        gain = spec.get("station_gain")
+        r["station_gain"] = spec.get("layout") == "dataset" if gain is None else gain
     return json.dumps([run.uid, r], sort_keys=True)
 
 
@@ -136,15 +139,15 @@ def _cost(run, p, spec: dict) -> dict:
     """seconds and bytes_paths of an export, and `known`: "test" (this request was tried), "earlier" (exports of the same kind
     on this computer) or "typical"."""
     s = p.summary()
-    n, kind, t = s["links"] * s["ticks"], _kind(p), _TESTS.get(_key(run, spec))
-    if t and t["status"] == "done":
+    n, written, kind, t = s["links_computed"] * s["ticks"], s["links"] * s["ticks"], _kind(p), dict(_TESTS.get(_key(run, spec)) or {})      # with station_gain more links are computed than written; the trial as it is now, for it may end while this is worked out
+    if t.get("status") == "done":
         r = t["result"]
         per = r["link_tick_s"]
         mean = sum(per.values()) / len(per)
-        loop = sum(per.get(l["station"], mean) for l in p.links) * s["ticks"]
+        loop = sum(per.get(l["station"], mean) for l in [*p.links, *p.others]) * s["ticks"]
         blocks = (p.ticks[-1] - run.t0) // run.block_ms - (p.ticks[0] - run.t0) // run.block_ms + 1 if run.moving else 1
-        return {"seconds": round(r["load_s"] + loop + r["decode_s"] * blocks * s["links"]), "known": "test",
-                "bytes_paths": int(r["path_bytes"] * n) if p.paths and r["path_bytes"] else 0, "sample": r["sample"], "test": "done"}
+        return {"seconds": round(r["load_s"] + loop + r["decode_s"] * blocks * s["links_computed"]), "known": "test",
+                "bytes_paths": int(r["path_bytes"] * written) if p.paths and r["path_bytes"] else 0, "sample": r["sample"], "test": "done"}
     scale = lambda k: 0.004 + 6e-5 * k                      # reading the paths, and the sum over the ports
     rows = [r for r in _experience() if r["diffuse"] == kind["diffuse"] and r["paths"] == kind["paths"]][-5:]
     med = lambda x: sorted(x)[len(x) // 2]
@@ -156,8 +159,8 @@ def _cost(run, p, spec: dict) -> dict:
         rate *= 1 if kind["diffuse"] == "full" else scale(kind["ports"]) / scale(128)
     sizes = [r["path_bytes"] for r in rows if r.get("path_bytes")]
     return {"seconds": round(load + rate * n), "known": "earlier" if rows else "typical", "experience": len(rows),
-            "bytes_paths": int((med(sizes) if sizes else TABLE_BYTES[kind["diffuse"]]) * n) if p.paths else 0,
-            "test": t["status"] if t else None, "test_error": t.get("error") if t else None}
+            "bytes_paths": int((med(sizes) if sizes else TABLE_BYTES[kind["diffuse"]]) * written) if p.paths else 0,
+            "test": t.get("status"), "test_error": t.get("error")}
 
 
 def measure(store, spec: dict) -> dict:
@@ -255,7 +258,7 @@ def start(store, spec: dict, project_dir: Path) -> Job:
         while out.exists():
             out, k = root / f"{base}-{k}", k + 1
         out.mkdir()
-        job = Job(out, info["links"] * info["ticks"])
+        job = Job(out, info["links_computed"] * info["ticks"])
         (out / "request.json").write_text(json.dumps(_request(spec), indent=1))
         return _launch(job, run, p)
 
@@ -327,7 +330,7 @@ def resume(store, run_id: str, jid: str) -> dict:
     with _alone(out.parent):
         if (now := _state(out)) not in UNFINISHED:
             raise engine.BadRequest("this export is running" if now == "running" else "this export cannot be continued")
-        return _launch(Job(out, info["links"] * info["ticks"]), run, p).summary()
+        return _launch(Job(out, info["links_computed"] * info["ticks"]), run, p).summary()
 
 
 def discard(store, run_id: str, jid: str) -> dict:
@@ -447,6 +450,12 @@ def _size(f: Path) -> int:
         return 0
 
 
+def _computed(run, record: dict) -> int:
+    """How many links an export computes: those that it writes and, for the power of every station, all others of their users."""
+    users = {l["ue"] for l in record["links"]} if record.get("station_gain") else set()
+    return len({l["id"] for l in record["links"]} | {l["id"] for l in run.links if l["ue"] in users})
+
+
 def listing(store, run_id: str) -> list:
     """The exports of the run's project, newest first: export.json of each folder, with the state of running ones."""
     run = store.run(run_id)
@@ -464,10 +473,10 @@ def listing(store, run_id: str) -> list:
                 "ticks": ticks.get("count") if ticks else len(r.get("ticks_ms") or []) or None,
                 "start_ms": ticks.get("start_ms"), "stop_ms": ticks.get("stop_ms"),
                 "diffuse": r.get("diffuse"), "layout": r.get("layout"), "shape": r.get("shape"),
-                "bytes": sum(_size(f) for f in d.iterdir()), "seconds": r.get("seconds")}
+                "station_gain": bool(r.get("station_gain")), "bytes": sum(_size(f) for f in d.iterdir()), "seconds": r.get("seconds")}
         try:                                                  # how far an unfinished one got
             st = json.loads((d / "state.json").read_text())
-            item.update(done=st["done"], total=item["ticks"] * item["links"])
+            item.update(done=st["done"], total=item["ticks"] * _computed(run, r))
         except (OSError, ValueError, KeyError, TypeError):
             pass
         item["resumable"] = item["status"] in UNFINISHED and (d / "request.json").exists()

@@ -30,7 +30,7 @@ function newForm() {
   const id = C.getLink(), now = T ? solvedMs(Math.max(T.start_ms, Math.min(C.getTick(), T.stop_ms - 999)), T.step_ms) : 0;
   return { name: det.summary.name, links: new Set(det.links.some(l => l.id === id) ? [id] : [det.links[0].id]), t0: now, t1: T ? Math.min(now + 999, T.stop_ms) : 0, step: T ? exportStep(T.step_ms) : 1,
     channels: true, paths: false, freq: 'rbg', prbs: sy.num_prb, scs: sy.scs_hz / 1e3, rbg: sy.rbg_size, diffuse: T ? 'none' : 'full', filters: 'all', facing: 'run', turned: 'run', earlier: null,
-    layout: 'links', episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute',
+    layout: 'links', gain: null, episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute',
     rows: 4, cols: 8, vs: p.vertical_spacing ?? 0.5, hs: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', bsPol: T || diffusePol() === 'cross' ? 'cross' : p.polarization, uePol: 'cross', uePattern: (sy.ue || {}).pattern || 'iso' };
 }
 
@@ -45,10 +45,12 @@ function pageFilters() {
 const filterText = f => [f.classes.length < CLASSES.length ? 'only ' + f.classes.map(c => CLASS_NAME[c].toLowerCase()).join(', ') : '',
   f.depths ? `${f.depths.join(', ')} interactions` : '', (f.materials_off || []).length ? `without ${f.materials_off.join(', ')}` : ''].filter(Boolean).join('; ');
 
+// Whether the power of every station is written too. Until somebody chooses, as the engine has it: with a training dataset. It is taken from channels.
+const gainOn = () => X.channels && (X.gain ?? X.layout === 'dataset');
 function request() {
   const st = C.getSettings() || {}, e = X.earlier || {}, tr = det.track, from = (how, page, old) => how === 'explore' ? page ?? null : how === 'earlier' ? old ?? null : null;
   const f = X.filters === 'explore' ? pageFilters() : X.filters === 'earlier' ? e.filters : null;
-  return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse,
+  return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse, station_gain: gainOn(),
     ...(f ? { filters: f } : {}),
     settings: { bs: { num_rows: X.rows, num_cols: X.cols, vertical_spacing: X.vs, horizontal_spacing: X.hs, pattern: X.pattern, polarization: X.bsPol, orientation_deg: from(X.facing, (st.bs || {}).orientation_deg, e.facing) },
       ue: { pattern: X.uePattern, polarization: X.uePol, orientation_deg: from(X.turned, (st.ue || {}).orientation_deg, e.turned) }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
@@ -97,6 +99,11 @@ const check = (key, text, tip) => {
   i.onchange = () => { X[key] = i.checked; changed(); };
   return h('label', { class: 'xp-check', title: tip || null }, i, text);
 };
+// The tick follows the kind of files until it is touched.
+function gainCheck() {
+  const i = el.gain = h('input', { type: 'checkbox', class: 'xp-gain' }); i.onchange = () => { X.gain = i.checked; changed(); };
+  return h('label', { class: 'xp-check', title: 'For the interference of a user: the power it receives from the stations that serve others (station_gain)' }, i, 'Power from every station');
+}
 const mini = t => h('span', { class: 'mini' }, t);
 const row = (label, ...els) => h('div', { class: 'xp-row' }, h('span', { class: 'xp-l' }, label), h('div', { class: 'xp-c' }, ...els));
 const link = (text, fn, tip) => h('button', { class: 'btn-text sm', onclick: fn, title: tip || null }, text);
@@ -146,7 +153,7 @@ function build() {
         tr ? row('Content', check('channels', 'Channel H'), check('paths', 'Path tables', 'Every path of every tick: coefficient, delay, Doppler, directions, interactions')) : '',
         row('Diffuse', pills(tr ? [['none', 'none'], ['preview', 'preview'], ['full', 'full']] : [['none', 'none'], ['full', 'as traced']], 'diffuse')), facts('fDiffuse'),
         pathsFrom ? row('Paths', pathsFrom) : '', chosenText('filters', f, e.filters, filterText) ? h('div', { class: 'xp-note' }, chosenText('filters', f, e.filters, filterText)) : '',
-        tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'))),
+        tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'), row('Interference', gainCheck()), facts('fGain'))),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Frequency')), h('div', { class: 'card-body' },
       row('Points', pills([['rbg', 'per RBG'], ['prb', 'per PRB']], 'freq')),
       row('Grid', num('prbs', 1, 275), mini('PRB ×'), pick('scs', [[15, '15 kHz'], [30, '30 kHz'], [60, '60 kHz'], [120, '120 kHz']]), mini(', RBG'), num('rbg', 1, 32, 44)), facts('fFreq'),
@@ -255,7 +262,7 @@ let seq = 0;
 const changed = debounce(() => ask(true), 150);
 async function ask(retry) {
   if (!on) return;
-  el.ds.hidden = X.layout !== 'dataset'; el.fDiffuse.textContent = det.track ? DIFFUSE[X.diffuse] : '';
+  el.ds.hidden = X.layout !== 'dataset'; el.gain.checked = gainOn(); el.gain.disabled = !X.channels; el.fDiffuse.textContent = det.track ? DIFFUSE[X.diffuse] : '';
   const n = ++seq, spec = request();
   let p; try { p = await C.postJson('/api/export/plan', { spec }); } catch (e) { p = { problem: e.message }; }
   if (!on || n !== seq) return;
@@ -278,6 +285,8 @@ function show(p) {
     p.bytes_paths && p.bytes_H ? ` H ${size(p.bytes_H)}, path tables about ${size(p.bytes_paths)}.` : '', ` ${size(p.free_bytes)} free.`,
     det.track && p.test !== 'done' && p.test !== 'running' && !p.blocked && !S.readOnly ? link('Try now', trial, p.diffuse === 'full' ? 'Takes about a minute on the GPU' : 'Takes a few seconds') : '');
   el.fShape.textContent = p.channels ? `H [${p.shape.map((s, i) => `${fmtInt(s)} ${p.axes[i]}`).join(', ')}], complex64${p.layout === 'links' ? ', one array per link' : '; an episode is one station. Physical path gain: no noise or interference folded in'}.` : 'Path tables only.';
+  const more = p.links_computed - p.links;
+  el.fGain.textContent = !X.channels ? 'It is taken from the channels, so it needs Channel H.' : !p.station_gain ? '' : `Also writes how strongly each chosen user receives each of the ${det.stations.length} stations, as the mean of |H|²${det.track ? p.layout === 'dataset' ? ' over an episode' : ' at every tick' : ''}. ${more ? `For this ${fmtInt(more)} more link${more > 1 ? 's are' : ' is'} computed than written, which takes about ${fmt(p.links_computed / p.links, 1)} times as long.` : 'All links of these users are exported anyway, so it takes no longer.'}`;
   el.fFreq.replaceChildren(facts([['Carrier', `${hz(f.carrier_hz)}, λ ${(f.wavelength_m * 100).toFixed(2)} cm`], ['Bandwidth', `${hz(f.bandwidth_hz)} (${f.num_prb} PRB of ${hz(f.prb_hz)})`],
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
     ['RBGs', `${f.rbgs} of ${hz(f.rbg_hz)}${f.last_rbg_hz !== f.rbg_hz ? `, the last ${hz(f.last_rbg_hz)}` : ''}`]]));
@@ -320,7 +329,7 @@ const act = (what, x) => C.postJson(`/api/export/${what}`, { run: det.summary.id
 function item(x) {
   const run = x.status === 'running', may = !S.readOnly, part = x.total ? (x.done || 0) / x.total : 0;
   const facts_ = [x.links ? `${x.links} links` : '', x.ticks > 1 ? `${fmtInt(x.ticks)} ticks` + (x.start_ms !== null && x.start_ms !== undefined ? ` (${x.start_ms}–${x.stop_ms} ms)` : '') : '',
-    x.diffuse && x.diffuse !== 'none' ? `diffuse ${x.diffuse}` : '', x.layout === 'dataset' ? 'dataset' : '', size(x.bytes), !run && x.seconds ? span(x.seconds) : ''].filter(Boolean).join(' · ');
+    x.diffuse && x.diffuse !== 'none' ? `diffuse ${x.diffuse}` : '', x.layout === 'dataset' ? 'dataset' : '', x.station_gain ? 'power from every station' : '', size(x.bytes), !run && x.seconds ? span(x.seconds) : ''].filter(Boolean).join(' · ');
   const drop = link('Discard', e => {                          // asks once more in place, no dialog
     const b = e.target; if (b.classList.contains('asking')) { b.classList.remove('asking'); act('discard', x); return; }
     b.classList.add('asking'); b.textContent = 'Delete its files?'; setTimeout(() => { if (b.classList.contains('asking')) { b.classList.remove('asking'); b.textContent = 'Discard'; } }, 4000);
@@ -337,7 +346,7 @@ function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};
   const old = { filters: q.filters || null, facing: b.orientation_deg || null, turned: u.orientation_deg || null };
   Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', uePattern: u.pattern ?? (sy.ue || {}).pattern ?? 'iso', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
-    channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links',
+    channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links', gain: q.station_gain ?? null,
     episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', rows: b.num_rows ?? sy.panel.num_rows, cols: b.num_cols ?? sy.panel.num_cols,
     vs: b.vertical_spacing ?? d.vs, hs: b.horizontal_spacing ?? d.hs, pattern: b.pattern ?? d.pattern, bsPol: b.polarization ?? sy.panel.polarization, uePol: u.polarization ?? sy.ue.polarization });
   FORMS.set(det.summary.id, d); X = d; build(); drawLinks(); poll();

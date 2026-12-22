@@ -313,13 +313,32 @@ def test_without_a_key_others_may_only_look(srv, started, monkeypatch):
 
 @pytest.mark.parametrize("given,said", [
     (["--host", "0.0.0.0"], "--key-file"), (["--host", "", "--port", "1"], "--key-file"), (["--read-only"], "others reach"),
-    (["--host", "0.0.0.0", "--read-only", "--allow-remote-projects"], "without --allow-remote-projects"), (["--host", "0.0.0.0", "--read-only", "--key-file", "k"], "not allowed with")])
+    (["--host", "0.0.0.0", "--read-only", "--allow-remote-projects"], "without --allow-remote-projects"), (["--host", "0.0.0.0", "--read-only", "--key-file", "k"], "not allowed with"),
+    (["--host", "0.0.0.0", "--read-only"], "--projects-root or --project"), (["--host", "0.0.0.0", "--key-file", "k"], "--projects-root or --project")])
 def test_an_open_address_needs_a_key_or_a_word(monkeypatch, capsys, given, said):
     monkeypatch.setattr(sys, "argv", ["server.py", *given])
     monkeypatch.setattr(server, "make_server", lambda *a: pytest.fail("it would listen"))
     with pytest.raises(SystemExit) as e:
         server.main()
     assert e.value.code == 2 and said in capsys.readouterr().err
+
+
+def test_the_projects_of_the_last_session_are_not_opened_for_others(monkeypatch, tmp_path):
+    """Also where its page may open any: it begins empty."""
+    seen = []
+    (tmp_path / "key").write_text("k" * 20)
+    monkeypatch.setattr(P, "recent", lambda: [str(PROJECT)])
+    monkeypatch.setattr(P, "remember_all", lambda folders: None)
+
+    def make(store, *a):
+        seen.append(len(store.projects))
+        raise OSError("no")
+    monkeypatch.setattr(server, "make_server", make)
+    for given in ([], ["--host", "0.0.0.0", "--allow-remote-projects", "--key-file", str(tmp_path / "key")]):
+        monkeypatch.setattr(sys, "argv", ["server.py", *given])
+        with pytest.raises(SystemExit):
+            server.main()
+    assert seen == [1, 0]
 
 
 # ------------------------------------------------------------------------------------------- slow and many requests

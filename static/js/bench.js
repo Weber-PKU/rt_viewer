@@ -17,6 +17,7 @@ import { cancelTrial } from './trialview.js';
 import { clickMap, opened as openHouse, pickUser, placeCar, streetClick } from './benchusers.js';
 import { insideButton } from './inside.js';
 import { place as chosenPlace } from './placeview.js';
+import { runsBody } from './runsview.js';
 
 export const hours = s => s >= 5400 ? `${fmt(s / 3600, 1)} h` : s >= 90 ? `${Math.round(s / 60)} min` : `${Math.max(1, Math.round(s))} s`;
 export const size = b => b >= 2 ** 30 ? `${fmt(b / 2 ** 30, 1)} GB` : `${Math.max(1, Math.round(b / 2 ** 20))} MB`;
@@ -37,9 +38,16 @@ export async function showBench(page) {
     return;
   }
   if (me !== opened) return;
+  if (B.options.problem) return showRunsOnly(page);
   B.draft ??= Draft.restore(B.options) || newDraft('tracked');
   if (!ui) build(page);
   ui.inside.classList.toggle('on', S.view.inside); openStep(B.step); loadWorld(); changed();
+}
+// Without a site there is no job to prepare, but runs on servers can still be followed, steered and fetched.
+function showRunsOnly(page) {
+  closeStep(); ui = null;
+  const card = (title, cls, ...body) => h('section', { class: `card ${cls}` }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, title)), h('div', { class: 'card-body' }, ...body));
+  page.replaceChildren(h('div', { class: 'bn-alone' }, card('Simulation', '', h('div', { class: 'note warn' }, `Nothing can be simulated from here: ${B.options.problem}.`)), card('Runs', 'bn-runs', ...runsBody())));
 }
 // A fresh draft; it begins with the world of the run that is open.
 export function newDraft(kind, words = {}) {

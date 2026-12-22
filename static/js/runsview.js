@@ -48,8 +48,8 @@ function draw() {
     return h('div', { class: 'fo-computer' }, head, ...tasks.map(t => h('div', { class: 'fo-run' }, h('div', { class: 'fo-head' }, h('b', { class: 'mono' }, t.name || 'engine and site')), h('div', { class: 'tk-list' }, ...stepsOf(t)))),
       ...runs.filter(recent).map(card), old.length ? more(`old|${key}`, `Finished earlier (${old.length})`, h('div', { class: 'fo-list' }, ...old.map(card))) : null);
   });
-  box.replaceChildren(...parts);
-  for (const c of heard.computers) for (const p of c.projects || []) if (open.has(keyOf(c, p))) askDoctor(c, p);
+  box.replaceChildren(...(parts.length ? parts : [h('div', { class: 'note' }, 'This viewer opens single projects and no folder of them, so it has no list of runs.')]));
+  if (!S.readOnly) for (const c of heard.computers) for (const p of c.projects || []) if (open.has(keyOf(c, p))) askDoctor(c, p);
 }
 const way = q => q.work ?? q.share;                                              // how far it is: `work` also counts the launches ahead of what is solved
 const ageOf = q => Date.now() / 1000 - Date.parse(q.updated) / 1000;                    // how long ago a run wrote down how far it is, in s
@@ -67,7 +67,7 @@ function cardOf(c, p) {
   const key = keyOf(c, p), on = open.has(key), q = p.progress, busy = AT_WORK.has(p.state), word = p.state === 'done' ? p.verdict || 'done' : p.state, turn = () => { if (!open.delete(key)) open.add(key); draw(); };
   const facts = [q && busy ? `${Math.floor(way(q) * 100)} %` : '', q && busy && q.left_s !== null ? `${hours(q.left_s)} left` : '', p.cards && busy ? `card${p.cards.length > 1 ? 's' : ''} ${p.cards.join(', ')}` : '', p.bytes ? size(p.bytes) : '', p.warnings.length ? `${p.warnings.length} warning${p.warnings.length > 1 ? 's' : ''}` : '', q && busy && ageOf(q) >= 60 ? `as of ${hours(ageOf(q))} ago` : ''].filter(Boolean).join(' · ');
   const look = ['ATTENTION', 'FAILED'].includes(p.verdict) && p.state !== 'done', points = p.points.filter(x => x.state !== 'ok'), task = taskOf(c, p);
-  return h('div', { class: 'fo-run' + (on ? ' on' : '') }, h('button', { class: 'fo-head', onclick: turn, title: on ? 'Close' : 'See its stages, its log and the doctor’s words' }, h('b', { class: 'mono' }, p.name), look && busy ? h('span', { class: `fo-word ${TONE[p.verdict]}` }, p.verdict) : null, h('span', { class: `fo-word ${TONE[word] || 'run'}` }, word), h('i', { class: 'fo-turn' })),
+  return h('div', { class: 'fo-run' + (on ? ' on' : '') }, h('button', { class: 'fo-head', onclick: turn, title: on ? 'Close' : S.readOnly ? 'See its stages and its log' : 'See its stages, its log and the doctor’s words' }, h('b', { class: 'mono' }, p.name), look && busy ? h('span', { class: `fo-word ${TONE[p.verdict]}` }, p.verdict) : null, h('span', { class: `fo-word ${TONE[word] || 'run'}` }, word), h('i', { class: 'fo-turn' })),
     q && busy ? h('div', { class: 'xp-bar' }, h('i', { style: { width: `${way(q) * 100}%` } })) : null, h('div', { class: 'mini' }, facts || p.headline),
     look && !on ? h('div', { class: 'fo-point' }, points.length ? `${points[0].what}: ${points[0].says}` : p.headline) : null, on ? details(c, p, points) : null,
     h('div', { class: 'xp-tools fo-do' }, ...buttons(c, p, key)), said.has(key) ? h('div', { class: 'note' + (said.get(key).ok ? '' : ' warn') }, h('span', {}, said.get(key).says)) : null, task ? h('div', { class: 'tk-list' }, ...stepsOf(task)) : null);
@@ -78,7 +78,7 @@ function details(c, p, points) {
   const all = report && report.points ? report.points.filter(x => x.state !== 'ok') : points, next = (report && report.next) || p.next;
   return h('div', { class: 'fo-more' }, track, h('div', { class: 'mini' }, p.headline), q && AT_WORK.has(p.state) ? h('div', { class: 'mini' }, `Stage: ${q.stage}${q.total ? `, ${fmt(q.done, 0)} of ${fmt(q.total, 0)} ${q.unit}` : ''}, ${hours(q.elapsed_s)} so far${q.sessions > 1 ? `, in ${q.sessions} sessions` : ''}`) : null,
     ...p.warnings.map(w => h('div', { class: 'note warn' }, h('span', {}, w))), p.summary.length ? h('pre', { class: 'rn-cmd' }, p.summary.join('\n')) : null,
-    h('div', { class: 'fo-doctor' }, h('b', {}, 'Doctor'), report ? h('span', { class: `fo-word ${TONE[report.verdict] || 'run'}` }, report.verdict || '') : h('span', { class: 'mini' }, 'is looking…'), report && report.error ? h('span', { class: 'mini' }, report.error) : null),
+    S.readOnly ? null : h('div', { class: 'fo-doctor' }, h('b', {}, 'Doctor'), report ? h('span', { class: `fo-word ${TONE[report.verdict] || 'run'}` }, report.verdict || '') : h('span', { class: 'mini' }, 'is looking…'), report && report.error ? h('span', { class: 'mini' }, report.error) : null),
     ...all.map(x => h('div', { class: 'fo-point' }, h('b', {}, `${x.what}: `), x.says, x.do ? h('div', {}, `→ ${x.do}`) : null)), next && !all.some(x => x.do === next) ? h('div', { class: 'mini' }, next) : null,
     report && report.links && report.links.length ? linkTable(report.links) : null, h('div', { class: 'mini dim' }, p.folder));
 }

@@ -81,7 +81,7 @@ class Computer:
         listed = [{"words": [str(w) for w in c[0]], "folder": c[1]} if isinstance(c, tuple) else {"words": [str(w) for w in c], "folder": None} for c in commands]
         if self.here:
             return {"engine": reader.load().commit, "site": None, "interface": reader.NEEDS, "answers": [_ask_here(c, timeout, tracing) for c in listed]}
-        given = {"program": (Path(__file__).resolve().parent / "there.py").read_text(encoding="utf-8"), "remote": self.remote, "site": tools.site_name(), "file": file, "commands": listed}
+        given = {"program": (Path(__file__).resolve().parent / "there.py").read_text(encoding="utf-8"), "remote": self.remote, "site": tools.site_name(required=False), "file": file, "commands": listed}
         try:
             r = subprocess.run([*ssh(), *SSH_OPTIONS, "--", self.alias, THERE], input=json.dumps(given) + "\n", capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
         except FileNotFoundError:
@@ -198,7 +198,7 @@ class Watch:
 
     def __init__(self, question):
         self.question, self.lock = question, threading.Lock()
-        self.answer, self.at, self.error, self.fails, self.tried, self.asking = None, None, None, 0, -1e9, False
+        self.answer, self.at, self.since, self.error, self.fails, self.tried, self.asking = None, None, -1e9, None, 0, -1e9, False      # at: when the answer came; since: when it was asked for
 
     def look(self, every_s: float) -> dict:
         """{answer, age_s, error, asking}, at once. The question is asked again if the last time is every_s ago; a computer that does not
@@ -219,17 +219,19 @@ class Watch:
             self.put(self.question(), since)
         except Exception as e:  # noqa: BLE001 -- whatever it is, the page is to say it
             with self.lock:
-                self.error, self.fails = str(e) if isinstance(e, engine.DataError) else repr(e), self.fails + 1
+                if since >= self.since:
+                    self.error, self.fails = str(e) if isinstance(e, engine.DataError) else repr(e), self.fails + 1
         finally:
             with self.lock:
                 self.asking, self.tried = False, time.monotonic()
 
     def put(self, answer, since: float | None = None) -> None:
-        """A newer answer. since: when it was asked for; one that was asked for before the answer that is here is dropped."""
+        """An answer. since: when it was asked for. Answers may come in another order than their questions, and the one that was asked for last
+        counts: it says what came of a pause or a stop, also if an older question is answered meanwhile."""
         with self.lock:
             since = time.monotonic() if since is None else since
-            if self.at is None or since >= self.at:
-                self.answer, self.at, self.error, self.fails = answer, time.monotonic(), None, 0
+            if since >= self.since:
+                self.answer, self.at, self.since, self.error, self.fails = answer, time.monotonic(), since, None, 0
 
     def again(self) -> None:
         """Ask at the next look."""

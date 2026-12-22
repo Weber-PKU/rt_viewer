@@ -429,7 +429,8 @@ def test_a_step_can_be_set_back_alone(offered):
 
 # ------------------------------------------------------------------------------------------- users inside buildings and in cars
 def test_the_page_counts_floors_and_walls_as_the_engine_does(offered):
-    """Storeys, what is inside, and the depth behind the nearest outer wall, for buildings whose parts touch and overlap."""
+    """Storeys, what is inside, and on every floor the outer walls and the depth behind the nearest of them, for a building whose parts touch,
+    overlap and differ in height: above the roof of a lower part there is air."""
     houses = json.loads(tools.ask("options"))["buildings"]
     assert [b["name"] for b in houses] == ["Hall / west", "Hall / east"] == [b["name"] for b in offered["buildings"]] and houses[0]["floors_of"] == [4, 2]
     boxes = [[0, 30, 0, 10, 12], [30, 40, -5, 25, 12], [10, 20, 8, 30, 6], [38, 60, 20, 24, 12], [60.3, 70, 18, 30, 9]]             # they touch, overlap, and leave a gap of 30 cm
@@ -437,14 +438,17 @@ def test_the_page_counts_floors_and_walls_as_the_engine_does(offered):
     theirs = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(theirs)
     house = theirs.House("h", "low_loss", np.array(boxes, float))
-    points = np.random.default_rng(1).uniform([0, -5, 1], [70, 30, 1], (600, 3)).round(3)
-    points = points[house.inside(points)]
-    found = run_js("indoors.js", """return {floors: given.houses.map(b => b.boxes.map(x => M.floorsOf(x[4], b.storey_m))), top: given.houses.map(b => M.floorsIn(b)), inside: given.points.every(p => M.isInside(given.boxes, p[0], p[1])),
-        walls: M.outerWalls(given.boxes), depth: given.points.map(p => M.depthOf(given.boxes, p[0], p[1])), upstairs: M.wingsOn({boxes: given.boxes, storey_m: 3}, 4).length, words: [1, 2, 3, 11, 22].map(M.nth)};""", {"houses": houses, "boxes": boxes, "points": points.tolist()})
+    floor = np.random.default_rng(2).integers(1, 5, 900)
+    points = np.column_stack([np.random.default_rng(1).uniform([0, -5], [70, 30], (900, 2)).round(3), 3.0 * (floor - 1) + 1.5])
+    here = house.inside(points)
+    points, floor = points[here], floor[here]
+    found = run_js("indoors.js", """return {floors: given.houses.map(b => b.boxes.map(x => M.floorsOf(x[4], b.storey_m))), top: given.houses.map(b => M.floorsIn(b)), inside: given.points.every((p, i) => M.isInside(M.wingsOn(given.house, given.floor[i]), p[0], p[1])),
+        walls: [1, 2, 3, 4].map(f => M.outerWalls(M.wingsOn(given.house, f))), depth: given.points.map((p, i) => M.depthOf(given.house, given.floor[i], p[0], p[1])), step: M.depthOf({boxes: [[0, 20, 0, 40, 12], [20, 40, 0, 40, 3]], storey_m: 3}, 3, 19, 20), upstairs: M.wingsOn(given.house, 4).length, words: [1, 2, 3, 11, 22].map(M.nth)};""", {"houses": houses, "house": {"boxes": boxes, "storey_m": 3}, "points": points.tolist(), "floor": floor.tolist()})
     assert found["floors"] == [b["floors_of"] for b in houses] and found["top"] == [b["floors"] for b in houses]
     assert found["upstairs"] == 3 and found["words"] == ["ground floor", "2nd floor", "3rd floor", "11th floor", "22nd floor"]
-    assert sorted(found["walls"]) == sorted(house.outer_walls[:, :4].tolist()) and len(points) > 200 and found["inside"]
-    assert np.allclose(found["depth"], house.depth(points), atol=1e-9)
+    assert [sorted(w) for w in found["walls"]] == [sorted(house.outer_walls(f)[:, :4].tolist()) for f in (1, 2, 3, 4)] and found["walls"][0] != found["walls"][2]
+    assert len(points) > 300 and found["inside"] and np.allclose(found["depth"], house.depth(points), atol=1e-9)
+    assert found["step"] == 1                                                  # one metre from the wall that looks out over the lower part
 
 
 def test_how_a_place_is_told(offered):

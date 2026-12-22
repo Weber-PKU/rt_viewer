@@ -64,9 +64,11 @@ def site(required: bool = True) -> Path | None:
     return found[0].resolve()
 
 
-def site_name() -> str:
-    """What the site folder is called on a server (scripts/sync_server.sh)."""
-    about = json.loads((site() / ".rtsite").read_text(encoding="utf-8"))
+def site_name(required: bool = True) -> str:
+    """What the site folder is called on a server (scripts/sync_server.sh). Without a site: "", or DataError where it is required."""
+    if (folder := site(required)) is None:
+        return ""
+    about = json.loads((folder / ".rtsite").read_text(encoding="utf-8"))
     return about.get("name", about["site"])
 
 

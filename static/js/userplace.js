@@ -30,9 +30,9 @@ export function placeNow() {
   $('userHead').textContent = `UE ${l.ue}`;
   const kv = rows => h('div', { class: 'kv' }, ...rows.flatMap(([k, v, tip]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', title: tip || null }, v)]));
   if (p.car) return $('userBody').replaceChildren(h('div', { class: 'us-place' }, carWords(p.car)[0].toUpperCase() + carWords(p.car).slice(1)));
-  const { house: b, wall: w } = p, at = positionOf(S.det.A, l.ue), wings = wingsOn(b, b.floor), inside = at && isInside(wings, at[0], at[1]), spread = w.spread_db && w.spread_db[b.walls], depth = inside ? depthOf(b.boxes, at[0], at[1]) : null;
+  const { house: b, wall: w } = p, at = positionOf(S.det.A, l.ue), wings = wingsOn(b, b.floor), inside = at && isInside(wings, at[0], at[1]), spread = w.spread_db && w.spread_db[b.walls], depth = inside ? depthOf(b, b.floor, at[0], at[1]) : null;
   $('userBody').replaceChildren(h('div', { class: 'us-place' }, `${nth(b.floor)[0].toUpperCase()}${nth(b.floor).slice(1)} of ${b.name}`),
-    kv([['Walls', `${kindName(b.walls)}, ${fmt(w.wall_db[b.walls], 1)} dB`, w.model], ['Depth', depth === null ? '—' : `${fmt(depth, 1)} m behind the wall, ${fmt(depth * w.inside_db_per_m, 1)} dB`, 'To the nearest outer wall. It counts for every path, also for one that comes through another wall'],
+    kv([['Walls', `${kindName(b.walls)}, ${fmt(w.wall_db[b.walls], 1)} dB`, w.model], ['Depth', depth === null ? '—' : `${fmt(depth, 1)} m behind the wall, ${fmt(depth * w.inside_db_per_m, 1)} dB`, 'To the nearest outer wall of this floor. It counts for every path, also for one that comes through another wall'],
       spread ? ['Room', `differs from place to place, spread ${spread} dB`] : null].filter(Boolean)), h('div', { class: 'note' }, ROOMS));
 }
 // The building of the user is opened where the scene shows it: of the present link, or in Export of the first chosen user who is inside.

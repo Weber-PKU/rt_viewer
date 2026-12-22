@@ -1,7 +1,7 @@
 """Stands in for ssh: "the server" is the folder FAKE_SERVER on this computer, which is then the home. What the viewer sends is run as the
 server's Python would run it, with the real engine; what the engine's scripts send goes to a shell here (the shell calls this with
---shell). Every call is noted in calls.txt there. The names "away", "bare" and "slow" are servers that cannot be reached, have no Python, and
-take their time."""
+--shell). Every call is noted in a file of its own in calls/ there: on Windows two programs that append to one file at once lose lines.
+The names "away", "bare" and "slow" are servers that cannot be reached, have no Python, and take their time."""
 import json
 import os
 import subprocess
@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 HOME = Path(os.environ["FAKE_SERVER"])
-with open(HOME / "calls.txt", "a", encoding="utf-8") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\n")
+(HOME / "calls").mkdir(exist_ok=True)
+(HOME / f"calls/{time.time_ns()}_{os.getpid()}.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 if sys.argv[1] == "--shell":
     sys.exit(subprocess.run([sys.argv[2], "-c", " ".join(sys.argv[4:])], cwd=HOME, env={**os.environ, "HOME": HOME.as_posix()}).returncode)
 name = sys.argv[sys.argv.index("--") + 1]

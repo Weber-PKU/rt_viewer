@@ -21,7 +21,8 @@ export class Draft {
   }
 
   // ---------------------------------------------------------------- moving world
-  get world() { return this.options.worlds.find(w => w.id === this.settings.world.id) || { id: '', users: [], bodies: {}, duration_ms: 0 }; }
+  // The chosen world, an empty one while there is none; a still scene never has one.
+  get world() { const id = (this.settings.world || {}).id; return this.options.worlds.find(w => w.id === id) || { id: '', users: [], bodies: {}, duration_ms: 0 }; }
   setWorld(id) {
     if (!id) return;
     this.settings.world.id = id;

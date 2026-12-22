@@ -190,6 +190,13 @@ def test_the_job_names_only_what_differs(offered):
 
 
 @needs_node
+def test_a_still_scene_has_an_empty_world(offered):
+    """The page asks a draft for its world whatever its kind; for a still scene that must not fail."""
+    assert run_js("draft.js", "const w = new M.Draft(given, 'static', {name: 's'}).world; return [w.id, w.users, w.duration_ms]", offered) == ["", [], 0]
+    assert run_js("draft.js", "return new M.Draft(given, 'tracked', {name: 's'}).world.id", offered) == "w"
+
+
+@needs_node
 def test_a_still_scene_takes_a_file_or_placed_users(offered):
     out = run_js("draft.js", """
         const d = new M.Draft(given, 'static', {name: 's'}), jobs = {file: d.job()};

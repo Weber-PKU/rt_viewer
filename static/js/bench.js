@@ -148,10 +148,10 @@ function play(on) {
 // The movement of the chosen world, read once per world.
 const worlds = new Map();
 export async function loadWorld() {
-  const id = B.draft.kind === 'tracked' ? B.draft.world.id : null;
+  const id = B.draft.world.id;
   if (id && !worlds.has(id)) try { worlds.set(id, new Motion(await B.ctx.getJson(`/api/new/world?id=${encodeURIComponent(id)}`))); } catch (e) { hint(e.message); return; }
-  if (id !== (B.draft.kind === 'tracked' ? B.draft.world.id : null)) return;                   // another choice was made meanwhile
-  B.motion = id ? worlds.get(id) : null; B.scene.setMotion(B.motion); B.time = Math.min(B.time, B.draft.world.duration_ms || 0); redraw();
+  if (id !== B.draft.world.id) return;                   // another choice was made meanwhile
+  B.motion = id ? worlds.get(id) : null; B.scene.setMotion(B.motion); B.time = Math.min(B.time, B.draft.world.duration_ms); redraw();
 }
 
 // ------------------------------------------------------------------------------------------- what it takes

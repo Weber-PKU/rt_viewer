@@ -17,11 +17,13 @@ export const realView = () => real;                                     // for m
 // The switch in the corner of the scene; Realistic is there only where the project brings it.
 export function shapePills() {
   if (S.shape === 'real' && !S.det.A.visual) S.shape = '3d';
-  pills($('viewMode'), [['3d', 'Rays'], ['plan', 'Plan'], ...(S.det.A.visual ? [['real', 'Realistic', 'The scene in daylight, with people and vehicles moving as in the run']] : [])], S.shape, setShape);
+  pills($('viewMode'), [['3d', 'Rays'], ['plan', 'Plan'], ...(S.det.A.visual ? [['real', 'Realistic', 'The scene in daylight, with people and vehicles moving as in the run']] : [])], S.shape, v => setShape(v, true));
 }
-export function setShape(shape) {
+// carry: the new one is to show the place that the present one shows. Otherwise each has its own camera as it was left.
+export function setShape(shape, carry = false) {
+  if (carry && realOn() && shape !== 'real') { real.follow = false; scene.setView('3d'); scene.lookFrom(real.camera.position, real.controls.target); }
   S.shape = shape; document.body.dataset.shape = shape; opening++;
-  if (shape !== 'real') scene.setView(shape);
+  if (shape !== 'real') scene.setView(shape); else if (carry) { scene.setView('3d'); if (real && realRun === S.runA) real.lookFrom(scene.persp.position, scene.ctlP.target); }
   scene.hide(shape === 'real'); if (real) real.show(shape === 'real' && realRun === S.runA);
   $('realBar').hidden = shape !== 'real'; S._rateMode = null; setRatePills(); applyCompare();
   if (shape === 'real') open();
@@ -40,7 +42,7 @@ async function open() {
       const at = `/api/visual/${encodeURIComponent(run)}/`, [{ RealisticView }, about, moves] = await Promise.all([import('./realistic.js'), get(at + 'scene.json'), d.track ? get(`/api/track/motion?run=${encodeURIComponent(run)}`) : null]);
       if (me !== opening) return;
       if (real) real.dispose();
-      real = new RealisticView($('scene'), { pickUser, progress: say }); realRun = null; time = S.tick;
+      real = new RealisticView($('scene'), { pickUser, progress: say, letGo: bar }); realRun = null; time = S.tick;
       const next = real;
       await next.load({ scene: about, file: name => `${at}${name}?v=${about.files[name].sha256.slice(0, 8)}`, motion: moves && new Motion(moves), stations: d.stations.map(s => ({ ...s, panel: s.panel || d.system.panel })), users: usersOf(d), wavelength: 299792458 / d.summary.frequency_hz });
       if (real !== next) return;

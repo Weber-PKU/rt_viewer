@@ -8,6 +8,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { CLASSES, GROUND, drawnRelMin } from './util.js';
+import { FOV, MAX_POLAR, middleOf, TAN, walk } from './camera.js';
 import { CLASS_COLOR, color, hexToRgb, matColor, seq } from './theme.js';
 
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
@@ -59,7 +60,7 @@ export class SceneView {
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xd8d8d4, 2.2));
     const sun = new THREE.DirectionalLight(0xffffff, 1.3); sun.position.set(-0.5, -0.8, 1.6); this.scene.add(sun);
     const sun2 = new THREE.DirectionalLight(0xffffff, 0.45); sun2.position.set(0.7, 0.4, 0.8); this.scene.add(sun2);
-    this.persp = new THREE.PerspectiveCamera(38, 1, 0.5, 6000); this.persp.up.set(0, 0, 1);
+    this.persp = new THREE.PerspectiveCamera(FOV, 1, 0.5, 6000); this.persp.up.set(0, 0, 1);
     this.ortho = new THREE.OrthographicCamera(-100, 100, 100, -100, -2000, 4000); this.ortho.up.set(0, 1, 0);
     this.ortho.position.set(0, 0, 1000);
     this.ctlP = new OrbitControls(this.persp, this.renderer.domElement);
@@ -67,7 +68,7 @@ export class SceneView {
     this.ctlO.enableRotate = false; this.ctlO.screenSpacePanning = true;
     this.ctlO.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
     for (const c of [this.ctlP, this.ctlO]) { c.addEventListener('change', () => this.render()); c.zoomSpeed = 1.2; }
-    this.ctlP.maxPolarAngle = Math.PI * 0.495;
+    this.ctlP.maxPolarAngle = MAX_POLAR;
     this.mode = '3d'; this.setView('3d');
     this.clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 14);
     this.opacity = 0.85;
@@ -96,15 +97,30 @@ export class SceneView {
     this.render();
   }
 
+  // '3d' or 'plan'. The plan shows what the middle of the picture showed, equally large. Back from it, the camera has its earlier
+  // angle, above the place that the plan shows now.
   setView(mode) {
-    this.mode = mode;
+    const was = this.mode; this.mode = mode;
     this.ctlP.enabled = mode !== 'plan'; this.ctlO.enabled = mode === 'plan';
-    if (mode === 'plan' && this.ctlP.target) {
-      this.ctlO.target.copy(this.ctlP.target); this.ortho.position.set(this.ctlP.target.x, this.ctlP.target.y, 1000);
-      const d = this.persp.position.distanceTo(this.ctlP.target);
-      this.ortho.zoom = 1; this._orthoHalf = Math.max(30, d * 0.42); this.ctlO.update();
+    if (mode === 'plan' && was !== 'plan') {
+      const at = middleOf(this.persp.position, this.ctlP.target);
+      this._showPlan(at.x, at.y, Math.max(5, this.persp.position.distanceTo(at) * TAN)); this.tie();
+    } else if (mode !== 'plan' && was === 'plan') {
+      const { position, target, middle, half } = this._tied, k = this._half() / half, now = new THREE.Vector3(this.ctlO.target.x, this.ctlO.target.y, middle.z), moved = p => p.clone().sub(middle).multiplyScalar(k).add(now);
+      this.lookFrom(moved(position), moved(target));
     }
     this.render();
+  }
+  _half() { return this._orthoHalf / this.ortho.zoom; }                    // of the height that the plan shows, in metres
+  _showPlan(x, y, half) { this.ctlO.target.set(x, y, 0); this.ortho.position.set(x, y, 1000); this.ortho.zoom = 1; this._orthoHalf = half; this.ctlO.update(); }
+  // Plan and camera as they are now show the same.
+  tie() { this._tied = { position: this.persp.position.clone(), target: this.ctlP.target.clone(), middle: middleOf(this.persp.position, this.ctlP.target).setX(this.ctlO.target.x).setY(this.ctlO.target.y), half: this._half() }; }
+  lookFrom(position, target) { this.persp.position.copy(position); this.ctlP.target.copy(target); this.ctlP.update(); this.render(); }
+  // Move about, in metres to the right, ahead and up. Over the plan, up is as far as its height would be seen from.
+  fly(right, ahead, up) {
+    if (this.mode !== 'plan') { walk(this.persp, this.ctlP, right, ahead, up); return this.render(); }
+    const far = this._half() / TAN; this.ortho.zoom *= far / Math.max(10, far + up); this.ortho.updateProjectionMatrix();
+    this.ortho.position.x += right; this.ortho.position.y += ahead; this.ctlO.target.x += right; this.ctlO.target.y += ahead; this.ctlO.update(); this.render();
   }
 
   // ------------------------------------------------------------------ buildings
@@ -320,8 +336,7 @@ export class SceneView {
     if (!points.length) return;
     const b = new THREE.Box3().setFromPoints(points.map(p => new THREE.Vector3(p[0], p[1], 0))), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
     const asp = Math.max(0.2, this.el.clientWidth / Math.max(1, this.el.clientHeight));
-    this.ctlO.target.set(c.x, c.y, 0); this.ortho.position.set(c.x, c.y, 1000); this.ortho.zoom = 1;
-    this._orthoHalf = Math.max(20, s.y / 2, s.x / 2 / asp) * 1.12; this.ctlO.update(); this.render();
+    this._showPlan(c.x, c.y, Math.max(20, s.y / 2, s.x / 2 / asp) * 1.12); this.render();
   }
 
   frameLink() {
@@ -330,16 +345,14 @@ export class SceneView {
     const a = new THREE.Vector3().fromArray(station.position), b = new THREE.Vector3().fromArray(link.position);
     const mid = a.clone().add(b).multiplyScalar(0.5); mid.z = 2;
     const d = Math.hypot(a.x - b.x, a.y - b.y);
-    const D = Math.max(d * 1.25, 55);
+    const D = Math.max(d * 1.04, 46);
     const u = new THREE.Vector3(b.x - a.x, b.y - a.y, 0).normalize();
     if (!isFinite(u.x)) u.set(1, 0, 0);
     let side = new THREE.Vector3(-u.y, u.x, 0);
     if (side.y > 0) side.negate();
     const off = u.clone().multiplyScalar(-0.3 * D).add(side.multiplyScalar(0.95 * D)).add(new THREE.Vector3(0, 0, 0.95 * D));
     this.ctlP.target.copy(mid); this.persp.position.copy(mid.clone().add(off)); this.ctlP.update();
-    this.ctlO.target.copy(mid); this.ortho.position.set(mid.x, mid.y, 1000); this.ortho.zoom = 1;
-    this._orthoHalf = Math.max(30, d * 0.75); this.ctlO.update();
-    this.render();
+    this._showPlan(mid.x, mid.y, Math.max(30, d * 0.75)); this.tie(); this.render();
   }
 
   // ------------------------------------------------------------------ rays

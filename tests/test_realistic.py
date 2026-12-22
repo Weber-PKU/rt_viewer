@@ -1,5 +1,6 @@
 """The realistic view in a browser, on a small scene made here: whatever rests on the screen holds every tree in view, trunk and
-leaves alike (realistic_check.mjs says how it looks). Skipped without Node or without Chrome."""
+leaves alike (realistic_check.mjs says how it looks). And moving about in it and in the other views (views_check.mjs). Skipped without
+Node or without Chrome."""
 from __future__ import annotations
 
 import hashlib
@@ -18,9 +19,10 @@ import pytest
 
 import engine
 import server
-from conftest import PROJECT
+from conftest import PROJECT, TRACKED
+from test_bench import site  # noqa: F401  (a fixture)
 
-CHECK, NODE = Path(__file__).with_name("realistic_check.mjs"), shutil.which("node")
+CHECK, VIEWS, NODE = Path(__file__).with_name("realistic_check.mjs"), Path(__file__).with_name("views_check.mjs"), shutil.which("node")
 SPOT = (400.0, 0.0)                                       # where the camera stands for the near look, away from the stations
 ROAD = (-150, 25, 150, 25)                                # between the trees, 24 m wide and 30 cm above the lawn
 CROWN, TRUNK = 2.5, 4.5                                   # radius of a crown and length of a trunk in metres
@@ -145,3 +147,12 @@ def test_every_tree_in_view_rests_on_the_screen(address, late):
     assert r.returncode == 0, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])
     assert len(found) == 2 * 7 and {x["level"] for x in found} == {"low", "medium", "high"}
     assert all(all(x["by_detail"]) for x in found if x["what"] == "near" and x["level"] != "low")          # every level of detail was seen
+
+
+@pytest.mark.skipif(NODE is None or not (TRACKED / ".rtviewer").exists(), reason="needs node, and a world for Simulation")
+def test_every_view_shows_the_same_place_and_moves_by_the_keys(address, site):
+    r = subprocess.run([NODE, str(VIEWS), address], capture_output=True, text=True, encoding="utf-8", timeout=280)
+    if r.returncode == 2:
+        pytest.skip(r.stderr.strip()[-200:])
+    found = [json.loads(line) for line in r.stdout.splitlines()]
+    assert r.returncode == 0 and len(found) >= 17, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])

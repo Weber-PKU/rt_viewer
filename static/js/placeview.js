@@ -52,7 +52,9 @@ function watchCards(box, again) {
 function content(r, again) {
   if (r.problem) return [h('div', { class: 'note warn' }, `A run cannot be started here: ${r.problem}.`)];
   if (!r.ready) return [h('div', { class: 'note' }, `${place().alias} has ${r.engine ? 'an older engine' : 'no engine'} in ${place().remote ? `~/${place().remote}` : 'its home'}. Copy it there to see the graphics cards, or start the job, which does it as well.`), bring()];
-  const rows = (r.cards || []).map(c => card(c, again));
+  const there = r.cards || [], kept = place().cards.filter(k => there.some(c => c.index === k));
+  if (there.length && kept.length < place().cards.length) { put({ cards: kept.length ? kept : [[...there].sort((a, b) => b.free - a.free)[0].index] }); again(); }      // chosen on another computer
+  const rows = there.map(c => card(c, again));
   return [r.error ? h('div', { class: 'note warn' }, r.error) : null, ...(rows.length ? rows : [r.error || !r.cards ? null : h('div', { class: 'note warn' }, 'It has no NVIDIA graphics card, or no driver for one.')]), rows.length ? null : byNumber(again)];
 }
 function bring() {

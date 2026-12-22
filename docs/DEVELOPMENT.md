@@ -39,6 +39,22 @@ const v = (await import(document.querySelector('script[type=module]').src.replac
 v.setLevel('medium'); await v.measure()      // median and 95th percentile of the frame time, draw calls, triangles
 ```
 
+## Runs on other computers
+
+`computers.py` asks, `runs.py` decides what is asked. The engine's command line answers in JSON (`sim start`, `pause`, `resume`, `stop`, `status`, `cards`, `doctor`), here in a process of its own and on a server over ssh. The states and the words of the page are its answers.
+
+**No shell line holds anything from the page.** The line that ssh carries is always the same. It starts Python on the server, which reads one line of JSON and runs the program in it, `there.py`. Names and paths travel as data in that JSON. Only the engine's two scripts for copying put a host and folders into a line of their own, so `Computer.of` accepts nothing but letters, digits and a few signs there.
+
+**A slow server holds nobody up.** What the page asks again and again is answered from the last answer (`Watch`), while a thread asks for the next one. There is never more than one question at a time to a computer, and one that fails is asked less often, up to once a minute.
+
+**Copying is a task** with steps, in the memory of the viewer. If the viewer ends in between, the start is not made and can be made again. A project that is fetched is first copied beside its place and moved there once the doctor has checked it. `processtree.py` ends a script together with its ssh and tar.
+
+A run that really starts needs a graphics card, so the tests stop where the doctor refuses. Before a release, start a job of 100 ms on a server from the page, pause it, restart the viewer, resume, fetch and open it. Name folders of your own under *Folders*, so that nothing else on that server is touched.
+
+## One camera for three views
+
+`camera.js` holds the field of view that Rays and Realistic share, and how the keys walk. Plan is tied to the camera when it opens (`tie` in `scene3d.js`): the middle and the height of the picture become its middle and extent, and the way back applies what has changed since. `views_check.mjs` compares where points of the scene lie in each picture.
+
 ## Working with sionna-rt-weber
 
 The two repositories meet in these places, and each is checked:
@@ -46,7 +62,7 @@ The two repositories meet in these places, and each is checked:
 | Meeting point | Checked by |
 |---|---|
 | run formats, named in `sim/data/formats.py` | the viewer reads what the engine reads, one format for still and one for moving scenes, and says why it skips a run |
-| the reader `sim/data/`, with which `reader.py` opens every run, and the command line `sim/cli.py` for new simulations, exports and trials | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `reader.py` |
+| the reader `sim/data/`, with which `reader.py` opens every run, and the command line `sim/cli.py` for new simulations, runs, exports and trials | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `reader.py` |
 
 A project carries a copy of the reader for Python on other computers. The viewer never imports it, so no code of a project is run. The trial server, the files a running simulation writes (`progress.json`, `summary.log`), the answers of the command line and the folder `visual/` are described in the manual of the engine, [For developers](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/developing.md).
 
@@ -71,8 +87,9 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
 | `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
-| `test_bench.py` | Simulation: what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled, runs under way |
-| `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. Skipped without Chrome |
+| `test_bench.py` | Simulation: what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled |
+| `test_runs.py` | what a page may name, the list of runs while servers are slow or away, the steps of a start and what each failure says, giving up, fetching, and who may do it, with the real engine and `fake_ssh.py` in place of a server |
+| `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. `views_check.mjs`: Rays, Plan and Realistic show the same place, and the keys move evenly in every view. Skipped without Chrome |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
 | `test_dsp.py` | the page's beam-domain code against numpy |
@@ -87,8 +104,9 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `track.py` | tracking runs: who is where in the world, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
 | `tools.py` | how the command line of the engine is called, and the site folder |
 | `newrun.py` | Simulation: passes the page's job to the engine, reads meshes and worlds for the map, writes the commands |
+| `computers.py`, `there.py` | this computer and the servers: how their engines are asked, which ones are in use, and the program that a server runs for it |
+| `runs.py`, `processtree.py` | the list of runs, starting, steering and fetching; ending a script with all it started |
 | `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
-| `progress.py` | simulations under way in the opened folders, and the verdict of the engine's doctor on each |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
 | `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` and looks after its folder |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
@@ -101,12 +119,14 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
-| `static/js/waysview.js`, `trialview.js`, `runview.js`, `progressview.js` | the steps with a file of their own: mechanisms, one tried instant, saving and commands, runs under way |
+| `static/js/waysview.js`, `trialview.js`, `runview.js`, `runsview.js` | the steps with a file of their own: mechanisms, one tried instant, saving and running, the list of runs |
+| `static/js/placeview.js`, `taskview.js` | the choice of computer and cards, and the steps of what is copied or started |
 | `static/js/jobfields.js`, `fields.js`, `benchrows.js` | which step holds which field of a job and which are left out, controls made from the engine's field table, rows and *Advanced settings* |
 | `static/js/draft.js`, `bodies.js` | the draft and its job file, plain shapes of people and vehicles |
 | `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js`, `cutout.js` | Rays, Plan or Realistic, and the realistic view |
 | `static/js/motion.js`, `theme.js` | movement between two sent moments, light and dark and every colour |
 | `static/js/scene3d.js` | the 3D scene (three.js) |
+| `static/js/camera.js`, `fly.js` | what the cameras of all views share, and moving with the keyboard |
 | `static/js/charts.js`, `static/js/util.js` | canvas charts, helpers |
 | `static/vendor/` | third-party files, see its README |
 | `tests/` | the checks above (`conftest.py` builds the synthetic runs) |

@@ -9,7 +9,7 @@ Before the answer the engine says what it is doing, and the page shows it. A tri
 process, since a launch cannot be stopped in any other way; the next one starts a new process.
 
 A trial takes the GPU for some seconds, so it is offered only to who may use this computer: on localhost, or with the access
-key (server.py). A full simulation is never started from here.
+key (server.py). A full simulation is started by runs.py.
 """
 from __future__ import annotations
 

@@ -25,15 +25,24 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/new/mesh?folder=&file=`, `GET /api/new/crowns?folder=[&file=]` | a mesh of a scene that `options` or `describe` named, and the tree crowns that weaken paths in it |
 | `POST /api/new/describe` | body `{job}`: the engine's `describe` (`problems`, `advice`, `estimate`, `stations`, `users`, `links`) and `meshes`, which are empty while there are problems. The files a job names must lie in the site folder, links followed, or be a scene of Sionna. This holds for `save` and `trial` too. A problem or advice is a sentence that ends with the fields it is about in square brackets |
 | `POST /api/new/save` | body `{job}`: writes the job file into the site and returns its `path` and `job`, its place in the site |
-| `POST /api/new/commands` | body `{job, server: {alias, projects, gpu, here}}` with the `job` that `save` returned: `blocks` of shell commands, `copy`, `start`, `look` and `fetch` for a server, or `run` for this computer (`here`) |
+| `POST /api/new/commands` | body `{job, server: {alias, here, projects, remote, cards}}` with the `job` that `save` returned: `blocks` of shell commands, `copy`, `start`, `look` and `fetch` for a server, or `run` and `look` for this computer (`here`) |
 | `POST /api/new/brief` | the same body: `text`, the engine's page for an AI agent that sees the job through |
 | `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...], tag}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings`. Closing the connection gives the trial up: the process that traces is ended |
 | `GET /api/new/trial?tag=<tag>` | `stage`: what the trial with this tag is doing, in words |
-| `GET /api/new/progress` | `runs`: the simulations under way or lately done in the opened folders, each with `name`, `path` and the `project` it is open as |
-| `GET /api/new/doctor?path=<path>` | how one of them stands: the report of the engine's `doctor --json` |
+| `GET /api/sim/runs` | the runs of every computer in use, at once, as they were heard of last. `computers`: `computer` (as below), `name`, `engine` (its commit), `age_s`, `asking`, `error`, and `projects`, null until the first answer: the records of the engine's `status --json`, each with `here` (its folder on this computer, or null), `open` (the key it is open as) and `fetch` (whether it can be fetched). `tasks`: what is being copied or started |
+| `POST /api/sim/doctor` | body `{computer, folder}`: the report of the engine's `doctor --json` on one of these runs |
+| `POST /api/sim/cards` | body `{computer}`: `cards` as the engine's `cards --json` gives them, `ready` (whether the engine there can be asked), `problem` (why this computer cannot simulate), and `age_s`, `asking`, `error` as above |
+| `POST /api/sim/start` | body `{job, computer, cards: [0], anyway}` with the `job` that `save` returned: starts it and returns a task |
+| `POST /api/sim/prepare` | body `{computer}`: only copies engine and site to a server; a task |
+| `POST /api/sim/fetch` | body `{computer, folder}`: brings a finished project here; a task |
+| `GET /api/sim/task?id=<id>`, `POST /api/sim/cancel` | how far a task is: `state` (running, done, failed), `steps` (`what`, `state`, `says`, `do`, `share`, `s`), `doctor`, `anyway` (whether it may be started all the same), `result`; and giving one up while it copies, body `{id}` |
+| `POST /api/sim/pause`, `/resume`, `/stop` | body `{computer, folder}`, for `resume` also `cards` and `anyway`: the engine's answer, `{ok, says, code, doctor}` |
+| `POST /api/sim/keep` | body `{computer, on}`: put a server on the list of those in use, or take it off |
 | `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run, as the page's path gain without the diffuse paths |
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
 | `GET /api/status` | loaded stations, stations being loaded, cache use and budget |
+
+A `computer` is `{alias, projects, remote}`, a server by its name for ssh, the folder of its projects and the folder below its home that holds the engine and the site (empty: the home); or `{here: true, projects}`. Names and paths are checked, and a run can only be named by a folder that its computer has told of. All of `/api/sim/` except `runs` and `doctor` needs the right to write. A viewer that is read only lists its own folders.
 
 `settings` overrides any part of the defaults (`defaults` in `/api/run`, `DEFAULTS` in `engine.py`). `null` means "as in the run". An invalid or unknown field is named in the 400 answer.
 

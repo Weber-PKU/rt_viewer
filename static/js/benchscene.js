@@ -62,7 +62,7 @@ export class BenchScene {
     const s = this.state, pts = [...s.stations.filter(x => x.on).map(x => x.position), ...(s.dots || []), ...(s.points || [])];
     const ball = new THREE.Box3().setFromPoints(pts.map(p => new THREE.Vector3(...p))).getBoundingSphere(new THREE.Sphere()), v = this.view, narrow = Math.min(1, this.el.clientWidth / this.el.clientHeight);
     const d = Math.max(60, ball.radius) / Math.sin(v.persp.fov * Math.PI / 360) / narrow;                                    // seen from the south, half from above
-    v.ctlP.target.set(ball.center.x, ball.center.y, 0); v.persp.position.set(ball.center.x - 0.2 * d, ball.center.y - 0.6 * d, 0.77 * d); v.ctlP.update(); v.frameAll(pts);
+    v.ctlP.target.set(ball.center.x, ball.center.y, 0); v.persp.position.set(ball.center.x - 0.2 * d, ball.center.y - 0.6 * d, 0.77 * d); v.ctlP.update(); v.frameAll(pts); v.tie();
   }
   setTime(t) {
     this.time = t;

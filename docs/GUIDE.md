@@ -1,6 +1,6 @@
 # User guide
 
-What each part of the page does and what each number means. The page has three views: [Explore](#explore) for one link, [Simulation](#simulation) for preparing a run, and [Export](#export) for writing files. Most controls explain themselves when the pointer rests on them. The round button in the header switches between light and dark.
+What each part of the page does and what each number means. The page has three views: [Explore](#explore) for one link, [Simulation](#simulation) for preparing and running simulations, and [Export](#export) for writing files. Most controls explain themselves when the pointer rests on them. The round button in the header switches between light and dark.
 
 ## Two kinds of run
 
@@ -19,6 +19,20 @@ The **Links** card lists every station–user pair. Click one, or step through t
 | ← → | one step back or forward (Shift 10 ms, Ctrl 100 ms) | previous or next link |
 | ↑ ↓ | previous or next link | |
 | Space | play or pause | play or pause |
+
+### Moving about
+
+Drag with the left mouse button to turn the scene and with the right one to shift it, and use the wheel to come nearer. On a plan both buttons shift it. The keyboard moves you through it, in all three views of the page:
+
+| Key | Moves |
+|---|---|
+| W A S D | ahead, left, back and right over the ground, in the direction you look |
+| Q, E | down and up |
+| Shift with them | four times as fast |
+
+The button with the four arrows in the corner of the scene sets the speed, which the browser remembers. The keys rest while you type into a field.
+
+*Rays*, *Plan* and *Realistic* show the same place when you switch between them. *Plan* keeps what is in the middle and how much of it you see. When you go back from it, the camera has its earlier angle, over the place that the plan shows now.
 
 ### Changing the antennas and the channel
 
@@ -53,7 +67,7 @@ A diffuse path was traced for one station polarisation and orientation. After yo
 
 ### Realistic
 
-*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it, which brings it down to the street when it is far away. The target button goes to the selected user at street level.
+*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it, which brings it down to the street when it is far away. It stops following when you move with the keys or switch to another view. The target button goes to the selected user at street level.
 
 *Low*, *Medium* and *High* set the resolution, the shadows, the detail of the trees and how far one sees. The viewer starts with Medium on a graphics card of its own and with Low otherwise, and it remembers your choice.
 
@@ -100,7 +114,7 @@ The button in the Run card opens a window about the run: what it holds, how it w
 
 ## Simulation
 
-Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says at once how long the run takes on one GPU, how much disk it needs, and what is wrong or risky. Nothing is started from this page.
+Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says at once how long the run takes on one GPU, how much disk it needs, and what is wrong or risky. The last two steps run it and show how all runs are.
 
 The page holds what shapes the paths. The panel, the bandwidth and the user's antenna do not. You choose them after the run, in *Explore* and *Export*.
 
@@ -110,12 +124,10 @@ The page holds what shapes the paths. The panel, the bandwidth and the user's an
 4. **Mechanisms.** Switches for the ways in which waves reach a user, each with what it adds and what it costs: line of sight, specular reflection, diffraction, diffuse scattering, and transmission through glass. What is off is nowhere in the run, and at least one way must stay on. Tree crowns, people and cars weaken or block the paths, and you choose how. Diffuse paths keep the polarisation and orientation of the panel they were traced with, so the polarisation is chosen here while they are on.
 5. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. The page says on which computer and graphics card this runs, and what is being done at the moment. The first trial takes about a minute and the next ones a few seconds, until a mechanism is switched and has to be compiled. *Cancel* ends it, and so does leaving the page. This step needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
 6. **Accuracy and cost.** How often rays look for new paths, how many there are, and how far each goes. The green part of a scale is the recommended range. A value beyond it that is risky turns the scale red, and the page says why.
-7. **Save and run.** Says in words what will be simulated and saves the job file into the site folder. Then it shows how to run it, as described below.
-8. **Follow, check, export.** Lists the simulations in the folders this viewer opens that are under way or ended in the last two days. The word beside each is that of the engine's doctor: RUNNING, SOUND, ATTENTION or FAILED, with the reasons and what to do.
+7. **Save and run.** Says in words what will be simulated, saves the job file into the site folder and [runs it](#running-a-job).
+8. **Runs.** Lists the [runs](#runs) of every computer in use, with what can be done with each.
 
 **Setting back.** *Back to the recommended settings* above the steps sets everything back and asks before it does. A step in which something differs has a button of its own for that step alone. Name, note and server stay.
-
-**Running a saved job.** Choose a server by the name you use after `ssh`, or *This computer* if it has a GPU. A server needs four blocks of commands, each with its own *Copy*. The first copies the engine, the site and the job. The second starts the run, which goes on when you close the window. The third says how it stands, as often as you ask. The fourth brings the finished project here. On this computer one command does it all. *For an AI agent* shows a page to give to an agent instead, which then starts the job, watches it and fetches the result. The browser remembers the server, the GPU and the folder for the next job.
 
 Two times of a moving world are easily confused:
 
@@ -123,6 +135,38 @@ Two times of a moving world are easily confused:
 - **Time step** is how often every known path is computed for the positions of that moment. This is the time step of the channel, and it is exact at every step. Take the finest step you will need, because an export can use a coarser one but not a finer one.
 
 *Advanced settings* in a step hold the fields of a job that few need, each with a sentence. The reasons behind the recommended ranges are in [Parameters](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/parameters.md). The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`. It keeps the draft while the browser tab is open.
+
+### Running a job
+
+First choose where it runs. *A server* is named as you name it after `ssh`, which must connect without asking for a password. *This computer* is the one the viewer runs on. Its graphics cards appear with their free memory and how busy they are, and a job can use several of them. *Folders* says where the projects go and, on a server, where the engine and the site lie. The browser remembers all this for the next job.
+
+Then there are three ways to run it:
+
+- **Run it here.** One press on *Start* does everything. For a server, the viewer copies the engine, the site and the job, which takes some seconds once they are there. The engine's doctor looks at the job, and it starts. Each step says what came of it. If one fails, it says why and what to do. When the doctor only advises to wait, *Start anyway* appears.
+- **Commands.** The same steps as text for a terminal, each with its own *Copy*.
+- **For an AI agent.** A page to give to an agent, which then starts the job, watches it and fetches the result.
+
+The run belongs to the computer it runs on. It goes on when you close the page or the viewer, and when the connection breaks.
+
+If a run is at work on the server with another version of the engine, copying stops and says so, because the run still needs its own. Wait for it, or name another folder under *Engine and site in*.
+
+### Runs
+
+Each run shows its state, how much is done, the time left, its cards and its size. A click on it opens the rest: which of the four parts it is in (run, check, pack, doctor), the last lines of its log, its warnings, and what the doctor says about it now. For a finished run this includes a table of its links.
+
+| Button | Does |
+|---|---|
+| Pause | The run saves its state after the step at hand and frees the card |
+| Resume | It goes on from there, on the same card or on another one |
+| Stop | Ends it now, after asking. It can be resumed from its last checkpoint |
+| Fetch | Copies a finished project from the server to this computer and checks every file. A project that is here already is never written over |
+| Open in Explore | Opens a finished project that is on this computer |
+
+No button deletes a project. *Hide* takes a server off the list, and its runs go on. *Another server* adds one whose runs were started in another way.
+
+The list asks every few seconds while it is open. A server that does not answer is asked less and less often, and the page keeps showing what it said last.
+
+Starting and steering need the same right as saving: a viewer on this computer, or the access key. A read-only viewer lists the runs in its own folders and has no buttons for them.
 
 ## Export
 
@@ -151,7 +195,9 @@ The page runs a small piece first and shows the time and size of the whole. For 
 | `--cache-gb` | memory for loaded stations, 6 by default |
 | `RTV_ENGINE` | the engine, `src/sionna/rt/sim` of sionna-rt-weber, when it is not next to the viewer |
 | `RTV_SITE` | the site folder for Simulation, when it is not next to the viewer |
-| `RTV_ENGINE_PYTHON` | the Python with sionna-rt-weber installed, for the full diffuse pass and for trying an instant |
+| `RTV_ENGINE_PYTHON` | the Python with sionna-rt-weber installed, for simulations on this computer, the full diffuse pass and trying an instant |
+| `RT_PROJECTS` | the folder that fetched projects go to, when it is not `rt_projects` beside the site folder |
+| `RTV_SETTINGS` | the folder in which the viewer remembers open projects and servers, `~/.rtviewer` by default |
 
 A page address keeps the run, link, time and view, so it can be sent to a colleague or saved.
 
@@ -164,7 +210,7 @@ ssh <host> '~/rt_viewer/serve.sh <projects_root> 36'  # there: run it for 36 hou
 
 `serve.sh` makes an access key on its first start. Open `http://<server>:8765/?key=<key>` once and the browser keeps it. The connection is not encrypted, so use it inside a network you trust or through an SSH tunnel. From other machines, projects cannot be opened or closed in the page.
 
-Without a key the viewer listens on its own computer only. To show runs to anyone who reaches the address, start it with `--host <address> --read-only`. Every view works then, and nothing can be exported, tried, saved, stopped or deleted.
+Without a key the viewer listens on its own computer only. To show runs to anyone who reaches the address, start it with `--host <address> --read-only`. Every view works then, and nothing can be exported, tried, saved, started, stopped or deleted. No other computer is asked or named.
 
 After an update, a viewer that is still running says at the top of the page that it is older than its files. Restart it then.
 
@@ -176,5 +222,7 @@ After an update, a viewer that is still running says at the top of the page that
 | No run can be read: this viewer reads runs with the simulation engine | Clone sionna-rt-weber next to the viewer, or set `RTV_ENGINE` |
 | The engine is older than this viewer needs | Update sionna-rt-weber |
 | A project has skipped runs | Rest the pointer on it in the Project menu to see why. A run of an earlier format is not read: simulate it again with the present engine |
+| A server cannot be reached | Type `ssh <name>` in a terminal. It must connect without a question; if it asks about the server's key or for a password, settle that first |
+| A run is at work with another engine | Wait until that run is done, or name another folder under *Engine and site in* |
 | User … is not in the scene at this time | The body that carries the user has left, or has not come yet. Move the time |
 | Cannot listen on port 8765 | A viewer is already running there. Use it, close it or choose another `--port` |

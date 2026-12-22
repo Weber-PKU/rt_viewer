@@ -11,7 +11,8 @@ import { buildDrawControls, buildLayers, sceneHover, setBasisPills } from './car
 import { buildCharts, closeModal, drawModal, renderCharts } from './channelviews.js';
 import { initExportView, toggleUser } from './exportview.js';
 import { renderLinkList, selectLink, selectPath, stepLink } from './links.js';
-import { initBench } from './bench.js';
+import { B, initBench } from './bench.js';
+import { flyButton, initFly } from './fly.js';
 import { drawPot } from './overtime.js';
 import { closeOverview, initOverview, openOverview, overviewOpen } from './overview.js';
 import { buildParams } from './params.js';
@@ -22,7 +23,7 @@ import { exportCharts, exportCsv, exportJson, exportScene } from './saveview.js'
 import { setRatePills, setTick, setupSceneResize, setupScrub, togglePlay, trackReadout } from './timeline.js';
 import { applyTracks, colourCarrier, initWorld } from './world.js';
 import { onTheme, toggleTheme } from './theme.js';
-import { locateInReal, realOn } from './shape.js';
+import { locateInReal, realOn, realView } from './shape.js';
 import { frameRun, setMode } from './tabs.js';
 import { loadRun, openFolderIn, openProjectIn, runDetails } from './run.js';
 
@@ -44,6 +45,8 @@ async function init() {
   setBasisPills();
   buildDrawControls();
   $('frameBtn').onclick = () => S.mode === 'export' ? frameRun() : realOn() ? locateInReal() : scene.frameLink();
+  $('frameBtn').before(flyButton());
+  initFly(() => overviewOpen() || !$('modal').hidden ? null : S.mode === 'simulation' ? B.scene && B.scene.view : !S.det.A ? null : realOn() ? realView() : scene);
   $('layersBtn').onclick = () => { $('layers').hidden = !$('layers').hidden; $('layersBtn').classList.toggle('on', !$('layers').hidden); };
   buildLayers();
   const clip = $('clipZ'), op = $('opac');

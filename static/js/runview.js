@@ -68,7 +68,7 @@ function fromPage(into) {
 }
 function after(t, anyway) {
   if (t.state === 'done') return [h('div', { class: 'xp-tools' }, h('button', { class: 'btn-text', onclick: () => openStep('follow') }, 'See how it runs →'))];
-  const open = t.state === 'failed' && t.doctor ? t.doctor.points.filter(p => p.state !== 'ok') : [];
+  const open = t.state === 'failed' && t.doctor ? t.doctor.points.filter(p => p.state !== 'ok').slice(1) : [];         // the first one is in the answer, with what to do
   return [...open.map(p => h('div', { class: 'fo-point' }, h('b', {}, `${p.what}: `), p.says, p.do ? h('div', {}, `→ ${p.do}`) : null)), t.anyway ? h('div', { class: 'xp-tools' }, h('button', { class: 'btn-text', onclick: anyway }, 'Start anyway')) : null].filter(Boolean);
 }
 

@@ -10,6 +10,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FOV, MAX_POLAR, walk } from './camera.js';
 import { color } from './theme.js';
 import { LEVELS, firstLevel } from './realquality.js';
 import { dress, merged, readModel, softEdges } from './realparts.js';
@@ -18,6 +19,7 @@ import { Actors } from './realactors.js';
 
 const HAZE = new THREE.Color(0.60, 0.70, 0.80), SUN = new THREE.Color(1.0, 0.93, 0.82);       // linear
 const EYE = 1.6, MOVING_AREA = 70;                                // eye height; half the width of the area in which moving bodies cast shadows
+const LEAST = 1.5;                                                // nearest that the mouse wheel comes to the point the camera turns about
 const NEAR = 0.3;                                                 // nearest distance that is drawn, on the ground
 const POLE = 0.09;                                                // radius of a station's pole, metres
 const NEAR_USER = 14, OVER_USER = 2.6;                            // metres from the user the camera goes along with, and above the point it looks at, when it comes from afar
@@ -32,15 +34,15 @@ function solidOnly(ao) {
 }
 
 export class RealisticView {
-  // on: {pickUser(id), progress(share)}
+  // on: {pickUser(id), progress(share), letGo()}; letGo: the camera follows nobody any more
   constructor(el, on) {
     this.el = el; this.on = on; this.on_ = false; this.time = 0; this.clock = { value: 0 };
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.70;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap; this.renderer.info.autoReset = false;
     this.renderer.domElement.className = 'real-canvas'; el.append(this.renderer.domElement);
-    this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(50, 1, NEAR, 6000); this.camera.up.set(0, 0, 1);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.maxPolarAngle = Math.PI * 0.497; this.controls.minDistance = 1.5; this.controls.zoomSpeed = 1.2;
+    this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(FOV, 1, NEAR, 6000); this.camera.up.set(0, 0, 1);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.maxPolarAngle = MAX_POLAR; this.controls.minDistance = LEAST; this.controls.zoomSpeed = 1.2;
     this.controls.addEventListener('change', () => this.draw());
     this.levelName = firstLevel(this.renderer.getContext()); this.top = 0;                    // height of the highest thing that stands
     this.still = new THREE.Group(); this.scene.add(this.still);
@@ -217,8 +219,13 @@ export class RealisticView {
 
   // ------------------------------------------------------------------------------------------- time and drawing
   show(on) { this.on_ = on; this.renderer.domElement.hidden = !on; if (on) this._size(); }
-  // Take over the camera of the plain scene: the same place, looking at the same point.
-  lookFrom(position, target) { this.camera.position.copy(position); this.controls.target.copy(target); this.controls.update(); this.followed = false; this.draw(); }
+  // Look from a place at a point. The point moves along the line of sight if it is nearer than the wheel may come, so that the picture stays.
+  lookFrom(position, target) {
+    const d = target.clone().sub(position); if (d.length() < LEAST) d.setLength(LEAST * 1.001);
+    this.camera.position.copy(position); this.controls.target.copy(position).add(d); this.controls.update(); this.followed = false; this.draw();
+  }
+  // Move about, in metres to the right, ahead and up. Whoever walks away follows nobody.
+  fly(right, ahead, up) { if (this.follow) { this.follow = false; this.on.letGo(); } walk(this.camera, this.controls, right, ahead, up); this.draw(); }
   setTime(t, moving = false) {
     this.time = t; this.clock.value = t / 1000;
     if (this.trees) this.trees.wind.uWind.value = this.level.wind && moving ? 1 : 0;

@@ -7,6 +7,7 @@
 import { debounce, fmt, h } from './util.js';
 import { Draft } from './draft.js';
 import { BY_HAND, fieldsOf, message, stepOf } from './jobfields.js';
+import { flyButton } from './fly.js';
 import { Motion } from './motion.js';
 import { BenchScene } from './benchscene.js';
 import { STEPS } from './benchsteps.js';
@@ -54,7 +55,7 @@ function build(page) {
   ui = { top: h('div', { class: 'bn-top' }), steps: h('div', { class: 'bn-steps' }), cost: h('div', {}), say: h('div', { class: 'bn-say' }), strip: h('div', { class: 'bn-strip' }), hint: h('div', { class: 'bn-hint', hidden: true }), rows: new Map() };
   const shape = pillsEl([['3d', '3D'], ['plan', 'Plan']], '3d', v => B.scene.view.setView(v), 'pills glass'), all = h('button', { class: 'btn-text glass', onclick: () => B.scene.frame() }, 'Show all');
   page.replaceChildren(ui.steps,
-    h('div', { class: 'bn-mid' }, h('section', { class: 'card flush bn-scene' }, el, h('div', { class: 'ov ov-tr' }, shape, all), ui.hint), ui.strip),
+    h('div', { class: 'bn-mid' }, h('section', { class: 'card flush bn-scene' }, el, h('div', { class: 'ov ov-tr' }, shape, flyButton(), all), ui.hint), ui.strip),
     h('aside', { class: 'bn-side' }, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'What it takes')), h('div', { class: 'card-body' }, ui.cost, ui.say))));
   B.scene = new BenchScene(el, {
     pickStation: name => { if (B.step !== 'stations') return openStep('stations', name); B.picked = B.picked === name ? null : name; redraw(); },

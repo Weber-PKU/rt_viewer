@@ -448,7 +448,8 @@ body[data-view=export] #sceneWrap { flex: 1 1 auto; height: auto !important; min
 .xp-bar i { display: block; height: 100%; background: var(--accent); }
 
 /* folded details, version, Overview */
-.brand-v { font: 10px var(--mono); color: var(--ink-3); }
+.brand-v { font: 10px var(--mono); color: var(--ink-3); } .brand-by { font-size: 10px; color: var(--ink-3); white-space: nowrap; }
+.fly-box { position: relative; } .fly { position: absolute; right: 0; top: 36px; width: 216px; padding: 8px 12px 10px; } .fly .srow { grid-template-columns: 40px 1fr 52px; margin-bottom: 4px; } .fly-key { display: grid; grid-template-columns: 62px 1fr; font-size: 11px; color: var(--ink-2); line-height: 1.7; }
 .more { margin-top: 8px; border-top: 1px solid var(--line-2); padding-top: 6px; }
 .more > summary { cursor: pointer; font-size: 11px; color: var(--ink-2); list-style-position: inside; user-select: none; }
 .more > summary:hover { color: var(--accent); }

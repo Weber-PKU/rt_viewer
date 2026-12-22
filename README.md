@@ -1,6 +1,6 @@
 # RT viewer
 
-See what a ray-tracing simulation computed: which paths reach a user, what channel they make, and how both change while people and cars move. The viewer is a local web page. It reads runs made with [sionna-rt-weber](https://github.com/Weber-PKU/sionna-rt-weber), our build of Sionna RT, prepares new ones and exports their channels.
+See what a ray-tracing simulation computed: which paths reach a user, what channel they make, and how both change while people and cars move. The viewer is a local web page. It reads runs made with [sionna-rt-weber](https://github.com/Weber-PKU/sionna-rt-weber), our build of Sionna RT, prepares and runs new ones and exports their channels.
 
 ![Explore: one link at one millisecond, with its paths, channel and metrics](screenshots/explore.png)
 
@@ -36,7 +36,7 @@ A project can also bring its scene as it looks in daylight. *Realistic* shows it
 
 ![Realistic: the same place and moment in daylight](screenshots/realistic.png)
 
-**Simulation** prepares the next run step by step on a map: the scene, the stations, the users and their movement, and the mechanisms by which waves reach them. The time, the disk space and the risks stand beside every choice. On a computer with a GPU you can try one instant before you decide. At the end you get the commands that run it on a server or on this computer, or a page for an AI agent that does it for you.
+**Simulation** prepares the next run step by step on a map: the scene, the stations, the users and their movement, and the mechanisms by which waves reach them. The time, the disk space and the risks stand beside every choice. On a computer with a GPU you can try one instant before you decide. Then start it from the page, on this computer or on a server that you reach with ssh. The list of runs shows how each one stands, and pauses, resumes, stops and fetches them. The same is there as commands, and as a page for an AI agent.
 
 ![Simulation: a station is moved on the map, the estimate follows](screenshots/simulation.png)
 

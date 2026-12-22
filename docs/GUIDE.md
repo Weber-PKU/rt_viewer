@@ -64,7 +64,7 @@ Diffuse paths are too many to store at every step. A run keeps the strongest one
 | Over time | Tracking runs, over the whole window: path gain by mechanism, the strongest single paths, the SNR, delay and angular spread, K factor, largest Doppler shift, and the share of power that appeared or vanished since the step before. Click to move the time |
 | Over frames | Static runs: power, SNR, eType II loss or participation ratio over the frames |
 
-Most of *Over time* is stored with the run and appears at once. The strongest single paths are read from the run, and the SNR is computed when the antennas or the choice of paths differ from the run's. A run checked before 2026-12-22 stores only its power; rtflow's `tools/track_check.py <run> --series` adds the rest.
+Most of *Over time* is stored with the run and appears at once. The strongest single paths are read from the run, and the SNR is computed when the antennas or the choice of paths differ from the run's. A run checked before 2026-12-22 stores only its power; `sim/cli.py check <run> --series` of the engine adds the rest.
 
 *Save view*, at the top right, saves the scene and the charts as images, or the numbers as JSON or CSV.
 
@@ -113,9 +113,9 @@ The evidence is in [LESSONS.md](https://github.com/Weber-PKU/sionna-rt-weber/blo
 | `--project <folder>` | open one project (repeatable) |
 | `--port`, `--open` | another port, open the browser |
 | `--cache-gb` | memory for loaded stations, 6 by default |
-| `RTV_RTFLOW` | the `rtflow` folder of sionna-rt-weber when it is not next to the viewer |
+| `RTV_ENGINE` | the engine, `src/sionna/rt/sim` of sionna-rt-weber, when it is not next to the viewer |
 | `RTV_SITE` | the site folder for New simulation, when it is not next to the viewer |
-| `RTV_WEBER3_PYTHON` | the Python with sionna-rt weber.3, for the full diffuse pass |
+| `RTV_ENGINE_PYTHON` | the Python with sionna-rt weber.3, for the full diffuse pass |
 
 A page address keeps the run, link, time and view, so it can be sent to a colleague or saved.
 
@@ -135,6 +135,6 @@ After an update, a viewer that is still running says at the top of the page that
 | The page says | Do |
 |---|---|
 | The viewer on disk is newer than the running one | Close the viewer and start it again |
-| Exports need the tools of sionna-rt-weber | Clone it next to the viewer, or set `RTV_RTFLOW` |
-| The tools are older than this viewer needs | Update sionna-rt-weber |
+| This needs the simulation engine | Clone sionna-rt-weber next to the viewer, or set `RTV_ENGINE` |
+| The engine is older than this viewer needs | Update sionna-rt-weber |
 | Cannot listen on port 8765 | A viewer is already running there. Use it, close it or choose another `--port` |

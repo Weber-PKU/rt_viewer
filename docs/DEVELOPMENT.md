@@ -26,7 +26,7 @@ The two repositories meet in three places, and each is checked:
 |---|---|
 | run formats (`campus_rt.rt_run/1`, `/2`, `/4`, `/5`) | the viewer lists only formats it reads and says why it skips a run |
 | the reader `rtlib`, a copy of which travels in every project | the functions the viewer needs are looked up when a project is opened ([PROJECT_FORMAT.md](PROJECT_FORMAT.md#the-rtlib-interface)) |
-| the export tools, used from the installed rtflow | `INTERFACE` in `rtlib/exportspec.py` against `NEEDS` in `export.py` |
+| the engine (`src/sionna/rt/sim`: its command line `cli.py` and its data package `data/`) for new simulations and exports | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `tools.py` |
 
 A change that the other side must follow raises `INTERFACE` and `NEEDS` together.
 
@@ -56,12 +56,16 @@ The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (
 | `server.py` | HTTP server (standard library): static files, the API, the same-origin rules |
 | `projects.py` | the `.rtviewer` manifest, the per-project rtlib import and its checks, recent projects |
 | `track.py` | tracking runs (`campus_rt.rt_run/4` and `/5`): world poses, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
-| `newrun.py` | New simulation: passes the page's job to rtflow's `tools/job.py`, writes the commands |
+| `tools.py` | where the engine is, whether it fits, how its command line is called, and the site folder |
+| `newrun.py` | New simulation: passes the page's job to the engine, writes the commands |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
-| `export.py` | exports: plans, trials, jobs; it starts rtflow's `track_export.py` for tracking runs and writes static ones itself |
+| `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` for tracking runs and writes static ones itself |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
 | `static/index.html`, `static/css/app.css` | page layout and style |
-| `static/js/main.js` | page state, requests, panels, channel views, timeline |
+| `static/js/main.js`, `static/js/state.js` | the start of the page, its views and opening a run; the state all modules share |
+| `static/js/request.js` | asks the server for the current link and draws the answer everywhere |
+| `static/js/links.js`, `params.js`, `cards.js`, `timeline.js`, `channelviews.js`, `overtime.js` | the parts of Explore, one file each |
+| `static/js/world.js`, `reference.js`, `projectmenu.js`, `saveview.js`, `controls.js` | a tracking run in the scene, comparing, the project menu, saving images and numbers, small form controls |
 | `static/js/dsp.js` | the computations of the channel views (beam domain, antenna grids), also run by the tests |
 | `static/js/exportview.js`, `static/js/overview.js`, `static/js/newrun.js` | the Export, Overview and New simulation views |
 | `static/js/scene3d.js` | the 3D scene (three.js) |

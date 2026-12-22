@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import engine  # noqa: E402
 import projects  # noqa: E402
+import tools  # noqa: E402
 import track  # noqa: E402
 
 STATIC = HERE / "static"
@@ -286,8 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs],
                                "viewer": {"version": projects.VERSION}})
         if u.path == "/api/about":                           # this viewer and the export tools it uses
-            import export
-            return self._json({"version": projects.VERSION, "formats": sorted(projects.SUPPORTED_FORMATS), "tools": export.tools_info(),
+            return self._json({"version": projects.VERSION, "formats": sorted(projects.SUPPORTED_FORMATS), "tools": tools.info(),
                                "environment": {d: v for d, v in projects.environment().items()}})
         if u.path == "/api/projects":
             prs, _ = self.store.snapshot()

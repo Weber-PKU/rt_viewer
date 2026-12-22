@@ -14,6 +14,7 @@ import pytest
 import engine
 import export
 import server
+import tools
 import track
 from conftest import PROJECT, TRACKED
 
@@ -247,7 +248,7 @@ def test_projects_root_opens_what_arrives(tmp_path):
     assert store.open_roots() == []
     d = tmp_path / "p"
     d.mkdir()
-    shutil.copytree(export.RTFLOW / "rtlib", d / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(tools.SIM / "data", d / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
     (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "kind": "tracked", "runs": ["."], "library": {"rtlib": "."}}))
     (pr,) = store.open_roots()
     assert pr.summary()["kind"] == "tracked" and store.open_roots() == []
@@ -263,7 +264,7 @@ def test_an_export_of_a_viewer_that_is_gone(svc, tmp_path, monkeypatch):
     out.mkdir(parents=True)
     req = {"links": [0, 1, 2, 3], "t0_ms": 0, "t1_ms": 8000, "device": "cpu"}
     (out / "request.json").write_text(json.dumps(req))
-    other = subprocess.Popen([sys.executable, "-s", str(export.TOOL), str(run.path), str(out / "request.json"), str(out)],
+    other = subprocess.Popen(tools.command("export", run.path, out / "request.json", out),
                              stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)       # as the viewer before left it
     try:
         t0 = time.time()
@@ -274,7 +275,7 @@ def test_an_export_of_a_viewer_that_is_gone(svc, tmp_path, monkeypatch):
         for act in (export.resume, export.discard):
             with pytest.raises(engine.BadRequest):
                 act(svc.store, RUN, "x_other")
-        again = subprocess.run([sys.executable, "-s", str(export.TOOL), str(run.path), str(out / "request.json"), str(out)], capture_output=True, text=True)
+        again = subprocess.run(tools.command("export", run.path, out / "request.json", out), capture_output=True, text=True)
         assert again.returncode == export.BUSY and str(other.pid) in again.stdout and other.poll() is None
         assert export.stop(svc.store, RUN, "x_other")["status"] == "stopped"
         assert other.wait(10) is not None

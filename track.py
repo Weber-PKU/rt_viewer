@@ -1,4 +1,4 @@
-"""Tracked world runs (campus_rt.rt_run/4 and /5, rtflow docs/RUN_FORMAT_4.md) for the RT viewer.
+"""Tracked world runs (campus_rt.rt_run/4 and /5, RUN_FORMAT_4.md of the engine) for the RT viewer.
 
 Such a run holds one world window in which every path is solved at a fixed step (`solve_ms`: 1 ms, or a fraction in /5).
 A tick is a time in ms, whole or not; a step counts solutions (step k is the time k * solve_ms). The viewer reads a run in the same page and
@@ -9,7 +9,7 @@ with the same channel code as a static run; this module turns "link L at tick t"
     chains/<bs>_pass<n>.npz    what each path is (types, stable object ids)
     preview/<bs>/<tick>.npz    the strongest paths of every pass with their interaction points, every preview_ms: the
                                points of the per-ms paths that the preview holds, and the diffuse pass (second pass)
-    check/series.npz           curves over time of every link, computed once after the run (rtflow rtlib/curves.py)
+    check/series.npz           curves over time of every link, computed once after the run (sim/data/curves.py of the engine)
     world/agents.json, traj.npz  poses of agents and UEs (cubic Hermite on 10 ms knots, read here by the documented rule)
     scene/*.ply, scene/agents/*.ply  buildings and agent parts
 
@@ -88,7 +88,7 @@ def omni_power(a: np.ndarray) -> np.ndarray:
 # ----------------------------------------------------------------------------------------------- world poses
 class Poses:
     """Agents and UEs at any time from world/agents.json and traj.npz: cubic Hermite in position and unwrapped yaw on
-    10 ms knots (rtflow worldgen/README.md, Read poses). The UE sits at the carrier's position plus the mount
+    10 ms knots (sim/world/gen/README.md of the engine, Read poses). The UE sits at the carrier's position plus the mount
     offset rotated by the yaw; its orientation is a fixed draw per UE ("random") or the carrier's yaw ("heading")."""
 
     def __init__(self, run_dir: Path, policy: str):
@@ -772,7 +772,7 @@ class SeriesJob:
         for k in CURVES:
             v = self.svc.stored(self.info, self.link, k)
             if v is None:
-                raise BadRequest("this run stores no such curves; write them with rtflow tools/track_check.py <run> --series")
+                raise BadRequest("this run stores no such curves; write them with sim/cli.py check <run> --series")
             self.arrays[k][:] = v
         self.done = self.T
 

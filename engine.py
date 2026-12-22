@@ -1,6 +1,6 @@
 """Data and channel engine of the RT viewer.
 
-Reads run folders of the format campus_rt.rt_run/1 (rtflow docs/RUN_FORMAT.md; /2 and the tracked worlds of /4, see track.py,
+Reads run folders of the format campus_rt.rt_run/1 (RUN_FORMAT.md of the engine; /2 and the tracked worlds of /4, see track.py,
 read the same way) of the open projects (projects.py,
 PROJECT_FORMAT.md) through the project's rtlib (RawPaths.load) and computes,
 for one link and one set of viewer settings, everything the page shows: the paths split by class, depth and
@@ -1188,7 +1188,7 @@ def omni_metrics(lp: LinkPaths, sel):
 def layer_gain(H):
     """Power gain [T] of one layer sent with full channel knowledge over every station port and received along the user's
     strongest direction, per RBG, averaged over RBGs: the largest eigenvalue of H H^H for H [T, G, Q, N]. For one user port
-    it is the power summed over the station ports (MRT). The same layer as rtflow's training datasets (h = u^H H)."""
+    it is the power summed over the station ports (MRT). The same layer as in the training datasets of an export (h = u^H H)."""
     p = (H.abs() ** 2).sum(-1)                                                            # [T, G, Q]
     if H.shape[2] == 1:
         return p[..., 0].mean(1)

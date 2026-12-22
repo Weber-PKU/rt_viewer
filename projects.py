@@ -84,12 +84,17 @@ _LIBS: dict[str, Lib] = {}
 
 
 def load_rtlib(folder: Path) -> Lib:
-    """Import <folder>/rtlib (or folder itself if it is the package) under a private name; cached per path.
-    Checks that the package offers what the viewer uses (REQUIRED)."""
+    """The reader of a project: <folder>/rtlib, or folder itself if it is the package."""
     folder = Path(folder).resolve()
-    pkg = folder if (folder / "__init__.py").exists() and folder.name == "rtlib" else folder / "rtlib"
+    return load_reader(folder if (folder / "__init__.py").exists() and folder.name == "rtlib" else folder / "rtlib")
+
+
+def load_reader(pkg: Path) -> Lib:
+    """Import a reader package (a project's rtlib, or the engine's sim/data, which it is a copy of) under a private name;
+    cached per path. Checks that it offers what the viewer uses (REQUIRED)."""
+    pkg = Path(pkg).resolve()
     if not (pkg / "__init__.py").exists():
-        raise ProjectError(f"no rtlib package at {pkg}")
+        raise ProjectError(f"no reader package at {pkg}")
     key = str(pkg)
     with _LOCK:
         if key in _LIBS:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import sys
 import time
 
 import numpy as np
@@ -14,6 +13,7 @@ import pytest
 import engine
 import export
 import newrun
+import tools
 import track
 from conftest import TMP, TRACKED
 from test_track import dec, finished, own_times  # noqa: F401  (own_times keeps the user's file of export times untouched)
@@ -26,9 +26,7 @@ LINKS, N = (3, 23), 40                                              # links kept
 @pytest.fixture(scope="module")
 def half():
     """(service, reader of the source run) with the half-ms run open."""
-    lib = export._xs().__name__.rsplit(".", 1)[0]
-    import importlib
-    tr = importlib.import_module(f"{lib}.trackrun")
+    tr = tools.data("trackrun")
     src, p = tr.TrackRun(SRC), TMP / "half"
     r = p / "half"
     r.mkdir(parents=True)
@@ -52,9 +50,9 @@ def half():
                     x = src.paths_at(l["id"], k)
                     b.add(1, np.full(len(x["chain"]), l["id"]), k, x)
         b.write(r / "paths" / s / "0000000.npz", {l["id"]: l["tau_ref_s"] for l in links})
-    shutil.copytree(export.RTFLOW / "rtlib", p / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(tools.SIM / "data", p / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
     (p / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "half", "runs": ["."], "library": {"rtlib": "."}}), encoding="utf-8")
-    subprocess.run([sys.executable, "-s", str(export.RTFLOW / "tools/track_check.py"), str(r), "--series", "--no-gpu"], check=True, capture_output=True, timeout=170)
+    subprocess.run(tools.command("check", r, "--series", "--no-gpu"), check=True, capture_output=True, timeout=170)
     return track.service(engine.Store([p], 1.0)), src
 
 
@@ -131,7 +129,8 @@ def test_new_simulation(half, tmp_path, monkeypatch):
     shutil.copytree(SRC / "world", site / "channels/s/worlds/w/data")
     shutil.copy(SRC / "scene/scene.xml", site / "modeling/s/v1/rt/simple/s.xml")
     (site / ".rtsite").write_text(json.dumps({"site": "s", "name": "mysite", "scene": {"version": "v1"}}))
-    (site / "channels/s/links_v1.json").write_text(json.dumps({"base_stations": [{"name": "A"}, {"name": "B"}], "links": [{"id": 0}]}))
+    stations = [{"name": n, "position": [x, 0, 10], "orientation": [0, 0.2, 0]} for n, x in (("A", 0), ("B", 50))]
+    (site / "channels/s/links_v1.json").write_text(json.dumps({"base_stations": stations, "links": [{"id": 0}]}))
     monkeypatch.setenv("RTV_SITE", str(site))
     svc, _ = half
     o = newrun.options(svc.store)

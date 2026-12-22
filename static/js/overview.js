@@ -75,7 +75,7 @@ async function records(checks, tech, det, wanted) {
   if (!wanted()) return;
   checks.replaceChildren();
   const c = r.check;
-  if (!c) checks.append(h('div', { class: 'note' }, 'This run was not checked (tools/track_check.py or tools/check_run.py of rtflow does it).'));
+  if (!c) checks.append(h('div', { class: 'note' }, 'This run was not checked (the engine does it: sim/cli.py check <run>).'));
   else {
     checks.append(h('div', { class: 'rp-sub' }, h('b', { class: c.verdict === 'pass' ? 'ok' : 'bad' }, c.verdict === 'pass' ? 'Passed' : 'Failed'), ` on ${c.checked}`));
     checks.append(h('table', { class: 'rp-grid' }, ...Object.entries(c.checks).map(([k, v]) => {
@@ -96,7 +96,7 @@ async function records(checks, tech, det, wanted) {
   if (about && about.tools.problem) tech.append(h('div', { class: 'note warn' }, about.tools.problem));
   const lib = det.library || {}, i = det.info || {};
   tech.append(more('ovTech', 'Versions and paths', kv([
-    ['Project', det.project ? det.project.path || det.project.name : ''], ['Made with', `rtflow ${i.code_version || '—'}${i.site_version ? `, site ${i.site_version}` : ''}`],
+    ['Project', det.project ? det.project.path || det.project.name : ''], ['Made with', `engine ${i.code_version || '—'}${i.site_version ? `, site ${i.site_version}` : ''}`],
     ['Reader', `${lib.path || '—'}${lib.commit ? ` (${lib.commit})` : ''}`], about && ['Export tools', `${about.tools.path}${about.tools.commit ? ` (${about.tools.commit})` : ''}`],
     ['Here', Object.entries((about && about.environment) || {}).map(([k, v]) => `${k} ${v || '—'}`).join(', ')],
     ['GPU memory', r.gpu_peak_mib ? `${fmtInt(r.gpu_peak_mib)} MiB at most` : '—'], ['Files', Object.entries(r.sizes || {}).map(([k, v]) => `${k} ${gb(v)}`).join(', ')]])));

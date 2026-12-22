@@ -19,7 +19,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
 | `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the export tools it uses (path, commit, interface) with `problem` when they do not fit |
 | `GET /api/new/options` | New simulation: worlds, users and stations of the site, production settings, recommended intervals, simulations under way |
-| `POST /api/new/describe` | body `{job}`: `problems`, `advice` and `estimate` of a job file, from rtflow's `tools/job.py` |
+| `POST /api/new/describe` | body `{job}`: `problems`, `advice` and `estimate` of a job file, from the engine's `sim/cli.py describe` |
 | `POST /api/new/save` | body `{job, server: {alias, projects, gpu}}`: writes the job file into the site and returns its `path` and the `commands` that run it |
 | `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run; `basis` is `v` (as the page's path gain) or `vv` (runs checked before 2026-12-22) |
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |

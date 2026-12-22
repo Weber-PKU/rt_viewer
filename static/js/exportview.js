@@ -1,7 +1,7 @@
 // Export view: the whole run on the plan, with what to export chosen beside it. Left: links (a table of users and
 // stations) and the project's exports. Middle: the page's own scene and timeline, so the world moves here as elsewhere,
 // and below them the power of the chosen links over the run, on which the time range is dragged. Right: what to write.
-// Every rule lives in the export tool (rtflow rtlib/exportspec.py): the page builds a request and shows what the
+// Every rule lives in the export tool (sim/data/exportspec.py of the engine): the page builds a request and shows what the
 // server says about it (/api/export/plan).
 import * as THREE from 'three';
 import { $, h, fmt, fmtInt, debounce, copyText, hz, CLASSES, CLASS_NAME, ACCENT } from './util.js';
@@ -12,7 +12,6 @@ const span = s => s >= 5400 ? (s / 3600).toFixed(1) + ' h' : s >= 90 ? Math.roun
 const POL = [['V', 'V'], ['H', 'H'], ['VH', 'V + H'], ['cross', '±45°']];
 const FORMS = new Map();                      // run id -> form, kept while the page is open
 let C = null, X = null, det = null, alive = 0, on = false, timer = null, ov = { links: {} }, marks = null, plan = null;
-const trackLines = new Map();
 
 export function initExportView(ctx) {         // {getRun, getSettings, getLink, getTick, setTick, getJson, postJson, scene}
   C = ctx;

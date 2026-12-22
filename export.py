@@ -1,12 +1,12 @@
 """Exports of a run (the page's Export view).
 
-Tracked runs are exported by one tool, rtflow's tools/track_export.py (sionna-rt-weber): here the request is checked
-with the tool's own rules (rtlib/exportspec.py), the tool is started as a subprocess, and its progress is reported. The
-same request can be turned into commands for the server that holds the run. The full diffuse pass needs sionna-rt
-2.2.1+weber.3 and a GPU, so that request runs in its own environment; any other runs in the viewer's.
+Tracked runs are exported by one tool, the engine's `cli.py export` (tools.py says where the engine is): here the request
+is checked with the engine's own rules (sim/data/exportspec.py), the tool is started as a subprocess, and its progress is
+reported. The same request can be turned into commands for the server that holds the run. The full diffuse pass needs our
+build of Sionna RT and a GPU, so that request runs in its own environment; any other runs in the viewer's.
 
 A static run holds one snapshot; its channel is what the page shows, so it is computed by the viewer (engine.py) and
-written in the same form (docs/EXPORT_FORMAT.md in rtflow).
+written in the same form (EXPORT_FORMAT.md of the engine).
 
 Time. A small piece of the export can be run first (measure(): the tool's --test), which gives the time, the size of the
 path tables and one channel to look at. Finished exports and measurements also leave their speed in
@@ -17,15 +17,11 @@ An export that was stopped or interrupted keeps its files and its checkpoint; re
 Every export is a folder <project>/exports/<time>_<name>/ with an export.json, so the list of exports is read from the
 project and survives a restart of the viewer.
 
-A running export holds a lock on its folder (rtlib/exportlock.py), so an export started by another viewer, or by this one
+A running export holds a lock on its folder (sim/data/exportlock.py), so an export started by another viewer, or by this one
 before it was restarted, is still seen as running; it can be watched and stopped, and is never started twice.
-
-Environment variables: RTV_RTFLOW (rtflow folder, default the one of ../sionna_rt_weber or ../sionna-rt-weber),
-RTV_WEBER3_PYTHON (Python with the custom build, default the venv sionna_weber3).
 """
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import shlex
@@ -44,17 +40,10 @@ import numpy as np
 
 import engine
 import projects
+import tools
 
 TIMES = projects.RECENT.parent / "export_times.json"          # speeds of earlier exports on this computer
-HERE = Path(__file__).resolve().parent
-FOLDERS = ("sionna_rt_weber", "sionna-rt-weber")              # next to this folder: our name, and the name `git clone` gives
-RTFLOW = Path(os.environ["RTV_RTFLOW"]) if os.environ.get("RTV_RTFLOW") else next(
-    (p for f in FOLDERS if (p := HERE.parent / f / "rtflow").is_dir()), HERE.parent / FOLDERS[0] / "rtflow")
-NEEDS = 3                                                     # rtlib/exportspec.py INTERFACE this viewer was written for
 BUSY = 3                                                      # exit code of the tool: another process writes the folder
-WEBER3_PY = Path(os.environ.get("RTV_WEBER3_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
-                                ("Scripts/python.exe" if os.name == "nt" else "bin/python")))
-TOOL = RTFLOW / "tools" / "track_export.py"
 TYPICAL = {"none": (5.0, 0.012), "preview": (5.0, 0.03), "full": (45.0, 0.6)}     # start (s), per link and tick (s), 128 ports
 TABLE_BYTES = {"none": 2.5e5, "preview": 5e5, "full": 6e6}                        # path tables per link and tick
 
@@ -63,38 +52,10 @@ def is_tracked(run) -> bool:
     return getattr(run, "kind", None) == "track"
 
 
-def _xs(module: str = "exportspec"):
-    """The request rules of the installed tool (its rtlib/exportspec.py), or another module of its rtlib. A tool older than
-    this viewer is refused with what to do, instead of failing halfway."""
-    try:
-        lib = projects.load_rtlib(RTFLOW)
-        xs = importlib.import_module(f"{lib.name}.exportspec")
-    except (projects.ProjectError, ImportError) as e:
-        raise engine.DataError(f"exports need the tools of sionna-rt-weber, and there are none at {RTFLOW}: clone "
-                               f"github.com/Weber-PKU/sionna-rt-weber next to this viewer, or set RTV_RTFLOW ({e})") from e
-    have = getattr(xs, "INTERFACE", 1)
-    if have < NEEDS:
-        raise engine.DataError(f"the tools at {RTFLOW} are older than this viewer needs (interface {have}, needed {NEEDS}): "
-                               "update sionna-rt-weber")
-    return xs if module == "exportspec" else importlib.import_module(f"{lib.name}.{module}")
-
-
-def tools_info() -> dict:
-    """Which export tools this viewer uses and whether they fit it, for the page (Overview)."""
-    out = {"path": str(RTFLOW), "needs": NEEDS, "interface": None, "commit": None, "problem": None}
-    try:
-        out["interface"] = _xs().INTERFACE
-        f = RTFLOW / "CODE_VERSION"
-        out["commit"] = f.read_text().strip() if f.exists() else projects.load_rtlib(RTFLOW).commit
-    except engine.DataError as e:
-        out["problem"] = str(e)
-    return out
-
-
 def _holder(out: Path) -> dict | None:
     """The process writing an export folder now ({pid, host}), or None."""
     try:
-        return _xs("exportlock").holder(out)
+        return tools.data("exportlock").holder(out)
     except engine.DataError:
         return None
 
@@ -103,20 +64,20 @@ def _request(spec: dict) -> dict:
     return {k: v for k, v in spec.items() if k not in ("run", "name")}
 
 
+def _command(run, out: Path, diffuse: str) -> list[str]:
+    """The export of a tracking run as a command; the full diffuse pass is solved anew, so it needs the ray tracer."""
+    return tools.command("export", run.path, out / "request.json", out, tracing=diffuse == "full")
+
+
 def _name(spec: dict) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in (spec.get("name") or "export"))[:40]
-
-
-def full_problem() -> str | None:
-    """Why the full diffuse pass cannot be solved on this computer (None: it can)."""
-    return None if WEBER3_PY.exists() else f"this computer has no Python with sionna-rt weber.3 at {WEBER3_PY}"
 
 
 def resolve(store, spec: dict):
     run = store.run(spec["run"])
     if not is_tracked(run):
         return run, _static_plan(store, run, spec)
-    xs = _xs()
+    xs = tools.data()
     try:
         return run, xs.plan(run.info, run.links, list(run.stations.values()), run.objects, _request(spec))
     except xs.ExportError as e:
@@ -133,7 +94,7 @@ def plan(store, spec: dict) -> dict:
         out.update(seconds=round(1 + 0.05 * out["links"]), known="typical", bytes_paths=0, blocked=None)
     else:
         out.update(_cost(run, p, spec))
-        out["blocked"] = full_problem() if out["diffuse"] == "full" else None
+        out["blocked"] = tools.tracer_problem() if out["diffuse"] == "full" else None
     if out["bytes_H"] + (out["bytes_paths"] or 0) > 0.95 * free:
         out["blocked"] = f"the disk has {free / 2 ** 30:.0f} GB free"
     return out
@@ -208,8 +169,8 @@ def measure(store, spec: dict) -> dict:
     run, p = resolve(store, spec)
     if not is_tracked(run):
         raise engine.BadRequest("a static export takes seconds; there is nothing to try")
-    if p.diffuse == "full" and full_problem():
-        raise engine.BadRequest(full_problem())
+    if p.diffuse == "full" and tools.tracer_problem():
+        raise engine.BadRequest(tools.tracer_problem())
     key = _key(run, spec)
     with _LOCK:
         t = _TESTS.get(key)
@@ -229,8 +190,7 @@ def _measure(t: dict, run, request: dict, kind: dict):
     d = Path(tempfile.mkdtemp(prefix="rtv_export_"))
     try:
         (d / "request.json").write_text(json.dumps(request))
-        py = WEBER3_PY if request.get("diffuse") == "full" else sys.executable
-        t["process"] = subprocess.Popen([str(py), "-s", str(TOOL), str(run.path), str(d / "request.json"), str(d), "--test"],
+        t["process"] = subprocess.Popen([*_command(run, d, request.get("diffuse")), "--test"],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
         if t.get("cancelled"):
             t["process"].kill()
@@ -392,10 +352,8 @@ def _progress(out: Path) -> dict:
 
 def _run_tool(job: Job, run, diffuse: str, kind: dict):
     try:
-        py = WEBER3_PY if diffuse == "full" else sys.executable
         with open(job.out / "export.log", "a") as log:
-            p = subprocess.Popen([str(py), "-s", str(TOOL), str(run.path), str(job.out / "request.json"), str(job.out)],
-                                 stdout=log, stderr=subprocess.STDOUT)
+            p = subprocess.Popen(_command(run, job.out, diffuse), stdout=log, stderr=subprocess.STDOUT)
             while p.poll() is None:
                 if job.stop:
                     p.kill(); p.wait()
@@ -482,12 +440,12 @@ def server_commands(store, spec: dict) -> dict:
     if not srv.get("run_dir") or not srv.get("alias"):
         raise engine.BadRequest("this project does not say on which server it was made (PROVENANCE.json, server)")
     out = f"{srv['project_dir']}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
-    q = shlex.quote
+    q, sim, n = shlex.quote, tools.SERVER_SIM, tools.NEEDS
     lines = [f"# on {srv['alias']}; set GPU to a card that is free. Running these lines again goes on where an export stopped",
              f"GPU={srv.get('gpu') or 0}; PY=~/venvs/sionna_weber3/bin/python; OUT={q(out)}",
-             f'grep -qE "^INTERFACE = ({NEEDS}|[{NEEDS + 1}-9]|[1-9][0-9])" ~/rtflow/rtlib/exportspec.py || echo "~/rtflow is older than this viewer: sync it first (rtflow/scripts/sync_server.sh)"',
+             f'grep -qE "^INTERFACE = ({n}|[{n + 1}-9]|[1-9][0-9])" {sim}/data/exportspec.py || echo "the engine there is older than this viewer: sync it first (rtflow/scripts/sync_server.sh)"',
              "mkdir -p $OUT && cat > $OUT/request.json <<'EOF'", json.dumps(_request(spec)), "EOF",
-             f"CUDA_VISIBLE_DEVICES=$GPU setsid nohup $PY -s ~/rtflow/tools/track_export.py {q(srv['run_dir'])} $OUT/request.json $OUT "
+             f"CUDA_VISIBLE_DEVICES=$GPU setsid nohup $PY -s {sim}/cli.py export {q(srv['run_dir'])} $OUT/request.json $OUT "
              "> $OUT/export.log 2>&1 < /dev/null &",
              "# how far it is: cat $OUT/progress.json   (the file is gone when the export is done: export.json then says done)",
              "# then on this computer (Git Bash)",
@@ -529,14 +487,14 @@ def _static_plan(store, run, spec: dict) -> dict:
     Q, N = rs.ue_elem.num_slants, rs.bs_array.num_ports
     freqs = rs.freqs_prb if spec.get("freq") == "prb" else rs.freqs_rbg
     return {"links": len(ids), "ticks": 1, "F": F, "K": K, "shape": [1, F, Q, N], "axes": ["tick", "frequency", "user port", "station port"],
-            "facts": _xs().facts(freqs, len(rs.freqs_prb), rs.scs_hz, int(s["freq"]["rbg_size"] or run.system()["rbg_size"]),
+            "facts": tools.data().facts(freqs, len(rs.freqs_prb), rs.scs_hz, int(s["freq"]["rbg_size"] or run.system()["rbg_size"]),
                                  rs.bs_array, rs.ue_elem, run.frequency_hz),
             "bytes_H": 8 * len(ids) * F * K, "channels": True, "paths": False, "layout": "links", "diffuse": spec.get("diffuse", "none"), "ids": ids, "settings": s,
             "stations": sorted({run.link[i]["bs"] for i in ids})}
 
 
 def _run_static(job: Job, store, run, spec: dict, p: dict):
-    lock = _xs("exportlock").acquire(job.out)
+    lock = tools.data("exportlock").acquire(job.out)
     try:
         s, files, rs = p["settings"], {}, None
         _mark(job.out, status="running", request=_request(spec), links=[{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]], ticks={"count": 1})
@@ -562,7 +520,7 @@ def _run_static(job: Job, store, run, spec: dict, p: dict):
               links=[{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]], ticks={"count": 1},
               grid={"at": spec.get("freq", "rbg"), "freqs_hz": [float(x) for x in freqs]},
               antennas={"station": rs.bs_array.to_dict(), "ue": rs.ue_elem.to_dict(), "tau_ref": s["tau_ref"],
-                        "port_order": _xs().PORT_ORDER},
+                        "port_order": tools.data().PORT_ORDER},
               files={"H": files}, finished=time.strftime("%Y-%m-%d %H:%M:%S %z"), seconds=round(time.time() - job.t0, 1))
         job.finish("done")
     except Exception as e:  # noqa: BLE001 -- reported in the panel

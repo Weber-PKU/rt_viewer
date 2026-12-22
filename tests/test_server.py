@@ -214,17 +214,17 @@ def test_the_page_and_the_server_say_their_version(srv, monkeypatch):
     assert req(port, "GET", "/api/runs")[1]["viewer"]["version"] == "0.9.0" and 'content="0.9.0"' not in req(port, "GET", "/")[1].decode()
 
 
-def test_export_tools_that_do_not_fit_are_named(srv, monkeypatch, tmp_path):
-    import export
+def test_an_engine_that_does_not_fit_is_named(srv, monkeypatch, tmp_path):
+    import tools
     port, store = srv
     a = req(port, "GET", "/api/about")[1]
-    assert a["tools"]["problem"] is None and a["tools"]["interface"] >= export.NEEDS and a["version"] == P.VERSION
-    monkeypatch.setattr(export, "NEEDS", 99)
+    assert a["tools"]["problem"] is None and a["tools"]["interface"] >= tools.NEEDS and a["version"] == P.VERSION
+    monkeypatch.setattr(tools, "NEEDS", 99)
     assert "older than this viewer needs" in req(port, "GET", "/api/about")[1]["tools"]["problem"]
     spec = {"spec": {"run": run_id(store)}}
     st, out = req(port, "POST", "/api/export/plan", spec)
     assert st == 422 and "update sionna-rt-weber" in out["error"]
-    monkeypatch.setattr(export, "RTFLOW", tmp_path / "none")
+    monkeypatch.setattr(tools, "SIM", tmp_path / "none")
     assert "clone github.com/Weber-PKU/sionna-rt-weber" in req(port, "GET", "/api/about")[1]["tools"]["problem"]
 
 

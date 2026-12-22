@@ -153,7 +153,7 @@ function build() {
         tr ? row('Content', check('channels', 'Channel H'), check('paths', 'Path tables', 'Every path of every tick: coefficient, delay, Doppler, directions, interactions')) : '',
         row('Diffuse', pills(tr ? [['none', 'none'], ['preview', 'preview'], ['full', 'full']] : [['none', 'none'], ['full', 'as traced']], 'diffuse')), facts('fDiffuse'),
         pathsFrom ? row('Paths', pathsFrom) : '', chosenText('filters', f, e.filters, filterText) ? h('div', { class: 'xp-note' }, chosenText('filters', f, e.filters, filterText)) : '',
-        tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'), row('Interference', gainCheck()), facts('fGain'))),
+        tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'), row('Also', gainCheck()), facts('fGain'))),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Frequency')), h('div', { class: 'card-body' },
       row('Points', pills([['rbg', 'per RBG'], ['prb', 'per PRB']], 'freq')),
       row('Grid', num('prbs', 1, 275), mini('PRB ×'), pick('scs', [[15, '15 kHz'], [30, '30 kHz'], [60, '60 kHz'], [120, '120 kHz']]), mini(', RBG'), num('rbg', 1, 32, 44)), facts('fFreq'),
@@ -286,7 +286,7 @@ function show(p) {
     det.track && p.test !== 'done' && p.test !== 'running' && !p.blocked && !S.readOnly ? link('Try now', trial, p.diffuse === 'full' ? 'Takes about a minute on the GPU' : 'Takes a few seconds') : '');
   el.fShape.textContent = p.channels ? `H [${p.shape.map((s, i) => `${fmtInt(s)} ${p.axes[i]}`).join(', ')}], complex64${p.layout === 'links' ? ', one array per link' : '; an episode is one station. Physical path gain: no noise or interference folded in'}.` : 'Path tables only.';
   const more = p.links_computed - p.links;
-  el.fGain.textContent = !X.channels ? 'It is taken from the channels, so it needs Channel H.' : !p.station_gain ? '' : `Also writes how strongly each chosen user receives each of the ${det.stations.length} stations, as the mean of |H|²${det.track ? p.layout === 'dataset' ? ' over an episode' : ' at every tick' : ''}. ${more ? `For this ${fmtInt(more)} more link${more > 1 ? 's are' : ' is'} computed than written, which takes about ${+(p.links_computed / p.links).toFixed(1)} times as long.` : 'All links of these users are exported anyway, so it takes no longer.'}`;
+  el.fGain.textContent = !X.channels ? 'It is taken from the channels, so it needs Channel H.' : !p.station_gain ? '' : `For computing interference: how strongly each chosen user receives each of the ${det.stations.length} stations, as the mean of |H|²${det.track ? p.layout === 'dataset' ? ' over an episode' : ' at every tick' : ''}. ${more ? `${fmtInt(more)} more link${more > 1 ? 's are' : ' is'} computed for it, which takes about ${+(p.links_computed / p.links).toFixed(1)} times as long.` : 'All links of these users are exported anyway, so it takes no longer.'}`;
   el.fFreq.replaceChildren(facts([['Carrier', `${hz(f.carrier_hz)}, λ ${(f.wavelength_m * 100).toFixed(2)} cm`], ['Bandwidth', `${hz(f.bandwidth_hz)} (${f.num_prb} PRB of ${hz(f.prb_hz)})`],
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
     ['RBGs', `${f.rbgs} of ${hz(f.rbg_hz)}${f.last_rbg_hz !== f.rbg_hz ? `, the last ${hz(f.last_rbg_hz)}` : ''}`]]));

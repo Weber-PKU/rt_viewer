@@ -55,6 +55,14 @@ export function elementFields(antenna, orientation, k) {
 export const slantAxes = (antenna, orientation) => elementFields({ ...antenna, pattern: 'iso' }, orientation, toWorld(rotation(orientation), [1, 0, 0]));
 
 // ------------------------------------------------------------------------------------------- the field of a path
+// Whether a path's traced matrix says anything about this station antenna. Reflections, diffraction and transmission are
+// linear in the field, so their matrix holds for any antenna. Diffuse scattering depends on the polarisation it was traced
+// with: such a path holds only for the station's traced polarisation and orientation (the rule of engine.diffuse_validity).
+export function holdsFor(traced, station, orientation) {
+  const turn = (a, b) => { const d = (a - b) % (2 * Math.PI); return Math.abs(d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d); };
+  return !traced.diffuse || (traced.tx.polarization === station.polarization && orientation.every((v, i) => turn(v, traced.txOrientation[i]) <= 1e-6));
+}
+
 // The field {re, im} a path arrives with, for each slant of the station. `path`: m, the traced matrix as [re, im] pairs
 // m[r][t], and the unit directions kt (from the station) and kr (from the user towards the arriving wave); `traced`: the
 // ports it was traced with, {tx: {polarization}, txOrientation}, isotropic. The user's traced ports are V and H, upright.
@@ -106,10 +114,27 @@ export function ellipsePoints(el, at, size, n = 72) {
   return Array.from({ length: n + 1 }, (_, i) => { const t = i / n * 2 * Math.PI; return add(at, add(scale(el.major, k * Math.cos(t)), scale(el.minor, -k * Math.sin(t)))); });
 }
 
-// Cross-polar ratios of a path in dB: how much of a wave sent vertical (horizontal) arrives as such, over the rest. Only
-// for paths traced with V and H ports; null otherwise.
+// Cross-polar ratios of a path in dB: how much of a wave sent vertical (horizontal) arrives as such, over the rest. They are
+// read from the traced matrix, so there is one for each of the ports V and H that it was traced with; null for the others,
+// and for both where the station was traced with slanted ports.
 export function crossPolarRatios(path, traced) {
-  if (traced.tx.polarization !== 'VH') return null;
-  const p = (r, t) => path.m[r][t][0] ** 2 + path.m[r][t][1] ** 2;
-  return { vertical: Math.min(db(p(0, 0)) - db(p(1, 0)), 99), horizontal: Math.min(db(p(1, 1)) - db(p(0, 1)), 99) };
+  const sent = { V: ['V'], H: ['H'], VH: ['V', 'H'] }[traced.tx.polarization] || [], p = (r, t) => path.m[r][t][0] ** 2 + path.m[r][t][1] ** 2;
+  const ratio = (name, own) => { const t = sent.indexOf(name); return t < 0 || p(0, t) + p(1, t) === 0 ? null : Math.min(db(p(own, t)) - db(p(1 - own, t)), 99); };
+  return { vertical: ratio('V', 0), horizontal: ratio('H', 1) };
+}
+
+const EMPTY = 1e-12;                                                  // 120 dB under what the path can carry is rounding, not a field
+
+// What a path does with the wave of slant s of a station: {shape, axes, shares}, its ellipse and, for each element of the
+// user, the field direction and the share it takes. `ratios` are always there, as traced. For antennas the path was not
+// traced for ('antenna'), or where nothing arrives ('empty'), shape is null and `why` names the reason.
+// antennas: {station, stationAngles, user, userAngles}
+export function arrival(path, traced, antennas, s) {
+  const { station, stationAngles, user, userAngles } = antennas, out = { ratios: crossPolarRatios(path, traced), shape: null, why: null };
+  if (!holdsFor(traced, station, stationAngles)) return { ...out, why: 'antenna' };
+  const E = arrivingFields(path, traced, station, stationAngles)[s];
+  const strongest = path.m.flat().reduce((sum, [re, im]) => sum + re * re + im * im, 0);
+  if (!(fieldPower(E) > EMPTY * strongest)) return { ...out, why: 'empty' };
+  const axes = elementFields(user, userAngles, path.kr);
+  return { ...out, shape: ellipse(E, path.kr), axes, shares: axes.map(f => match(f, E)) };
 }

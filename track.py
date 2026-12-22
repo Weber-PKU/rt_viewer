@@ -602,7 +602,7 @@ class Service:
             if len(rows):
                 parts.append(engine.PassPaths(
                     2, pv["p2_a"][rows], pv["p2_tau"][rows].astype(np.float64), pv["p2_k_t"][rows].astype(np.float64),
-                    pv["p2_k_r"][rows].astype(np.float64), np.zeros(len(rows)), pv["p2_types"][rows],
+                    pv["p2_k_r"][rows].astype(np.float64), np.full(len(rows), np.nan), pv["p2_types"][rows],
                     pv["p2_objects"][rows].astype(np.int32), tx(2), ort_of(2), rx, True, self._points(pv, 2, rows),
                     pv["p2_chain"][rows]))
         return engine.assemble(info, link, parts, tick)
@@ -683,7 +683,7 @@ class Service:
                 or turned is not None and np.abs(np.asarray(turned, float) - own).max() > 1e-6
                 or not same({"num_prb": fr.get("num_prb"), "rbg_size": fr.get("rbg_size"),
                              "scs_hz": None if fr.get("scs_khz") is None else fr["scs_khz"] * 1e3}, sy)
-                or set(f["classes"]) != set(engine.CLASSES) or f.get("depths") is not None or f.get("materials_off")):
+                or set(f["classes"]) != set(engine.CLASSES) or f.get("depths") is not None or f.get("materials_off") or f.get("prune_channel")):
             return None
         return g, float(self._record(info)["gain_step_ms"])
 

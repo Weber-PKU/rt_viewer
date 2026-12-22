@@ -47,6 +47,8 @@ The **Polarisation** card first gives the power between every pair of ports. Cli
 
 The scene draws the same ellipse near the user, across the path.
 
+A diffuse path was traced for one station polarisation and orientation. After you change either of them, the card says *unavailable* in place of the ellipse and the shares, and keeps the cross-polar ratio as traced.
+
 ### Realistic
 
 *Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it. The target button goes to the selected user at street level.
@@ -81,7 +83,8 @@ Diffuse paths are too many to store at every step. A run keeps the strongest one
 | Antenna domain | Magnitude or phase of every element at the centre of the band |
 | Beam domain | The same channel seen as beams (2D Fourier transform of the panel). Paths going down appear below the centre |
 | Antenna × frequency, Time × frequency | Magnitude over the band |
-| Power delay profile, Angular spectrum, Doppler spectrum | Where the power lies, by mechanism |
+| Power delay profile, Angular spectrum | Where the power lies, by mechanism |
+| Doppler spectrum | The same over the Doppler shift. In a tracking run the shifts are the solved ones, which include the motion of the bodies that a path meets, and the axis covers all of them. The dotted lines mark what the speed of the user alone can cause. Diffuse previews store no shift, so the chart names their share of the power and leaves them out |
 | Over time | Tracking runs, over the whole window: path gain by mechanism, the strongest single paths, the SNR, delay and angular spread, K factor, largest Doppler shift, and the share of power that appeared or vanished since the step before. Click to move the time |
 | Over frames | Static runs: power, SNR, eType II loss or participation ratio over the frames |
 

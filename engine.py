@@ -389,7 +389,7 @@ class PassPaths:
     tau: np.ndarray            # float64 [P]
     k_t: np.ndarray            # [P, 3]
     k_r: np.ndarray            # [P, 3]
-    doppler: np.ndarray        # [P] stored Doppler
+    doppler: np.ndarray        # [P] stored Doppler shift in Hz; NaN where the run stores none (diffuse previews of a moving run)
     types: np.ndarray          # uint8 [P, d]
     objects: np.ndarray | None  # int32 [P, d]
     traced_tx: object          # rtlib ArraySpec
@@ -419,6 +419,7 @@ class LinkPaths:
     lib: object = None         # the project's rtlib (projects.Lib)
     frequency_hz: float = 3.5e9
     tick: int | None = None    # tracked runs: the tick these paths belong to
+    doppler: np.ndarray | None = None      # tracked runs: [P] the solved shift in Hz, moving bodies included; NaN where none is stored
 
     @property
     def n(self):
@@ -456,7 +457,8 @@ def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths
     return LinkPaths(run.uid, link, run.stations[bs], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
                      matsets, np.concatenate([np.full(len(p.tau), p.k, np.int8) for p in parts]), omni,
                      np.concatenate([p.tau for p in parts]), np.concatenate([p.k_t for p in parts]).reshape(-1, 3),
-                     np.concatenate([p.k_r for p in parts]).reshape(-1, 3), types, objects, run.lib, run.frequency_hz, tick)
+                     np.concatenate([p.k_r for p in parts]).reshape(-1, 3), types, objects, run.lib, run.frequency_hz, tick,
+                     None if tick is None else np.concatenate([p.doppler for p in parts]).astype(np.float64))
 
 
 def _classify(types: np.ndarray) -> np.ndarray:
@@ -934,6 +936,12 @@ def coefficients(store: Store, lp: LinkPaths, rs: Resolved):
     return store.coef_cache.put(key, res)
 
 
+def path_doppler(lp: LinkPaths, rs: Resolved) -> np.ndarray:
+    """Doppler shift of every path in Hz. A moving run has solved it, with the user and every body a path touches in motion;
+    a still run is given the speed and heading of the user, and nothing else moves."""
+    return lp.doppler if lp.doppler is not None else lp.k_r @ rs.velocity / wavelength(rs.fc)
+
+
 def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, device, double: bool = True):
     """Per-path complex gains G [V, K] (K = Q*S*M, order: UE slant, BS slant, element), with the carrier phase
     relative to tau_ref and the array phases of rtlib.synth; plus delays relative to tau_ref and Doppler [V].
@@ -948,7 +956,7 @@ def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, devi
     pos = element_positions(rs.bs_array, rs.bs_ort, fc)                                   # [M, 3]
     phase = 2 * np.pi / lam * (kt @ pos.T)                                                # [V, M]
     dtau = lp.tau[idx] - rs.tau_ref
-    fd = lp.k_r[idx] @ rs.velocity / lam
+    fd = np.nan_to_num(path_doppler(lp, rs)[idx])            # a moving run is shown at one instant, where the shift has no effect
     a = A[idx] * np.exp(-2j * np.pi * fc * dtau)[:, None, None]                            # [V, Q, S]
     V, Q, S = a.shape
     cdt = torch.complex128 if double else torch.complex64
@@ -1096,7 +1104,8 @@ def _hist(x, w, cls, edges):
 def spectra(lp: LinkPaths, sel, pw: dict, rs: Resolved):
     """Binned power by class [4, bins] for both power bases: delay, azimuth/zenith of departure and arrival, Doppler.
     The delay window covers 99.99 % of the selected power in both bases (at most 3000 ns); the power beyond it is
-    reported per basis as `overflow` (share of the selected power)."""
+    reported per basis as `overflow` (share of the selected power). The Doppler axis covers every selected path; the share of
+    power whose shift is not stored is reported as `unknown`."""
     out = {}
     tau0 = lp.tau.min() if lp.n else 0.0
     ex = (lp.tau - tau0) * 1e9
@@ -1113,9 +1122,9 @@ def spectra(lp: LinkPaths, sel, pw: dict, rs: Resolved):
     edges_d = np.linspace(0, span, nb + 1)
     az = lambda k: np.degrees(np.arctan2(k[:, 1], k[:, 0]))
     el = lambda k: np.degrees(np.arcsin(np.clip(k[:, 2], -1, 1)))
-    lam = wavelength(rs.fc)
-    vmax = max(np.linalg.norm(rs.velocity) / lam, 1e-3)
-    fd = lp.k_r @ rs.velocity / lam
+    fd = path_doppler(lp, rs)
+    known = np.isfinite(fd)
+    vmax = max(np.linalg.norm(rs.velocity) / wavelength(rs.fc), np.abs(fd[sel & known]).max(initial=0.0), 1e-3)
     axes = {"delay": (ex, edges_d, "excess delay (ns)"),
             "aod_az": (az(lp.k_t), np.linspace(-180, 180, 181), "azimuth of departure (deg)"),
             "aoa_az": (az(lp.k_r), np.linspace(-180, 180, 181), "azimuth of arrival (deg)"),
@@ -1125,15 +1134,16 @@ def spectra(lp: LinkPaths, sel, pw: dict, rs: Resolved):
     for name, (x, edges, label) in axes.items():
         e = {"edges": [float(edges[0]), float(edges[-1])], "bins": len(edges) - 1, "label": label}
         for basis, w in pw.items():
-            e[basis] = b64(_hist(x, np.where(sel, w, 0.0), lp.cls, edges))
+            e[basis] = b64(_hist(x, np.where(sel & np.isfinite(x), w, 0.0), lp.cls, edges))
         out[name] = e
     out["delay"]["tau0_ns"] = float(tau0 * 1e9)
-    over = {}
+    over, unknown = {}, {}
     for basis, w in pw.items():
         ws = np.where(sel & np.isfinite(w), w, 0.0)
         tot = ws.sum()
         over[basis] = float(ws[ex > span].sum() / tot) if tot > 0 else 0.0
-    out["delay"]["overflow"] = over
+        unknown[basis] = float(ws[~known].sum() / tot) if tot > 0 else 0.0
+    out["delay"]["overflow"], out["doppler"]["unknown"] = over, unknown
     return out
 
 
@@ -1260,7 +1270,7 @@ def drawn_paths(lp: LinkPaths, run: Run, sel, pw: dict, d: dict, rs: Resolved):
     bs_pos = np.asarray(lp.bs["position"], float)
     ue_pos = np.asarray(lp.link["position"], float)
     names = run.materials
-    lam = wavelength(rs.fc)
+    fd = path_doppler(lp, rs)
     out = []
     order = np.nonzero(ray_mask)[0]
     order = order[np.argsort(-np.nan_to_num(p[order], nan=0.0), kind="stable")]
@@ -1284,7 +1294,7 @@ def drawn_paths(lp: LinkPaths, run: Run, sel, pw: dict, d: dict, rs: Resolved):
                     "p_omni_db": _f(db(pw["omni"][j])), "rel_db": _f(db(p[j] / pmax)),
                     "aod": [float(np.degrees(np.arctan2(kt[1], kt[0]))), float(np.degrees(np.arcsin(np.clip(kt[2], -1, 1))))],
                     "aoa": [float(np.degrees(np.arctan2(kr[1], kr[0]))), float(np.degrees(np.arcsin(np.clip(kr[2], -1, 1))))],
-                    "fd_hz": float(kr @ rs.velocity / lam), "kt": kt.tolist(), "kr": kr.tolist(),
+                    "fd_hz": _f(fd[j]), "kt": kt.tolist(), "kr": kr.tolist(),
                     "m": np.stack([a.real, a.imag], -1).tolist()})              # the traced matrix [user port][station port] [re, im]
     sc_pos, sc_p = [], []                              # the diffuse interaction of each diffuse path kept as a point
     for j in np.nonzero(pts_mask)[0]:
@@ -1418,7 +1428,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         "settings": s,
         "resolved": {"bs_array": arr.to_dict(), "bs_orientation_deg": np.degrees(rs.bs_ort).tolist(),
                      "bs_orientation_traced_deg": np.degrees(rs.bs_ort_traced).tolist(),
-                     "traced": {str(p.k): {"tx": p.traced_tx.to_dict(), "tx_orientation": np.asarray(p.traced_tx_ort, float).tolist()} for p in lp.passes},
+                     "traced": {str(p.k): {"tx": p.traced_tx.to_dict(), "tx_orientation": np.asarray(p.traced_tx_ort, float).tolist(), "diffuse": p.diffuse_pass} for p in lp.passes},
                      "ue_element": rs.ue_elem.to_dict(), "ue_orientation_deg": np.degrees(rs.ue_ort).tolist(),
                      "velocity": rs.velocity.tolist(), "speed_mps": speed, "frequency_hz": rs.fc, "wavelength_m": lam,
                      "fd_max_hz": speed / lam, "tau_ref_ns": rs.tau_ref * 1e9,

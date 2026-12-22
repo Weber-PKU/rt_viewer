@@ -124,6 +124,14 @@ function spectrumSeries(r, key) {
   return { series: out, x: [x0, x0 + nb * dx], label: sp.label, max: mx, dx };
 }
 
+// What the Doppler spectrum holds: in a still run the motion set in Parameters, in a moving run the solved shift of every
+// path, with the bodies it touches in motion; the dotted lines are what the user's own speed can cause.
+function dopplerNote(r) {
+  const v = r.resolved, own = v.speed_mps > 0 ? `user ${fmt(v.speed_mps * 3.6, 1)} km/h, ±${fmt(v.fd_max_hz, 1)} Hz` : 'user at rest', none = r.spectra.doppler.unknown[S.view.basis];
+  if (!r.track) return v.speed_mps > 0 ? `${fmt(v.speed_mps * 3.6, 1)} km/h · ±${fmt(v.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz';
+  return `${own}, bodies moving too${none > 0 ? ` · ${pct(none, 1)} of the power without a stored shift (diffuse)` : ''}`;
+}
+
 // Marker lines of a spectrum for response r: its own boresight, element beam edges (38.901 element only) and Doppler limits.
 function markers(r, key) {
   const rs = r.resolved, sector = rs.bs_array.pattern === 'tr38901', vl = [];
@@ -172,7 +180,7 @@ export function drawChart(id, plot, sub) {
         const ov = r.spectra.delay.overflow ? r.spectra.delay.overflow[S.view.basis] : 0;
         return `${fmt(s.dx, 1)} ns bins · first ${fmt(r.spectra.delay.tau0_ns, 0)} ns${ov > 1e-3 ? ` · ${pct(ov, 1)} beyond ${fmt(s.x[1], 0)} ns` : ''}`;
       }
-      if (id === 'dop') return r.resolved.speed_mps > 0 ? `${fmt(r.resolved.speed_mps * 3.6, 1)} km/h · ±${fmt(r.resolved.fd_max_hz, 1)} Hz` : 'user at rest: all power at 0 Hz';
+      if (id === 'dop') return dopplerNote(r);
       return '2° bins · world frame';
     };
     const subs = [...new Set(R.map(([, r], i) => subOf(r, per[i])))];

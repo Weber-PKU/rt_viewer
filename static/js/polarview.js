@@ -8,7 +8,7 @@ import { $, fmt, h, POL_TEXT, slants } from './util.js';
 import { color, paint, rgbStr, seq } from './theme.js';
 import { pillsEl } from './controls.js';
 import { currentLink, curStation, frameIdx, S, scene } from './state.js';
-import { arrivingFields, crossPolarRatios, elementFields, ellipse, ellipsePoints, match, slantAxes } from './polar.js';
+import { arrival, ellipsePoints, slantAxes } from './polar.js';
 import { buildParams } from './params.js';
 import { refresh } from './request.js';
 
@@ -29,13 +29,13 @@ export function antennasNow(which = 'A') {
     user: over(d.system.ue, s.ue), userAngles: s.ue.orientation_deg ? rad(s.ue.orientation_deg) : link.ue_orientation || [0, 0, 0] };
 }
 
-// What the selected path does with the wave of station port s: its ellipse, and the share each port of the user takes.
-function arrival(ray, which, s) {
-  const r = S.resp[which].resolved, t = r.traced[ray.pass], traced = { tx: t.tx, txOrientation: t.tx_orientation }, a = antennasNow(which);
-  const E = arrivingFields(ray, traced, a.station, a.stationAngles)[Math.min(s, slants(a.station.polarization) - 1)];
-  const taken = elementFields(a.user, a.userAngles, ray.kr);
-  return { shape: ellipse(E, ray.kr), shares: taken.map(f => match(f, E)), axes: taken, ratios: crossPolarRatios(ray, traced), antennas: a };
+// What the selected path does with the wave of station port s, for the antennas as they stand now (polar.js, arrival).
+function arrivalNow(ray, which, s) {
+  const t = S.resp[which].resolved.traced[ray.pass], a = antennasNow(which);
+  return { ...arrival(ray, { tx: t.tx, txOrientation: t.tx_orientation, diffuse: t.diffuse }, a, Math.min(s, slants(a.station.polarization) - 1)), sent: t.tx.polarization };
 }
+const WHY = { antenna: sent => `Unavailable: this diffuse path was traced for a station polarised ${POL_TEXT[sent]} that points as in the run. Diffuse scattering depends on both, so it says nothing about the antenna set here.`,
+  empty: () => 'Unavailable: no field arrives from this port of the station.' };
 
 // ------------------------------------------------------------------------------------------- the scene
 // Draws the antennas' directions and, for a selected path, its ellipse. Called for every change, also while a slider moves.
@@ -47,7 +47,8 @@ export function drawPolarScene() {
   }
   const p = S.pinned;
   if (!p || !S.resp[p.which]) { scene.setEllipse(null); return; }
-  const got = arrival(p.ray, p.which, S.settings.port.s), at = scene.ellipsePlace(p.ray);
+  const got = arrivalNow(p.ray, p.which, S.settings.port.s), at = scene.ellipsePlace(p.ray);
+  if (!got.shape) { scene.setEllipse(null); return; }
   scene.setEllipse({ which: p.which, points: ellipsePoints(got.shape, at, 1.5), color: PORT[S.settings.port.s] });
 }
 
@@ -80,18 +81,24 @@ function pairTable(A, a) {
       ...pair.flatMap((row, q) => [h('span', { class: 'mini', style: { color: paint(PORT[q]) } }, name(a.user.polarization, q)), ...row.map((v, s) => cell(v, q, s))]))];
 }
 
+const CROSS_TIP = 'As traced: a wave sent vertical (V) or horizontal (H) at the station, power that arrives in the same over the other polarisation';
+function crossPolarText({ ratios: { vertical: v, horizontal: x }, sent }) {
+  const said = [v === null ? null : `V ${fmt(v, 1)}`, x === null ? null : `H ${fmt(x, 1)}`].filter(Boolean);
+  return said.length ? `${said.join(', ')} dB` : `unavailable: traced with ${POL_TEXT[sent]} ports`;
+}
 function pathPart({ ray, which }) {
-  const N = slants(antennasNow(which).station.polarization), s = Math.min(S.settings.port.s, N - 1), g = arrival(ray, which, s), e = g.shape;
+  const N = slants(antennasNow(which).station.polarization), s = Math.min(S.settings.port.s, N - 1), g = arrivalNow(ray, which, s), e = g.shape;
+  const ratios = ['Cross-polar', crossPolarText(g)], head = h('div', { class: 'sub' }, h('span', { class: 'label' }, `Selected path${which === 'B' ? ' · reference' : ''}`), h('span', { class: 'r mini' }, 'as the user sees it'));
+  if (!e) return [head, h('div', { class: 'note' }, WHY[g.why](g.sent)), h('div', { class: 'kv' }, h('span', { class: 'k', title: CROSS_TIP }, ratios[0]), h('span', { class: 'v', title: CROSS_TIP }, ratios[1]))];
   const sum = g.shares.reduce((x, y) => x + y, 0), ports = g.shares.length > 1;
   const rows = [['Shape', e.axialRatioDb > LINE_DB ? 'linear' : e.axialRatioDb < 1 ? `circular, ${e.sense}-handed` : `elliptic, ${e.sense}-handed`],
     ['Tilt', e.axialRatioDb < 1 ? '—' : `${fmt(Math.round(e.tiltDeg) || 0, 0)}° from vertical`], ['Axial ratio', e.axialRatioDb > LINE_DB ? `over ${LINE_DB} dB` : `${fmt(e.axialRatioDb, 1)} dB`],
-    ['Cross-polar', g.ratios ? `V ${fmt(g.ratios.vertical, 1)}, H ${fmt(g.ratios.horizontal, 1)} dB` : 'traced for one polarisation'],
+    ratios,
     ['User takes', ports ? `${g.shares.map(pct).join(' + ')} = ${pct(sum)}` : `${pct(sum)} (${fmt(10 * Math.log10(Math.max(sum, 1e-6)), 1)} dB)`]];
   const tips = { Shape: 'The curve that the tip of the electric field runs along, as the user sees it looking into the wave', Tilt: 'Of the long axis; positive to the right, seen by the user',
-    'Axial ratio': 'Long over short axis: 0 dB is a circle, large is a line', 'Cross-polar': 'A wave sent vertical (V) or horizontal (H) at the station: power that arrives in the same over the other polarisation',
+    'Axial ratio': 'Long over short axis: 0 dB is a circle, large is a line', 'Cross-polar': CROSS_TIP,
     'User takes': 'Share of the arriving power that lies along the field direction of each element of the user' };
-  return [h('div', { class: 'sub' }, h('span', { class: 'label' }, `Selected path${which === 'B' ? ' · reference' : ''}`), h('span', { class: 'r mini' }, 'as the user sees it')),
-    h('div', { class: 'pe' }, ellipseSvg(g, ray.kr, PORT[s]), h('div', {}, N > 1 && which === 'A' ? h('div', { class: 'pe-port' }, h('span', { class: 'mini' }, 'Station port'), pillsEl([[0, '1'], [1, '2']], s, v => { S.settings.port.s = +v; buildParams(); polarNow(); refresh(); })) : null,
+  return [head, h('div', { class: 'pe' }, ellipseSvg(g, ray.kr, PORT[s]), h('div', {}, N > 1 && which === 'A' ? h('div', { class: 'pe-port' }, h('span', { class: 'mini' }, 'Station port'), pillsEl([[0, '1'], [1, '2']], s, v => { S.settings.port.s = +v; buildParams(); polarNow(); refresh(); })) : null,
       h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k', title: tips[k] }, k), h('span', { class: 'v', title: tips[k] }, v)]))))];
 }
 

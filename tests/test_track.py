@@ -307,3 +307,39 @@ def test_overview_power_is_the_path_gain_of_the_page(svc):
     assert abs(dec(job["series"]["total"])[4500] - want) < 0.01
     if ov["basis"] == "v":                                              # a run checked before 2026-12-22 holds V-V only
         assert abs(ov["links"]["9"]["db"][4500] - want) < 0.06          # written with one decimal
+
+
+# ------------------------------------------------------------------------------------------- Doppler and pruning
+def test_doppler_is_the_solved_shift_with_the_bodies_in_motion(svc):
+    """The label of a path and the spectrum take the shift the run has solved, not one worked out from the user's speed alone;
+    diffuse previews store none and say so."""
+    run = svc.store.run(RUN)
+    r = engine.compute_link(svc.store, RUN, 0, {"draw": {"n": 3000, "rel_db": None, "basis": "omni"}}, want_h=False, tick=0)
+    lp = svc.link_paths(run, svc.link_at(run, 0, 0), 0)
+    solved = {(p.k, int(c)): f for p in lp.passes if p.k != 2 for c, f in zip(p.chain, p.doppler)}
+    own = lp.k_r @ np.asarray(r["resolved"]["velocity"]) / r["resolved"]["wavelength_m"]
+    rays = r["paths"]["rays"]
+    main = [p for p in rays if p["pass"] != 2]
+    assert main and all(p["fd_hz"] == pytest.approx(solved[p["pass"], p["chain"]], abs=1e-3) for p in main)
+    assert max(abs(p["fd_hz"] - own[p["i"]]) for p in main) > 10                       # bodies move too, so the two differ
+    assert all(p["fd_hz"] is None for p in rays if p["pass"] == 2) and any(p["pass"] == 2 for p in rays)
+    sp = r["spectra"]["doppler"]
+    fd = np.concatenate([p.doppler for p in lp.passes])
+    known = np.isfinite(fd)
+    assert sp["edges"][1] >= np.abs(fd[known]).max() and sp["edges"][1] > 2 * r["resolved"]["fd_max_hz"]
+    assert dec(sp["omni"]).sum() == pytest.approx(lp.omni[known].sum(), rel=1e-4)      # every solved path is inside the axis
+    assert sp["unknown"]["omni"] == pytest.approx(lp.omni[~known].sum() / lp.omni.sum(), rel=1e-6)
+
+
+def test_snr_over_time_follows_the_pruned_channel(svc):
+    """With pruning on, the SNR over time is the Metrics card's, not the one stored for all paths."""
+    st = {"filters": {"prune_channel": True}, "draw": {"n": 1}}
+    info = svc.run(RUN)
+    assert svc.stored_gain(info, info.link[0], {}) is not None and svc.stored_gain(info, info.link[0], st) is None
+    card = lambda s: np.ravel(engine.compute_link(svc.store, RUN, 0, s, want_h=False, tick=0)["metrics"]["panel"]["snr_db"])[0]
+    t0 = time.time()
+    while not (j := svc.series(RUN, 0, "snr", settings=st))["done"] and time.time() - t0 < 60:
+        time.sleep(0.1)
+    for job in svc.jobs.values():
+        job.cancel = True                                             # the first samples are enough
+    assert dec(j["series"]["snr"])[0] == pytest.approx(card(st), abs=0.02) and abs(card(st) - card({})) > 1

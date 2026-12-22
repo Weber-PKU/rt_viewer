@@ -223,7 +223,7 @@ export function renderDetail() {
   const rows = [['Class', CLASS_NAME[CLASSES[r.cls]]], ['Delay', `${fmt(r.tau_ns, 2)} ns (excess ${fmt(r.tau_ns - tau0, 2)})`],
     ['Power, panel', `${fmt(r.p_panel_db, 1)} dB`], ['Power, omni', `${fmt(r.p_omni_db, 1)} dB`], ['Rel. strongest', `${fmt(r.rel_db, 1)} dB (${resp.paths.basis})`],
     ['Departure', `az ${fmt(r.aod[0], 1)}°, el ${fmt(r.aod[1], 1)}°`], ['Arrival', `az ${fmt(r.aoa[0], 1)}°, el ${fmt(r.aoa[1], 1)}°`],
-    ['Doppler', `${fmt(r.fd_hz, 2)} Hz`]];
+    ['Doppler', r.fd_hz === null ? 'not stored for diffuse previews' : `${fmt(r.fd_hz, 2)} Hz`]];
   box.append(h('div', { class: 'seq' }, ...nodes), h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v mono' }, v)])));
 }
 

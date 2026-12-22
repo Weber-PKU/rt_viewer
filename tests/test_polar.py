@@ -77,11 +77,15 @@ def test_any_linear_antenna_takes_half_of_a_circular_field():
         assert run_js("return P.match(given.f, given.E)", {"f": f, "E": {"re": UP.tolist(), "im": RIGHT.tolist()}}) == pytest.approx(0.5)
 
 
-def test_cross_polar_ratios_of_a_known_matrix():
+def test_cross_polar_ratios_belong_to_the_ports_that_were_traced():
     m = [[[1, 0], [0, 0.1]], [[0, 0.01], [0.5, 0]]]                            # [user V, H][station V, H]
-    vh, cross = {"tx": {"polarization": "VH"}}, {"tx": {"polarization": "cross"}}
-    r = run_js("return [P.crossPolarRatios({m: given.m}, given.vh), P.crossPolarRatios({m: given.m}, given.cross)]", {"m": m, "vh": vh, "cross": cross})
-    assert r[0]["vertical"] == pytest.approx(40) and r[0]["horizontal"] == pytest.approx(10 * np.log10(0.25 / 0.01)) and r[1] is None
+    col = lambda k: [[row[k]] for row in m]
+    ask = lambda m, pol: run_js("const r = P.crossPolarRatios({m: given.m}, {tx: {polarization: given.pol}}); return [r.vertical, r.horizontal]", {"m": m, "pol": pol})
+    v, h = 40, 10 * np.log10(0.25 / 0.01)
+    assert ask(m, "VH") == pytest.approx([v, h])
+    assert ask(col(0), "V")[0] == pytest.approx(v) and ask(col(0), "V")[1] is None
+    assert ask(col(1), "H")[1] == pytest.approx(h) and ask(col(1), "H")[0] is None
+    assert ask(m, "cross") == [None, None] and ask([[[0, 0]], [[0, 0]]], "V") == [None, None]
 
 
 STORE = E.Store([PROJECT], cache_gb=1)
@@ -115,3 +119,31 @@ def test_power_of_each_pair_of_ports():
     r = E.compute_link(STORE, RUN, min(STORE.run(RUN).link), {"time": {"span_ms": 0.0}, "port": {"q": 1, "s": 0}}, want_h=False)
     pair = np.array(r["metrics"]["panel"]["port_pair_db"])
     assert pair.shape == (1, 2, 2) and pair[0, 1, 0] == pytest.approx(r["metrics"]["panel"]["panel_power_db"][0], abs=1e-4)
+
+
+ARRIVAL = """const R = given.resolved, rad = a => a.map(x => x * Math.PI / 180), t = k => ({ tx: R.traced[k].tx, txOrientation: R.traced[k].tx_orientation, diffuse: R.traced[k].diffuse });
+    return given.rays.map(p => { const g = P.arrival(p, t(p.pass), {station: R.bs_array, stationAngles: rad(R.bs_orientation_deg), user: R.ue_element, userAngles: rad(R.ue_orientation_deg)}, 0); return [p.pass, g.shape !== null, g.why, !!g.shares]; });"""
+
+
+@pytest.mark.parametrize("bs", [{}, {"polarization": "V"}, {"polarization": "VH"}, {"orientation_deg": [10, 5, 0]}, "as traced", "a full turn more"])
+def test_no_ellipse_for_a_diffuse_path_the_channel_leaves_out(bs):
+    """The page judges a diffuse path as the engine does: what is left out of the channel because the antenna does not fit has no
+    ellipse and no shares; every other path has them."""
+    run = STORE.run(RUN)
+    link = min(run.link)
+    if isinstance(bs, str):
+        ort = np.degrees(run.stations[run.link[link]["bs"]]["orientation"]) + (360 if "turn" in bs else 0)
+        bs = {"orientation_deg": ort.tolist()}
+    r = E.compute_link(STORE, RUN, link, {"bs": bs, "time": {"span_ms": 0.0}, "draw": {"n": 3000, "rel_db": -120.0, "basis": "omni"}}, want_h=False)
+    got = run_js(ARRIVAL, {"resolved": r["resolved"], "rays": r["paths"]["rays"]})
+    assert {p for p, *_ in got} == {1, 2}
+    out = set(r["excluded_passes"])
+    for p, shape, why, shares in got:
+        assert (shape, why, shares) == ((False, "antenna", False) if p in out else (True, None, True)), p
+
+
+def test_a_path_without_field_has_no_ellipse():
+    path = {"m": [[[0, 0], [1, 0]], [[0, 0], [0, 1]]], "kt": [1, 0, 0], "kr": [-1, 0, 0]}          # the station's V port reaches nobody
+    a = {"station": {"pattern": "iso", "polarization": "V"}, "stationAngles": [0, 0, 0], "user": {"pattern": "iso", "polarization": "V"}, "userAngles": [0, 0, 0]}
+    g = run_js("return P.arrival(given.path, {tx: {polarization: 'VH'}, txOrientation: [0, 0, 0], diffuse: false}, given.a, 0)", {"path": path, "a": a})
+    assert g["shape"] is None and g["why"] == "empty" and "shares" not in g

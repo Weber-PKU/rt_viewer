@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { $, h, fmt, fmtInt, debounce, copyText, hz, CLASSES, CLASS_NAME } from './util.js';
 import { color } from './theme.js';
 import { heatmap, empty } from './charts.js';
+import { S } from './state.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
 const span = s => s >= 5400 ? (s / 3600).toFixed(1) + ' h' : s >= 90 ? Math.round(s / 60) + ' min' : Math.max(1, Math.round(s)) + ' s';
@@ -258,14 +259,14 @@ async function ask(retry) {
   if (!on || n !== seq) return;
   plan = p; show(p);
   // Try a small piece by itself when it costs little; the full diffuse pass takes the GPU for a minute, so only on request.
-  if (retry && !p.problem && !p.blocked && det.track && !p.test && p.diffuse !== 'full') setTimeout(() => { if (on && n === seq) trial(); }, 900);
+  if (retry && !S.readOnly && !p.problem && !p.blocked && det.track && !p.test && p.diffuse !== 'full') setTimeout(() => { if (on && n === seq) trial(); }, 900);
   if (p.test === 'running') setTimeout(() => { if (on && n === seq) ask(false); }, 700);
 }
 async function trial() { try { await C.postJson('/api/export/test', { spec: request() }); } catch (e) { el.how.textContent = e.message; return; } ask(false); }
 function show(p) {
-  const bad = !!(p.problem || p.blocked), f = p.facts;
+  const bad = !!(S.readOnly || p.problem || p.blocked), f = p.facts;
   el.go.disabled = bad; el.sum.classList.toggle('bad', bad);
-  el.sum.textContent = p.problem || (p.blocked ? `Not on this computer: ${p.blocked}.${det.track ? ' Use the commands for the server.' : ''}` : '');
+  el.sum.textContent = p.problem || (S.readOnly ? `Exporting is off: ${S.readOnly}.` : p.blocked ? `Not on this computer: ${p.blocked}.${det.track ? ' Use the commands for the server.' : ''}` : '');
   el.cost.replaceChildren(); el.how.replaceChildren();
   if (p.problem) { drawSample(null); return; }
   const total = p.bytes_H + (p.bytes_paths || 0), big = (v, t) => h('div', {}, h('b', {}, v), h('span', {}, t));
@@ -273,7 +274,7 @@ function show(p) {
   const how = { test: 'Time measured on a trial of this export.', earlier: `Time from ${p.experience} earlier export${p.experience > 1 ? 's' : ''} of this kind.`, typical: det.track ? 'Typical time; not measured yet.' : '' }[p.known];
   el.how.append(p.test === 'running' ? 'Trying a small piece to measure the time…' : p.test_error ? `The trial failed: ${p.test_error}` : how,
     p.bytes_paths && p.bytes_H ? ` H ${size(p.bytes_H)}, path tables about ${size(p.bytes_paths)}.` : '', ` ${size(p.free_bytes)} free.`,
-    det.track && p.test !== 'done' && p.test !== 'running' && !p.blocked ? link('Try now', trial, p.diffuse === 'full' ? 'Takes about a minute on the GPU' : 'Takes a few seconds') : '');
+    det.track && p.test !== 'done' && p.test !== 'running' && !p.blocked && !S.readOnly ? link('Try now', trial, p.diffuse === 'full' ? 'Takes about a minute on the GPU' : 'Takes a few seconds') : '');
   el.fShape.textContent = p.channels ? `H [${p.shape.map((s, i) => `${fmtInt(s)} ${p.axes[i]}`).join(', ')}], complex64${p.layout === 'links' ? ', one array per link' : '; an episode is one station. Physical path gain: no noise or interference folded in'}.` : 'Path tables only.';
   el.fFreq.replaceChildren(facts([['Carrier', `${hz(f.carrier_hz)}, λ ${(f.wavelength_m * 100).toFixed(2)} cm`], ['Bandwidth', `${hz(f.bandwidth_hz)} (${f.num_prb} PRB of ${hz(f.prb_hz)})`],
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
@@ -315,7 +316,7 @@ async function poll() {
 }
 const act = (what, x) => C.postJson(`/api/export/${what}`, { run: det.summary.id, id: x.id }).catch(e => { el.sum.textContent = e.message; el.sum.classList.add('bad'); }).then(poll);
 function item(x) {
-  const run = x.status === 'running', part = x.total ? (x.done || 0) / x.total : 0;
+  const run = x.status === 'running', may = !S.readOnly, part = x.total ? (x.done || 0) / x.total : 0;
   const facts_ = [x.links ? `${x.links} links` : '', x.ticks > 1 ? `${fmtInt(x.ticks)} ticks` + (x.start_ms !== null && x.start_ms !== undefined ? ` (${x.start_ms}–${x.stop_ms} ms)` : '') : '',
     x.diffuse && x.diffuse !== 'none' ? `diffuse ${x.diffuse}` : '', x.layout === 'dataset' ? 'dataset' : '', size(x.bytes), !run && x.seconds ? span(x.seconds) : ''].filter(Boolean).join(' · ');
   const drop = link('Discard', e => {                          // asks once more in place, no dialog
@@ -327,8 +328,8 @@ function item(x) {
     h('div', { class: 'dim' }, facts_, run && x.left_s ? ` · about ${span(x.left_s)} left` : ''),
     x.error || x.warnings.length ? h('div', { class: 'xp-err' }, x.error || x.warnings.join('; ')) : '',
     run || x.resumable && x.total ? h('div', { class: 'xp-bar' }, h('i', { style: { width: part * 100 + '%' } })) : '',
-    h('div', { class: 'xp-tools' }, run ? link('Stop', () => act('stop', x), 'Keeps what is written; it can be continued') : '', x.resumable ? link('Continue', () => act('resume', x), 'Goes on where it stopped') : '',
-      x.request ? link('Same settings', () => reuse(x), 'Fill the form with the settings of this export') : '', link('Copy path', e => copyText(x.path).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = x.path; })), ['stopped', 'interrupted', 'error'].includes(x.status) ? drop : ''));
+    h('div', { class: 'xp-tools' }, run && may ? link('Stop', () => act('stop', x), 'Keeps what is written; it can be continued') : '', x.resumable && may ? link('Continue', () => act('resume', x), 'Goes on where it stopped') : '',
+      x.request ? link('Same settings', () => reuse(x), 'Fill the form with the settings of this export') : '', link('Copy path', e => copyText(x.path).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = x.path; })), may && ['stopped', 'interrupted', 'error'].includes(x.status) ? drop : ''));
 }
 function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};

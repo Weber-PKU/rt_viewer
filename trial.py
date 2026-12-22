@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import engine
+import newrun
 import projects
 import tools
 
@@ -116,8 +117,7 @@ def run(store: engine.Store, job: dict, t_ms: float, rays: int, links: list) -> 
     """Try one instant and open the answer: {run: the id to ask /api/link for, links, seconds, missing_share, warnings}."""
     if why := problem():
         raise engine.BadRequest(why)
-    if not isinstance(job, dict):
-        raise engine.BadRequest("job must be an object")
+    job = newrun.checked(job)
     if not isinstance(links, list) or not links or not all(isinstance(x, list) and len(x) == 2 for x in links):
         raise engine.BadRequest("links must be a list of [station, user]")
     rays = engine._num(rays, "rays", 1e4, MAX_RAYS, integer=True)

@@ -35,6 +35,8 @@ import engine
 from engine import BadRequest, DataError, NotFound
 
 SNR_STEP_MS = 10                                             # SNR over time: one exact sample every 10 ms
+JOBS_KEPT = 48                                               # series jobs whose curves stay in memory
+JOBS_RUNNING = 12                                            # of them, how many work at the same time (a page asks for up to eight)
 FORMATS = ("campus_rt.rt_run/4", "campus_rt.rt_run/5")
 TRACKED_PASSES = (1, 3)                 # per-ms store: first pass and, where a scene transmits, third pass
 CLASSES = ("los", "specular", "diffraction", "transmission")      # classes of the power-over-time plot
@@ -421,6 +423,7 @@ class Service:
         self.previews = engine.LRU(PREVIEW_FILES, lambda v: 1)                      # preview files, by count
         self.kept = {}                                                              # check/series.npz of each run: (its time and size, arrays)
         self.jobs = {}
+        self.workers = threading.BoundedSemaphore(JOBS_RUNNING)
         self.lock = threading.RLock()
 
     def run(self, run_id: str) -> TrackInfo:
@@ -710,8 +713,7 @@ class Service:
         with self.lock:
             job = self.jobs.get(jk)
             if job is None or job.error and job.retry:
-                if len(self.jobs) >= 48:
-                    self.jobs.pop(next(iter(self.jobs))).cancel = True
+                self._make_room()
                 job = self.jobs[jk] = SeriesJob(self, info, l["id"], kind, keys, settings if kind == "snr" else None)
                 job.start()
                 fresh = True
@@ -720,6 +722,13 @@ class Service:
         if fresh:
             job.thread.join(0.3)                                        # stored curves are ready in this answer
         return job.state(max(0, int(start)))
+
+    def _make_room(self):
+        """Before a new job: the oldest ones are let go, so that JOBS_KEPT stay and fewer than JOBS_RUNNING still work."""
+        working = [k for k, j in self.jobs.items() if j.thread.is_alive()]
+        for k in [*list(self.jobs)[:max(0, len(self.jobs) - JOBS_KEPT + 1)], *working[:max(0, len(working) - JOBS_RUNNING + 1)]]:
+            if k in self.jobs:
+                self.jobs.pop(k).cancel = True
 
 
 class SeriesJob:
@@ -759,14 +768,16 @@ class SeriesJob:
 
     def _guard(self):
         try:
-            if self.kind == "total":
-                self._run_total()
-            elif self.kind == "snr":
-                self._run_snr()
-            elif self.kind == "curves":
-                self._run_curves()
-            else:
-                self._run_paths()
+            with self.svc.workers:
+                self._stop_if_cancelled()
+                if self.kind == "total":
+                    self._run_total()
+                elif self.kind == "snr":
+                    self._run_snr()
+                elif self.kind == "curves":
+                    self._run_curves()
+                else:
+                    self._run_paths()
             self.finished = True
         except Exception as e:  # noqa: BLE001
             self.error = f"{type(e).__name__}: {e}"
@@ -774,11 +785,14 @@ class SeriesJob:
             print(f"series job {self.info.id} link {self.link} {self.kind} failed: {self.error}", flush=True)
         self.phase = "done" if self.error is None else "error"
 
+    def _stop_if_cancelled(self):
+        if self.cancel:
+            raise RuntimeError("cancelled")
+
     def _blocks(self):
         info = self.info
         for s in range(info.t0, info.t1 + 1, info.block_ms):
-            if self.cancel:
-                raise RuntimeError("cancelled")
+            self._stop_if_cancelled()
             yield info.step(s), min(info.block_ms * 1000 // info.us, info.steps - info.step(s)), s
 
     def _run_curves(self):
@@ -843,8 +857,7 @@ class SeriesJob:
             return
         self.phase = "computing"
         for i in range(self.T):
-            if self.cancel:
-                raise RuntimeError("cancelled")
+            self._stop_if_cancelled()
             t = info.check_tick(info.t0 + i * self.step)
             out = engine.compute_link(self.svc.store, info.id, self.link, self.settings or {}, want_h=False, tick=t)
             m = out["metrics"]["panel"]

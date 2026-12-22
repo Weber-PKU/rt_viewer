@@ -7,19 +7,24 @@ projects of the last session (~/.rtviewer/recent.json).
 Then open http://localhost:8765/.  API: see README.md.
 
 Requests are accepted from the page itself only: the Host header must name this server (a loopback name when it
-listens on loopback), a browser Origin must be the same, and every POST carries a JSON body. Opening a project runs
-its rtlib, so with --host other than loopback, opening and closing projects from the page needs
---allow-remote-projects. With --key-file every request needs the key in that file: open the page once as
-http://<server>:<port>/?key=<key>, and the browser keeps it as a cookie.
+listens on loopback), a browser Origin must be the same, and every POST carries a JSON body. Without more the viewer
+listens on this computer only. Another --host needs --key-file, and then every request needs the key in that file: open the
+page once as http://<server>:<port>/?key=<key>, and the browser keeps it as a cookie. With --read-only in its place anyone who
+reaches the address can look at the runs, and nothing can be started, stopped, deleted or saved. Opening a project runs its
+rtlib, so from another computer the page opens and closes projects only with the key and --allow-remote-projects.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hmac
+import io
 import ipaddress
 import json
 import math
 import mimetypes
+import select
+import socket
 import sys
 import threading
 import time
@@ -41,6 +46,19 @@ import track  # noqa: E402
 STATIC = HERE / "static"
 STAMP = str(int(time.time()))     # static URLs carry it, so a restarted server is never hidden by the browser cache
 MAX_BODY = 1 << 20
+READ_S = 20                       # a request must have arrived, with its body, after this time
+WRITE_S = 60                      # each MiB of an answer must have left after this time
+LINGER_S = 2                      # how long the rest of a refused request is still taken in, so that the answer arrives
+REQUESTS = 64                     # answered at the same time; one more is told to come back
+REFUSALS = 16                     # told so at the same time; beyond that a connection is closed without a word
+WORKERS = 8                       # of the requests, how many may compute, load data or run the engine's tools at the same time
+TURN_S = 60                       # how long a request waits for one of these places
+COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
+          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/save"}
+# What changes files, takes the GPU for work of its own, or runs code: only for someone at this computer, or with the access key.
+WRITES = {"/api/new/save", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
+          "/api/export/discard", "/api/projects/open", "/api/projects/close"}
+READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -141,49 +159,93 @@ def run_details(store: engine.Store, run_id: str) -> dict:
             "project": run.project.summary(), "library": lib, "notes": run.notes}
 
 
+class _Timed(io.RawIOBase):
+    """Reads what a connection sends until a fixed moment, however slowly the bytes arrive."""
+
+    def __init__(self, connection, seconds: float):
+        self.connection, self.until = connection, time.monotonic() + seconds
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        left = self.until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        self.connection.settimeout(left)
+        try:
+            return self.connection.recv_into(buffer)
+        finally:
+            self.connection.settimeout(WRITE_S)
+
+
 class Handler(BaseHTTPRequestHandler):
     store: engine.Store = None
     bind_host = "127.0.0.1"
     allow_remote_projects = False
     key: str | None = None                                # access key every request must carry (--key-file)
     body_read = False
+    working = False                                       # holds one of the server's places for costly requests
     server_version = "rt-viewer/" + projects.VERSION
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(_Timed(self.connection, READ_S))
 
     def log_message(self, fmt, *args):  # quiet: only errors are printed
         pass
 
     # ---------------------------------------------------------------- helpers
     def _send(self, code, body: bytes, ctype="application/json", cache=False):
+        self._end_turn()                                  # a slow reader keeps no place
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "max-age=3600" if cache else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(body)
+        for i in range(0, len(body), 1 << 20):
+            self.wfile.write(body[i:i + (1 << 20)])
 
     def _json(self, obj, code=200):
         self._send(code, json.dumps(_clean(obj), default=_json_default, allow_nan=False).encode())
 
     def _error(self, code, msg):
-        self._read_rest()
-        self._json({"error": msg}, code)
+        with contextlib.suppress(OSError):                # nobody may be there any more
+            self._json({"error": msg}, code)
+            if self.headers.get("Content-Length") and not self.body_read:
+                self._let_go()
 
-    def _read_rest(self):
-        """Take in a body that was refused unread: closing with bytes still waiting makes Windows cut the connection, and the
-        client may then lose the answer that says why. A body over the limit stays unread."""
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
+    def _let_go(self):
+        """After the answer to a request whose body was refused unread: say that nothing follows, and drop for a moment what
+        still arrives. Closing at once makes Windows cut the connection, and the client may lose the answer that says why."""
+        self.connection.shutdown(socket.SHUT_WR)
+        until = time.monotonic() + LINGER_S
+        while (left := until - time.monotonic()) > 0:
+            self.connection.settimeout(left)
+            if not self.connection.recv(1 << 16):
+                return
+
+    def _take_turn(self):
+        """Wait for one of the server's places for costly requests; `_send` gives it back."""
+        if urlparse(self.path).path not in COSTLY:
             return
-        if self.command == "POST" and not self.body_read and 0 < n <= MAX_BODY:
-            self.body_read = True
-            self.rfile.read(n)
+        until = time.monotonic() + TURN_S
+        while not self.server.places.acquire(timeout=0.2):
+            if self._client_gone():
+                raise engine.Cancelled()
+            if time.monotonic() > until:
+                raise HttpError(503, "the viewer is busy with other requests; try again in a moment")
+        self.working = True
+
+    def _end_turn(self):
+        if self.working:
+            self.working = False
+            self.server.places.release()
 
     def _client_gone(self) -> bool:
         """True when the page has closed the connection (it sent a newer request): the result is not wanted."""
-        import select
-        import socket
         try:
             r, _, _ = select.select([self.connection], [], [], 0)
             return bool(r) and self.connection.recv(1, socket.MSG_PEEK) == b""
@@ -212,9 +274,13 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, "invalid Content-Length") from None
         if n < 0 or n > MAX_BODY:
             raise HttpError(413, f"body larger than {MAX_BODY} bytes")
+        try:
+            text = self.rfile.read(n)
+        except TimeoutError:
+            raise HttpError(408, f"the request did not arrive within {READ_S} s") from None
         self.body_read = True
         try:
-            b = json.loads(self.rfile.read(n) or b"{}")
+            b = json.loads(text or b"{}")
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
             raise HttpError(400, f"body is not valid JSON: {e}") from None
         if not isinstance(b, dict):
@@ -251,10 +317,17 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(401, "this viewer needs its access key: open the link that carries ?key=...")
         return True
 
-    def _handle(self, fn):
+    def _handle(self, answer, body: bool):
+        """Answer a request, or say why not. Nothing of its body is read before it is known who asks and what for."""
         try:
             self._check_origin()
-            return fn() if self._check_key() else None
+            if not self._check_key():
+                return None
+            if urlparse(self.path).path in WRITES and not self._trusted():
+                raise HttpError(403, READ_ONLY)
+            given = (self._body(),) if body else ()
+            self._take_turn()
+            return answer(*given)
         except HttpError as e:
             return self._error(e.code, str(e))
         except engine.BadRequest as e:
@@ -263,18 +336,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, str(e))
         except (engine.DataError, projects.ProjectError) as e:
             return self._error(422, str(e))
-        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError, engine.Cancelled):
-            return None                                   # the page cancelled the request (a newer one replaced it)
+        except (ConnectionAbortedError, BrokenPipeError, ConnectionResetError, TimeoutError, engine.Cancelled):
+            return None                                   # the page cancelled the request (a newer one replaced it), or takes no answer
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             return self._error(500, repr(e))
+        finally:
+            self._end_turn()
 
     # ---------------------------------------------------------------- routes
     def do_GET(self):
-        self._handle(self._get)
+        self._handle(self._get, body=False)
 
     def do_POST(self):
-        self._handle(self._post)
+        self._handle(self._post, body=True)
 
     def _get(self):
         u = urlparse(self.path)
@@ -300,7 +375,7 @@ class Handler(BaseHTTPRequestHandler):
             self.store.rescan()
             prs, runs = self.store.snapshot()
             return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs],
-                               "viewer": {"version": projects.VERSION}})
+                               "viewer": {"version": projects.VERSION, "read_only": None if self._trusted() else READ_ONLY}})
         if u.path == "/api/about":                           # this viewer and the export tools it uses
             return self._json({"version": projects.VERSION, "formats": sorted(projects.SUPPORTED_FORMATS), "tools": tools.info(),
                                "environment": {d: v for d, v in projects.environment().items()}})
@@ -375,8 +450,6 @@ class Handler(BaseHTTPRequestHandler):
         if what == "describe":
             return self._json(newrun.describe(job))
         if what == "save":
-            if not self._trusted():
-                raise HttpError(403, "saving a job is off for a server that others reach without a key (start it with --key-file)")
             return self._json(newrun.save(self.store, job, b.get("server") or {}))
         if what == "trial":
             import trial
@@ -391,16 +464,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _trial_problem(self) -> str | None:
         import trial
-        if not self._trusted():
-            return "trying an instant is off for a server that others reach without a key (start it with --key-file)"
-        return trial.problem()
+        return trial.problem() if self._trusted() else READ_ONLY
 
     def _may_open(self) -> bool:
-        return is_loopback(self.bind_host) or self.allow_remote_projects
+        return is_loopback(self.bind_host) or self.allow_remote_projects and self._trusted()
 
-    def _post(self):
+    def _post(self, b: dict):
         u = urlparse(self.path)
-        b = self._body()
         if u.path == "/api/link":
             t0 = time.time()
             try:
@@ -550,14 +620,51 @@ def warmup(store: engine.Store):
         traceback.print_exc()
 
 
+class Server(ThreadingHTTPServer):
+    """One thread for each request, REQUESTS at most."""
+    daemon_threads = True
+    request_queue_size = REQUESTS                         # a page asks for its files all at once: they wait while Python is busy, and none is refused
+    allow_reuse_address = sys.platform != "win32"         # on Windows this option lets two viewers share a port, and the older one answers
+
+    def __init__(self, address, handler):
+        self.threads, self.places = threading.BoundedSemaphore(REQUESTS), threading.BoundedSemaphore(WORKERS)
+        self.refusing = threading.BoundedSemaphore(REFUSALS)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.threads.acquire(blocking=False):
+            if self.refusing.acquire(blocking=False):
+                return threading.Thread(target=self._turn_away, args=(request,), daemon=True).start()
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:                             # no thread was started that would give the place back
+            self.threads.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.threads.release()
+
+    def _turn_away(self, request):
+        """Say that there is no place, after a short wait for the request: an answer to what is not read yet may get lost."""
+        body = b'{"error": "the viewer answers too many requests already; try again in a moment"}'
+        try:
+            with contextlib.suppress(OSError):
+                request.settimeout(0.5)
+                request.recv(1 << 16)
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 1\r\n"
+                                b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+            self.shutdown_request(request)
+        finally:
+            self.refusing.release()
+
+
 def make_server(store, host="127.0.0.1", port=8765, allow_remote_projects=False, key=None):
-    handler = type("BoundHandler", (Handler,), {"store": store, "bind_host": host,
-                                                "allow_remote_projects": allow_remote_projects, "key": key})
-    kind = type("Server", (ThreadingHTTPServer,), {"daemon_threads": True,
-                                                   # on Windows this option lets two viewers share a port, and the older one answers
-                                                   "allow_reuse_address": sys.platform != "win32"})
-    srv = kind((host, port), handler)
-    return srv
+    return Server((host, port), type("BoundHandler", (Handler,), {"store": store, "bind_host": host,
+                                                                  "allow_remote_projects": allow_remote_projects, "key": key}))
 
 
 def main():
@@ -565,14 +672,21 @@ def main():
     ap.add_argument("--project", action="append", default=[], help="project folder holding a .rtviewer manifest (repeatable)")
     ap.add_argument("--projects-root", action="append", default=[], help="folder of project folders: open all of them (repeatable)")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--host", default="127.0.0.1", help="address to listen on; one that others reach needs --key-file or --read-only")
     ap.add_argument("--cache-gb", type=float, default=6.0, help="memory for loaded station passes")
     ap.add_argument("--no-warmup", action="store_true")
     ap.add_argument("--open", action="store_true", help="open the page in the browser once the server listens")
     ap.add_argument("--allow-remote-projects", action="store_true",
-                    help="with a non-loopback --host: let the page open and close projects (runs their rtlib)")
-    ap.add_argument("--key-file", help="file holding an access key every request must carry (for a non-loopback --host)")
+                    help="with a non-loopback --host and a key: let the page open and close projects (runs their rtlib)")
+    who = ap.add_mutually_exclusive_group()
+    who.add_argument("--key-file", help="file holding an access key every request must carry (for a non-loopback --host)")
+    who.add_argument("--read-only", action="store_true", help="with a non-loopback --host: no key; whoever reaches the address can look at "
+                                                              "the runs, and nothing can be started, stopped, deleted or saved")
     a = ap.parse_args()
+    if not is_loopback(a.host) and not a.key_file and not a.read_only:
+        ap.error(f"others can reach {a.host}: give --key-file with an access key, or --read-only to let everyone look at the runs")
+    if a.read_only and (is_loopback(a.host) or a.allow_remote_projects):
+        ap.error("--read-only is for a --host that others reach, and without --allow-remote-projects")
     key = Path(a.key_file).read_text().strip() if a.key_file else None
     if key is not None and (len(key) < 16 or not key.isalnum()):
         ap.error("the access key must be at least 16 letters and digits")
@@ -602,9 +716,8 @@ def main():
         threading.Thread(target=warmup, args=(store,), daemon=True).start()
     print(f"RT viewer v{projects.VERSION} on http://{'localhost' if is_loopback(a.host) else a.host}:{a.port}/", flush=True)
     if not is_loopback(a.host):
-        print(("listening beyond this computer, access key required" if key else
-               "warning: listening beyond this computer; anyone who can reach it can read the runs and start exports")
-              + ("" if a.allow_remote_projects else " (opening projects from the page is off)"), flush=True)
+        print("listening beyond this computer: " + ("access key required" if key else "anyone who reaches it can look at the runs, read only")
+              + ("" if a.allow_remote_projects else "; projects are opened from the command line only"), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

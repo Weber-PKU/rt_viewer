@@ -331,6 +331,21 @@ def test_doppler_is_the_solved_shift_with_the_bodies_in_motion(svc):
     assert sp["unknown"]["omni"] == pytest.approx(lp.omni[~known].sum() / lp.omni.sum(), rel=1e-6)
 
 
+def test_only_so_many_curves_are_worked_out_at_a_time(svc, monkeypatch):
+    """A newer request lets the oldest unfinished one go; what is ready stays."""
+    monkeypatch.setattr(track, "JOBS_RUNNING", 2)
+    own = track.Service(svc.store)
+    own.series(RUN, 0, "total")
+    keys = []
+    for k in range(4):
+        own.series(RUN, 0, "snr", settings={"noise": {"nf_db": 5 + k}, "filters": {"prune_channel": True}})
+        keys.append(next(reversed(own.jobs)))
+        assert sum(j.thread.is_alive() and not j.cancel for j in own.jobs.values()) <= 2
+    assert keys[-1] in own.jobs and keys[0] not in own.jobs and any(j.kind == "total" for j in own.jobs.values())
+    for job in own.jobs.values():
+        job.cancel = True
+
+
 def test_snr_over_time_follows_the_pruned_channel(svc):
     """With pruning on, the SNR over time is the Metrics card's, not the one stored for all paths."""
     st = {"filters": {"prune_channel": True}, "draw": {"n": 1}}

@@ -6,6 +6,7 @@ export const S = {
   runs: [], projects: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
   settings: null, defaults: null,
   resp: { A: null, B: null }, refState: null,
+  readOnly: null,                                      // why this page may only look (the server's words), null where it may start and save
   view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false, pot: 'cls' },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, fps: 5, walkRate: 2, pinned: null, walk: null, pending: false, runGen: 0,

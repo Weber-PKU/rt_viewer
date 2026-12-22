@@ -68,7 +68,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
 | `test_bench.py` | Simulation: what the site offers, the job a draft stands for, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU, progress |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
-| `test_server.py` | status codes, same-origin rules, the access key, manifests, versions and tools that do not fit, checks before an export starts |
+| `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, versions and tools that do not fit, checks before an export starts |
 | `test_dsp.py` | the page's beam-domain code against numpy |
 
 ## Files

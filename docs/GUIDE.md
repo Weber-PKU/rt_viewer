@@ -138,6 +138,7 @@ The page runs a small piece first and shows the time and size of the whole. For 
 |---|---|
 | `--project <folder>` | open one project (repeatable) |
 | `--port`, `--open` | another port, open the browser |
+| `--host`, with `--key-file` or `--read-only` | listen on an address that others reach, see [On a server](#on-a-server) |
 | `--cache-gb` | memory for loaded stations, 6 by default |
 | `RTV_ENGINE` | the engine, `src/sionna/rt/sim` of sionna-rt-weber, when it is not next to the viewer |
 | `RTV_SITE` | the site folder for Simulation, when it is not next to the viewer |
@@ -153,6 +154,8 @@ ssh <host> '~/rt_viewer/serve.sh <projects_root> 36'  # there: run it for 36 hou
 ```
 
 `serve.sh` makes an access key on its first start. Open `http://<server>:8765/?key=<key>` once and the browser keeps it. The connection is not encrypted, so use it inside a network you trust or through an SSH tunnel. From other machines, projects cannot be opened or closed in the page, because that would run their code.
+
+Without a key the viewer listens on its own computer only. To show runs to anyone who reaches the address, start it with `--host <address> --read-only`. Every view works then, and nothing can be exported, tried, saved, stopped or deleted.
 
 After an update, a viewer that is still running says at the top of the page that it is older than its files. Restart it then.
 

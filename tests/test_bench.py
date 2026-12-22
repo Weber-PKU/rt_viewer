@@ -93,7 +93,63 @@ def test_the_map_shows_the_crowns_the_engine_takes(site, offered):
     (site / "mine.json").write_text(json.dumps({"trees": [{"crown": crown, "radio": True}, {"crown": crown, "radio": False}]}))
     assert len(newrun.crowns(str(folder), "mine.json")) == 1
     (site.parent / "outside.json").write_text('{"trees": []}')
-    assert newrun.crowns(str(folder), "../outside.json") == [] and newrun.crowns(str(folder), "none.json") == []
+    assert newrun.crowns(str(folder), "none.json") == []
+    with pytest.raises(engine.BadRequest, match="outside the site"):
+        newrun.crowns(str(folder), "../outside.json")
+
+
+def link_folder(link: Path, target: Path):
+    """A link to a folder; on Windows a junction, which needs no rights."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.fixture(scope="module")
+def outside(site):
+    """A valid scene beside the site, reachable from inside it through a link."""
+    d = site.parent / "outside"
+    shutil.copytree(site / "modeling/s/v1", d)
+    link_folder(site / "modeling/s/linked", d)
+    link_folder(site / "channels/s/worlds/linked", site / "channels/s/worlds/w")          # stays inside: allowed
+    return d
+
+
+@pytest.mark.parametrize("named", [
+    {"scene": {"file": "OUTSIDE/rt/simple/s.xml"}}, {"scene": {"file": "../outside/rt/simple/s.xml"}}, {"scene": {"version": "linked"}},
+    {"scene": {"version": "../../../outside"}}, {"scene": {"version": "v1", "rt_dir": "../../../../outside/rt"}}, {"site": "../.."},
+    {"world": {"id": "../../../../../outside"}}, {"stations_file": "OUTSIDE/stations.json"}, {"foliage": {"crowns": "../outside/crowns.json"}}, {"probes": "../probes.json"}])
+def test_the_page_names_no_file_outside_the_site(site, offered, outside, named):
+    """Neither by a path nor through a link; nothing of such a job is opened, saved, tried or served afterwards."""
+    fill = lambda v: {k: fill(x) for k, x in v.items()} if isinstance(v, dict) else v.replace("OUTSIDE", outside.as_posix())
+    job, known = {**offered["tracked"], "name": "far", "world": {"id": "w"}, **fill(named)}, set(newrun._FOLDERS)
+    for ask in (lambda: newrun.describe(job), lambda: newrun.save(engine.Store((), 0.1), job, {}), lambda: newrun.checked(job)):
+        with pytest.raises(engine.BadRequest, match="outside the site"):
+            ask()
+    assert newrun._FOLDERS == known and not (site / "jobs/track/far.json").exists()
+
+
+def test_scenes_of_the_site_and_of_sionna_may_be_named(site, outside, monkeypatch, tmp_path):
+    monkeypatch.setattr(newrun, "_own_scenes", lambda: tmp_path)
+    (tmp_path / "street").mkdir()
+    for job in ({"scene": {"file": "street"}}, {"scene": {"file": "modeling/s/v1/rt/simple/s.xml"}}, {"scene": {"version": "v1"}, "world": {"id": "linked"}}):
+        assert newrun.checked(job) is job
+    with pytest.raises(engine.BadRequest, match="object"):
+        newrun.checked(["no", "job"])
+
+
+def test_a_scene_is_served_only_once_its_job_is_right(site, offered):
+    shutil.copytree(site / "modeling/s/v1", site / "modeling/s/v2")
+    folder = str((site / "modeling/s/v2/rt/simple").resolve())
+    job = {**offered["static"], "name": "new", "scene": {"version": "v2"}, "points": [[1, 2, 1.5]], "probes": None}
+    bad = newrun.describe({**job, "points": "here"})
+    assert bad["problems"] and bad["meshes"] == [] and bad["scene_folder"] is None
+    with pytest.raises(engine.NotFound):
+        newrun.crowns(folder)
+    good = newrun.describe(job)
+    assert not good["problems"] and len(good["meshes"]) == 2 and newrun.crowns(folder) is not None
 
 
 def test_a_job_is_described_saved_and_refused(site, offered):

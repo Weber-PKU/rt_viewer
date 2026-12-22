@@ -2,11 +2,11 @@
 
 The page uses this interface, and scripts can too. The server listens on `http://localhost:8765` by default and accepts requests from its own page or from programs, not from other web sites.
 
-All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32, with complex values as a trailing [re, im] axis. POST bodies are JSON (`Content-Type: application/json`, at most 1 MiB). Errors carry `{error}` with status 400 (invalid request or settings), 403 (another host or origin), 404 (unknown run, link or path), 413 (body too large), 415 (not JSON) or 422 (the run's files are inconsistent or unsupported).
+All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32, with complex values as a trailing [re, im] axis. POST bodies are JSON (`Content-Type: application/json`, at most 1 MiB). Errors carry `{error}` with status 400 (invalid request or settings), 401 (the access key is missing), 403 (another host or origin, or the viewer is read only), 404 (unknown run, link or path), 408 (the request did not arrive within 20 s), 413 (body too large), 415 (not JSON), 422 (the run's files are inconsistent or unsupported) or 503 (too many requests at the same time: 64 are answered, 8 of them may compute or load data).
 
 | Request | Returns |
 |---|---|
-| `GET /api/runs` | `viewer` (version), `projects` (key, name, path, formats, rtlib path, version, commit and environment, skipped run folders with reasons) and `runs`: id (`<project key>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene, walk, frequency_hz |
+| `GET /api/runs` | `viewer` (`version`, and `read_only`: null, or why this viewer starts, saves and deletes nothing), `projects` (key, name, path, formats, rtlib path, version, commit and environment, skipped run folders with reasons) and `runs`: id (`<project key>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene, walk, frequency_hz |
 | `GET /api/projects` | the open projects, the recently opened folders, and `can_open` (whether the page may open and close projects) |
 | `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open |
 | `POST /api/projects/close` | body `{key}` |
@@ -23,7 +23,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings and `fields`, the table of every job field), `meshes` of the scene, the `server` of earlier runs, and `trial.problem` (why this viewer cannot try an instant, or null) |
 | `GET /api/new/world?id=<world>` | the movement of a world of the site, as `/api/track/motion` |
 | `GET /api/new/mesh?folder=&file=`, `GET /api/new/crowns?folder=[&file=]` | a mesh of a scene that `options` or `describe` named, and the tree crowns that weaken paths in it |
-| `POST /api/new/describe` | body `{job}`: the engine's `describe` (`problems`, `advice`, `estimate`, `stations`, `users`, `links`) and `meshes` |
+| `POST /api/new/describe` | body `{job}`: the engine's `describe` (`problems`, `advice`, `estimate`, `stations`, `users`, `links`) and `meshes`, which are empty while there are problems. The files a job names must lie in the site folder, links followed, or be a scene of Sionna. This holds for `save` and `trial` too |
 | `POST /api/new/save` | body `{job, server: {alias, projects, gpu}}`: writes the job file into the site and returns its `path` and the `commands` that run it |
 | `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...]}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings` |
 | `GET /api/new/progress` | the simulations under way in the opened folders: `state`, `done_ms`, `total_ms`, `left_s`, `warnings`, the last lines of `summary.log` |

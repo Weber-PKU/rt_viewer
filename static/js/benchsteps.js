@@ -10,6 +10,7 @@ import { inWords } from './draft.js';
 import { B, changed, newDraft, drawScene, hours, loadWorld, openStep, panelOf, redraw, size, startAdding } from './bench.js';
 import { tryBody, trySum } from './trialview.js';
 import { followBody } from './progressview.js';
+import { S } from './state.js';
 
 const row = (label, ...els) => h('div', { class: 'fd-row' }, h('span', { class: 'fd-l' }, label), h('div', { class: 'fd-c' }, ...els));
 const mini = t => h('span', { class: 'mini' }, t);
@@ -141,10 +142,10 @@ const summary = {
     };
     return [row('Name', text(d.name, v => { d.name = v; }, { placeholder: 'e.g. crowd_2s', title: 'Names the project folder: letters, digits, - and _' })), row('Note', text(d.note, v => { d.note = v; }, { placeholder: 'what it is for' })), words(B),
       row('Runs on', text(s.alias, v => { s.alias = v.trim(); }, { placeholder: 'ssh name of the server', style: { width: '150px' } }), mini('GPU'), numInput(s.gpu || 0, { min: 0, max: 15, onChange: v => { s.gpu = v; } })), row('Projects in', text(s.projects, v => { s.projects = v.trim(); })),
-      h('div', { class: 'xp-act' }, go), done, note('Nothing is started from this page. Saving writes the job file and gives the commands to run.')];
+      h('div', { class: 'xp-act' }, go), done, note(S.readOnly ? `Saving is off: ${S.readOnly}.` : 'Nothing is started from this page. Saving writes the job file and gives the commands to run.')];
   },
 };
-const savable = () => { const n = B.draft.name.trim(); return !!n && !B.options.names.includes(n) && !!B.told && !B.told.problems.length; };
+const savable = () => { const n = B.draft.name.trim(); return !S.readOnly && !!n && !B.options.names.includes(n) && !!B.told && !B.told.problems.length; };
 function words({ draft: d, told }) {
   const taken = B.options.names.includes(d.name.trim());
   return h('div', { class: 'bn-words kv' }, ...inWords(d, told, hours, size).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)]), ...(taken && !(saved && saved.name === d.name) ? [h('span', { class: 'k' }, 'Name'), h('span', { class: 'v bad' }, 'There is a job of this name; choose another.')] : []));

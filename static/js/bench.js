@@ -110,7 +110,7 @@ function crowns(folder, file) {
   const key = `${folder}|${file || ''}`;
   if (!crownsOf.has(key)) {
     crownsOf.set(key, []);
-    B.ctx.getJson(`/api/new/crowns?folder=${encodeURIComponent(folder)}${file ? `&file=${encodeURIComponent(file)}` : ''}`).then(r => { crownsOf.set(key, r.crowns); drawScene(); }, () => {});
+    B.ctx.getJson(`/api/new/crowns?folder=${encodeURIComponent(folder)}${file ? `&file=${encodeURIComponent(file)}` : ''}`).then(r => { crownsOf.set(key, r.crowns); drawScene(); }, () => crownsOf.delete(key));
   }
   return crownsOf.get(key);
 }
@@ -164,7 +164,7 @@ const describe = debounce(async () => {
   if (me !== asked) return;
   B.told = told;
   if (missing) told.problems = [missing];
-  B.scene.setMeshes(told.meshes && told.meshes.length ? told.meshes : B.options.meshes);
+  if (told.meshes && told.meshes.length) B.scene.setMeshes(told.meshes); else if (!B.scene.meshKey) B.scene.setMeshes(B.options.meshes);   // a job with problems shows no scene: the last one stays
   drawCost(); drawScene();
   for (const s of STEPS) if (s.id !== B.step) ui.rows.get(s.id).sum.textContent = s.sum(B); else if (s.told) s.told(B);
 }, 160);

@@ -4,7 +4,10 @@ from __future__ import annotations
 import http.client
 import json
 import shutil
+import socket
+import sys
 import threading
+import time
 
 import pytest
 
@@ -115,12 +118,9 @@ def test_same_origin_page_requests_pass(srv):
 
 
 def test_remote_server_refuses_project_changes():
-    store = E.Store((), cache_gb=0.1)
-    h = type("H", (server.Handler,), {"store": store, "bind_host": "0.0.0.0", "allow_remote_projects": False})
-    inst = h.__new__(h)
-    assert not inst._may_open()
-    h2 = type("H2", (server.Handler,), {"store": store, "bind_host": "0.0.0.0", "allow_remote_projects": True})
-    assert h2.__new__(h2)._may_open()
+    for given, allowed in (({}, False), ({"key": "k" * 20}, False), ({"allow_remote_projects": True}, False), ({"allow_remote_projects": True, "key": "k" * 20}, True)):
+        h = type("H", (server.Handler,), {"bind_host": "0.0.0.0", **given})
+        assert h.__new__(h)._may_open() is allowed, given
 
 
 # ------------------------------------------------------------------------------------------- manifests
@@ -209,7 +209,7 @@ def test_the_page_and_the_server_say_their_version(srv, monkeypatch):
     port, store = srv
     page = req(port, "GET", "/")[1].decode()
     assert f'<meta name="rtv-version" content="{P.VERSION}">' in page
-    assert req(port, "GET", "/api/runs")[1]["viewer"] == {"version": P.VERSION}
+    assert req(port, "GET", "/api/runs")[1]["viewer"] == {"version": P.VERSION, "read_only": None}
     monkeypatch.setattr(P, "VERSION", "0.9.0")                         # a server that started before an update of the files
     assert req(port, "GET", "/api/runs")[1]["viewer"]["version"] == "0.9.0" and 'content="0.9.0"' not in req(port, "GET", "/")[1].decode()
 
@@ -239,19 +239,152 @@ def test_a_static_export_is_checked_before_it_starts(srv):
     assert ask(settings={"bs": {"polarization": "V"}}, diffuse="none")[0] == 200
 
 
-def test_jobs_and_trials_only_for_who_may_use_this_computer(monkeypatch):
-    """On localhost or with the access key; a server that others reach without one shows the page but writes no job and uses no GPU."""
+@pytest.fixture
+def started(srv):
+    """Starts further servers on the same store: started(key=..., bind_host=...) -> server; bind_host is what it believes to listen on."""
+    servers = []
+
+    def start(bind_host="127.0.0.1", **kw):
+        httpd = server.make_server(srv[1], "127.0.0.1", 0, **kw)
+        httpd.RequestHandlerClass.bind_host = bind_host
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        servers.append(httpd)
+        return httpd
+    yield start
+    for s in servers:
+        s.shutdown()
+        s.server_close()
+
+
+def test_without_a_key_others_may_only_look(srv, started, monkeypatch):
+    """A server that others reach without a key shows the runs. It starts, stops, deletes, saves and opens nothing."""
     import trial
     monkeypatch.setattr(trial, "problem", lambda: None)
-    h = type("H", (server.Handler,), {"__init__": lambda self: None})()
-    for host, key, allowed in (("127.0.0.1", None, True), ("0.0.0.0", None, False), ("0.0.0.0", "k" * 20, True)):
-        h.bind_host, h.key = host, key
-        assert (h._trial_problem() is None) is allowed
-        if not allowed:
-            for what in ("save", "trial"):
-                with pytest.raises(server.HttpError) as e:
-                    h._new_post(what, {"job": {}, "rays": 1e6, "links": [["N", 0]]})
-                assert e.value.code == 403 and "key" in str(e.value)
+    rid, open_, keyed = run_id(srv[1]), started("0.0.0.0").server_address[1], started("0.0.0.0", key="k" * 20).server_address[1]
+    everything = {"run": rid, "id": "none", "spec": {"run": rid}, "job": {}, "rays": 1e6, "links": [["N", 0]], "path": str(TMP / "none"), "key": "none"}
+    assert {"/api/export/start", "/api/export/stop", "/api/export/resume", "/api/export/discard", "/api/export/test", "/api/new/save", "/api/new/trial"} <= server.WRITES
+    for path in server.WRITES:
+        st, out = req(open_, "POST", path, everything)
+        assert st == 403 and "--key-file" in out["error"], path
+        assert req(keyed, "POST", path, everything)[0] == 401
+    assert req(open_, "GET", "/api/runs")[1]["viewer"]["read_only"] and req(open_, "GET", f"/api/exports?run={rid}")[0] == 200
+    assert req(open_, "POST", "/api/export/plan", {"spec": {"run": rid}})[0] == 200
+    cookie = {"Cookie": f"rtv_key_{keyed}={'k' * 20}"}
+    assert req(keyed, "GET", "/api/runs", headers=cookie)[1]["viewer"]["read_only"] is None
+    assert req(keyed, "POST", "/api/export/discard", everything, headers=cookie)[0] == 404              # it may, and there is no such export
+
+
+@pytest.mark.parametrize("given,said", [
+    (["--host", "0.0.0.0"], "--key-file"), (["--host", "", "--port", "1"], "--key-file"), (["--read-only"], "others reach"),
+    (["--host", "0.0.0.0", "--read-only", "--allow-remote-projects"], "without --allow-remote-projects"), (["--host", "0.0.0.0", "--read-only", "--key-file", "k"], "not allowed with")])
+def test_an_open_address_needs_a_key_or_a_word(monkeypatch, capsys, given, said):
+    monkeypatch.setattr(sys, "argv", ["server.py", *given])
+    monkeypatch.setattr(server, "make_server", lambda *a: pytest.fail("it would listen"))
+    with pytest.raises(SystemExit) as e:
+        server.main()
+    assert e.value.code == 2 and said in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------------------------- slow and many requests
+def say(port, text: bytes, seconds=10.0):
+    s = socket.create_connection(("127.0.0.1", port), timeout=seconds)
+    s.sendall(text)
+    return s
+
+
+def rest(s) -> bytes:
+    out = b""
+    while piece := s.recv(1 << 16):
+        out += piece
+    return out
+
+
+def test_nothing_is_read_from_who_has_no_key(started):
+    """The answer comes at once although the announced body never does, and the connection is soon let go."""
+    httpd = started(key="k" * 20)
+    t0 = time.time()
+    s = say(httpd.server_address[1], b"POST /api/link HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n")
+    assert b" 401 " in rest(s) and time.time() - t0 < 1.5
+    while httpd.threads._value < server.REQUESTS and time.time() - t0 < 10:
+        time.sleep(0.05)
+    assert time.time() - t0 < server.LINGER_S + 2
+
+
+@pytest.mark.parametrize("head", [b"", b"POST /api/link HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n"])
+def test_a_request_that_trickles_in_is_given_up(started, monkeypatch, head):
+    """The time counts for the whole request: a byte now and then does not extend it."""
+    monkeypatch.setattr(server, "READ_S", 1.0)
+    httpd = started()
+    s, t0 = say(httpd.server_address[1], head), time.time()
+
+    def trickle():
+        try:
+            while time.time() - t0 < 8:
+                s.sendall(b"x")
+                time.sleep(0.1)
+        except OSError:
+            pass
+    threading.Thread(target=trickle, daemon=True).start()
+    try:
+        got = rest(s)
+    except ConnectionError:
+        got = b""
+    assert time.time() - t0 < 4 and (b" 408 " in got if head else b" 200 " not in got)
+
+
+def test_only_so_many_requests_at_a_time(started, monkeypatch):
+    monkeypatch.setattr(server, "REQUESTS", 3)
+    monkeypatch.setattr(server, "READ_S", 2.0)
+    port = started().server_address[1]
+    held = [say(port, b"GET /api/status HTTP/1.1\r\n") for _ in range(3)]
+    time.sleep(0.3)
+    t0 = time.time()
+    assert b" 503 " in rest(say(port, b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n")) and time.time() - t0 < 1
+    held[0].sendall(b"Host: localhost\r\n\r\n")
+    assert b" 200 " in rest(held[0])
+    time.sleep(0.2)
+    assert req(port, "GET", "/api/status")[0] == 200
+    time.sleep(2.2)                                                      # the two others have been given up
+    assert all(req(port, "GET", "/api/status")[0] == 200 for _ in range(4))
+
+
+def test_several_pages_may_open_at_once(srv):
+    """Connections that arrive while the server is busy wait for it: a page asks for its files all at once, and a refused one is missing."""
+    httpd = server.make_server(srv[1], "127.0.0.1", 0)
+    try:
+        waiting = [say(httpd.server_address[1], b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n", seconds=2) for _ in range(40)]
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        assert all(b" 200 " in rest(s) for s in waiting)
+        httpd.shutdown()
+    finally:
+        httpd.server_close()
+
+
+def test_costly_requests_take_turns(srv, started, monkeypatch):
+    """While the places for costly requests are taken, the cheap ones are still answered; every place is given back, also after an error."""
+    monkeypatch.setattr(server, "TURN_S", 0.5)
+    httpd, rid = started(), run_id(srv[1])
+    port, ask = httpd.server_address[1], {"run": rid, "link": sorted(srv[1].run(rid).link)[0], "settings": {"time": {"span_ms": 0}}}
+    for _ in range(server.WORKERS):
+        httpd.places.acquire()
+    assert req(port, "POST", "/api/link", ask)[0] == 503 and req(port, "GET", "/api/status")[0] == 200
+    for _ in range(server.WORKERS):
+        httpd.places.release()
+    assert [req(port, "POST", "/api/link", {**ask, "link": x})[0] for x in (ask["link"], 99999, "abc")] == [200, 404, 400]
+    assert httpd.places._value == server.WORKERS
+
+
+def test_who_does_not_read_the_answer_is_let_go(started, monkeypatch):
+    monkeypatch.setattr(server, "WRITE_S", 0.5)
+    monkeypatch.setattr(server.Handler, "_get", lambda self: self._send(200, bytes(64 << 20)))
+    httpd = started()
+    s = say(httpd.server_address[1], b"GET /api/status HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    t0 = time.time()
+    time.sleep(0.2)
+    while httpd.threads._value < server.REQUESTS and time.time() - t0 < 10:
+        time.sleep(0.05)
+    assert time.time() - t0 < 3
+    s.close()
 
 
 def test_a_refused_body_does_not_cost_the_answer(srv):

@@ -108,7 +108,7 @@ async function init() {
   window.addEventListener('resize', debounce(() => { renderCharts(); if (!$('modal').hidden) drawModal(); }, 120));
 
   const r = await get('/api/runs');
-  S.runs = r.runs; S.projects = r.projects; checkVersion(r.viewer);
+  S.runs = r.runs; S.projects = r.projects; S.readOnly = r.viewer.read_only; checkVersion(r.viewer);
   setupProjects();
   const url = new URLSearchParams(location.search);
   const defRun = p => p && p.default_run && S.runs.find(x => x.project === p.key && x.path === p.default_run);

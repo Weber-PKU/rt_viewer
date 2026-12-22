@@ -152,7 +152,7 @@ Two times of a moving world are easily confused:
 
 Click a building on the map, or choose it by name. It opens down to the chosen floor, and a plan of that floor appears. Click the place on the plan or on the floor in the map, and a user stands there. A line then says where they are, for example "3rd floor of West / limestone wings, 6 m behind the wall, low-loss walls".
 
-*Waves enter* is switched on with the first user inside. Below it you choose what the walls let through:
+*Waves enter* is switched on with the first user inside, also when a world brings one. Below it you choose what the walls let through:
 
 | Choice | Meaning |
 |---|---|

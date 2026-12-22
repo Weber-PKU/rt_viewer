@@ -85,15 +85,18 @@ function movingBody(d) {
   const w = d.world, sec = k => numInput(d.window[k] / 1000, { min: 0, max: w.duration_ms / 1000, step: 'any', onChange: v => { const x = [...d.window]; x[k] = v * 1000; if (x[1] > x[0]) d.window = x; changed(); redraw(); } });
   const chip = u => h('button', { class: 'chip-b' + (d.users.has(u) ? ' on' : ''), title: whereUser(u) || null, onclick: () => pickUser(u) }, String(u));
   const all = on => act(() => { d.users = new Set(on ? w.users : []); });
-  return [placed('world.id', row('World', selectEl(B.options.worlds.map(x => [x.id, `${x.id} · ${fmt((x.duration_ms || 0) / 1000, 0)} s`]), w.id, id => { d.setWorld(id); B.house = null; loadWorld(); changed(); }))),
+  return [placed('world.id', row('World', selectEl(B.options.worlds.map(x => [x.id, `${x.id} · ${fmt((x.duration_ms || 0) / 1000, 0)} s`]), w.id, async id => { d.setWorld(id); B.house = null; changed(); await loadWorld(); if (B.draft === d && d.world.id === id && letInside(d)) { changed(); redraw(); } }))),
     note(Object.entries(w.bodies || {}).map(([k, n]) => `${n} ${k}`).join(', ') || 'no bodies'),
     placed('window.stop_ms', row('Time', sec(0), mini('to'), sec(1), mini('s'), button('Whole world', act(() => { d.window = [0, w.duration_ms]; })))),
     placed('ues', row('Users', h('div', { class: 'chips-b' }, ...w.users.map(chip), button('All', all(true)), button('None', all(false))))),
     note('Click users on the map to take them or leave them out. The violet line is the way they go in the chosen time.'), whereList(d)];
 }
+// Waves have to enter the buildings for whoever is inside; true if that was switched on now.
+function letInside(d) { if (d.open || ![...d.users].some(u => (bodyOf(u) || {}).building)) return false; d.openBuildings(true); return true; }
 // Takes a user or leaves them out. The building of one who is taken is opened.
 export function pickUser(u) {
   const d = B.draft, on = !d.users.delete(u), a = bodyOf(u); if (on) d.users.add(u);
+  if (on) letInside(d);
   if (on && a && a.building && B.step === 'users') B.house = { name: a.building, floor: a.floor };
   changed(); redraw();
 }

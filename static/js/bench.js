@@ -123,7 +123,7 @@ function drawBack() {
     : [button('Back to the recommended settings', () => { asking = true; drawBack(); }, !steps.some(differs))]));
 }
 export function drawScene() {
-  const d = B.draft, told = B.told || {}, house = openHouse(), at = B.step === 'users'; ui.inside.hidden = !(at && B.house); ui.inside.classList.toggle('on', S.view.inside);
+  const d = B.draft, told = B.told || {}, house = openHouse(), at = B.step === 'users'; ui.inside.hidden = !(B.house && (at || B.step === 'try')); ui.inside.classList.toggle('on', S.view.inside);
   B.scene.show({ stations: d.stations, picked: B.picked, panel: panelOf(d), step: B.step, users: d.users || new Set(), window: d.kind === 'tracked' ? d.window : [0, 0],
     points: d.kind === 'static' && d.points && d.points.map(p => d.positionOf(p)), house, kinds: at && d.open ? d.buildings(told).filter(b => b.walls && !(house && house.name === b.name)) : null, more: d.kind === 'tracked' ? d.more.map(b => ({ at: b.building ? d.positionOf({ ...b, height_m: 1.5 }) : [...b.at, 1.5], text: '+' })) : [], dots: d.kind === 'static' && !d.points ? told.users : null, crowns: d.settings.foliage ? crowns(told.scene_folder || B.options.scene_folder, d.settings.foliage.crowns) : null });
 }

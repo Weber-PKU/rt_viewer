@@ -71,6 +71,16 @@ A diffuse path was traced for one station polarisation and orientation. After yo
 
 *Low*, *Medium* and *High* set the resolution, the shadows, the detail of the trees and how far one sees. The viewer starts with Medium on a graphics card of its own and with Low otherwise, and it remembers your choice.
 
+### Users inside buildings and in cars
+
+![Explore: the building of a user is opened, and the paths come through its wall](../screenshots/indoors.png)
+
+When the user of a link is on a floor of a building or sits in a car, the *User* card says so. For somebody inside it names the building, the floor and the distance to the nearest outer wall. It also gives the kind of wall with its loss, and what every metre inside takes.
+
+The building of such a user is opened: everything above the floor is taken off, in *Rays*, *Plan* and *Realistic* alike. The house button in the corner of the scene closes it and opens it again. The line round the floor has the colour of the kind of wall, blue for low loss and red for high loss.
+
+Rooms are not modelled. The engine takes the building away while it looks for the paths of a user inside, and then weakens each path by the wall it crosses and by its way inside. So the rays are drawn straight through the wall, and *Line of sight* means a straight path through it.
+
 ### Comparing
 
 *Save reference* keeps the present run, parameters and choice of paths. Then change anything: the charts show both side by side, and the metrics become a table with the difference. In a tracking run the reference follows the time. In a static run it can also be another run of the same links. *Side by side* and *Split* compare the 3D scene as well.
@@ -114,16 +124,16 @@ The button in the Run card opens a window about the run: what it holds, how it w
 
 ## Simulation
 
-Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says at once how long the run takes on one GPU, how much disk it needs, and what is wrong or risky. The last two steps run it and show how all runs are.
+Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says how long the run takes on the chosen graphics cards, how much disk it needs, and what is wrong or risky. While the engine counts, the card is pale and shows no result. The last two steps run it and show how all runs are.
 
 The page holds what shapes the paths. The panel, the bandwidth and the user's antenna do not. You choose them after the run, in *Explore* and *Export*.
 
 1. **Scene.** A *moving world* follows every path over time. A *still scene* is one instant.
 2. **Stations.** Tick the stations that take part. Drag one on the map to move it, pick it to turn it or to type its place, or add your own. The carrier is chosen here, because every surface reflects differently at another one.
-3. **Users and movement.** Choose a world and play it. Drag the violet range below the map to choose the time that is simulated, and click users to take them or leave them out. In a still scene, users come from a file or are placed by a click.
+3. **Users and movement.** Choose a world and play it. Drag the violet range below the map to choose the time that is simulated, and click users to take them or leave them out. In a still scene, users come from a file or are placed by a click. Users can also be [inside buildings or in cars](#placing-users-inside-buildings-and-in-cars).
 4. **Mechanisms.** Switches for the ways in which waves reach a user, each with what it adds and what it costs: line of sight, specular reflection, diffraction, diffuse scattering, and transmission through glass. What is off is nowhere in the run, and at least one way must stay on. Tree crowns, people and cars weaken or block the paths, and you choose how. Diffuse paths keep the polarisation and orientation of the panel they were traced with, so the polarisation is chosen here while they are on.
 5. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. The page says on which computer and graphics card this runs, and what is being done at the moment. The first trial takes about a minute and the next ones a few seconds, until a mechanism is switched and has to be compiled. *Cancel* ends it, and so does leaving the page. This step needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
-6. **Accuracy and cost.** How often rays look for new paths, how many there are, and how far each goes. The green part of a scale is the recommended range. A value beyond it that is risky turns the scale red, and the page says why.
+6. **Accuracy and cost.** How often rays look for new paths, how many there are, and how far each goes. Rays also start at the users, because they find edges that rays from a station hardly ever meet. The green part of a scale is the recommended range. A value beyond it that is risky turns the scale red, and the page says why.
 7. **Save and run.** Says in words what will be simulated, saves the job file into the site folder and [runs it](#running-a-job).
 8. **Runs.** Lists the [runs](#runs) of every computer in use, with what can be done with each.
 
@@ -135,6 +145,27 @@ Two times of a moving world are easily confused:
 - **Time step** is how often every known path is computed for the positions of that moment. This is the time step of the channel, and it is exact at every step. Take the finest step you will need, because an export can use a coarser one but not a finer one.
 
 *Advanced settings* in a step hold the fields of a job that few need, each with a sentence. The reasons behind the recommended ranges are in [Parameters](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/parameters.md). The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`. It keeps the draft while the browser tab is open.
+
+### Placing users inside buildings and in cars
+
+![Step 3: a user is placed on the plan of the third floor](../screenshots/users.png)
+
+Click a building on the map, or choose it by name. It opens down to the chosen floor, and a plan of that floor appears. Click the place on the plan or on the floor in the map, and a user stands there. A line then says where they are, for example "3rd floor of West / limestone wings, 6 m behind the wall, low-loss walls".
+
+*Waves enter* is switched on with the first user inside. Below it you choose what the walls let through:
+
+| Choice | Meaning |
+|---|---|
+| Buildings with high-loss walls | The share of the buildings with coated glass. The others have plain glass and lose less. The map shows both kinds in their colours, with the loss at your carrier |
+| Draw again | Other buildings get the high-loss walls, and the rooms other differences |
+| Walls, in the card of a building | The kind of this one building, whatever the draw gives it |
+| Height of a storey, differences from room to room | Under *Advanced settings* |
+
+**In a still scene** choose *Placed by hand* first. A file of users can also be drawn at random by the rule of 3GPP TR 38.901, with the share of them that is inside.
+
+**In a moving scene** floors and cars belong to the world. New people are collected in a list, with whether they stand or walk. For a user in a car, choose the type, the speed and the direction, then click its place on the map. The loss beside each type was measured with the engine. *Make this world* writes a new world with everybody of the old one and those in the list, and takes it for the job. If somebody would touch a wall or another body, the engine says so and nothing is made. Waves reach a user in a car through its windows, so transmission through glass is switched on with the first car.
+
+Every building with users needs launches of its own. *What it takes* says how much longer the run becomes.
 
 ### Running a job
 
@@ -174,7 +205,7 @@ Starting and steering need the same right as saving: a viewer on this computer, 
 
 The view starts with the link you were looking at and one second from the present time. *All*, *Strongest per user* and *Whole run* widen it.
 
-1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time.
+1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time. For chosen users who are inside a building or in a car, a line below the table says where.
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
 3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
 4. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.

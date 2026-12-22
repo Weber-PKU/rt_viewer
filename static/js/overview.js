@@ -44,6 +44,7 @@ const million = x => typeof x === 'number' ? (x >= 1e6 ? `${+(x / 1e6).toFixed(1
 function mechanisms(c) {
   return [c.los && 'line of sight', c.specular_reflection && 'reflection', c.diffraction && 'diffraction', c.diffuse_reflection && 'diffuse scattering', c.refraction && 'transmission'].filter(Boolean).join(', ');
 }
+const holds = i => { const w = (i.modifiers || []).find(m => m.name === 'buildings'); return w && `waves enter; those with users: ${w.buildings.map(b => `${b.name} (${b.walls.replace('_', ' ')} walls, ${w.wall_db[b.walls]} dB)`).join(', ')}`; };
 const pass = c => c && `${mechanisms(c)}; up to ${c.max_depth} interactions, ${million(c.samples_per_src)} rays per station`;
 function setUp(det) {
   const i = det.info || {}, sc = i.scene || {}, sy = det.system || {}, over = Object.keys(i.material_overrides || {});
@@ -53,7 +54,7 @@ function setUp(det) {
     ['Carrier', `${hz(det.summary.frequency_hz)}, ${sy.num_prb} PRB at ${sy.scs_hz / 1e3} kHz (${hz(sy.num_prb * 12 * sy.scs_hz)}), RBG ${sy.rbg_size}`],
     ['Station', `${antennaText(st.panel || sy.panel)}; ${fmt((st.position || [])[2], 0)} m high, ${fmt(st.downtilt_deg, 1)}° down`],
     ['User', antennaText({ num_rows: 1, num_cols: 1, ...sy.ue }) + (tr ? (tr.orientation_policy === 'heading' ? ', turned along its way' : ', one random orientation each') : ', one random orientation each')],
-    ['Main paths', pass(i.pass1)], ['Diffuse paths', i.pass2 ? pass(i.pass2) : 'not traced'], i.pass3 && ['Transmission', pass(i.pass3)],
+    ['Main paths', pass(i.pass1)], ['Diffuse paths', i.pass2 ? pass(i.pass2) : 'not traced'], i.pass3 && ['Transmission', pass(i.pass3)], holds(i) && ['Buildings', holds(i), 'Rooms are not modelled: each path is weakened by the wall and by its way inside'],
     tr && ['Tracking', `rays look for new paths every ${i.time.discovery_ms} ms; every known path is solved every ${tr.time.step_ms || 1} ms${i.blockage === 'knife_edge' ? ', shaded by the bodies near it' : ''}; diffuse paths are kept as a preview every ${tr.time.preview_ms} ms`]];
 }
 

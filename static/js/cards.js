@@ -197,7 +197,7 @@ export function sceneHover(hit, x, y) {
     tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), where(l.ue), h('div', { class: 'mono' }, `station ${l.station} · tick ${S.tick} ms`));
   } else if (hit.kind === 'user') {
     const l = hit.link;
-    tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.station}`), h('div', { class: 'mono' }, `${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m${l.road == null ? '' : ` · road ${l.road}`} · ${fmt(l.stored.path_gain_db, 1)} dB`), where(l.ue));
+    tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.station}`), h('div', { class: 'mono' }, `${l.los == null ? '' : l.los ? 'LOS · ' : 'NLOS · '}${fmt(l.d2d_m, 1)} m${l.road == null ? '' : ` · road ${l.road}`} · ${fmt(l.stored.path_gain_db, 1)} dB`), where(l.ue));
   } else {
     const r = hit.ray, resp = S.resp[hit.which] || S.resp.A, basis = resp ? resp.paths.basis : 'panel';
     tip.append(h('div', { class: 't', style: { color: CLASS_COLOR[CLASSES[r.cls]] } }, `${CLASS_NAME[CLASSES[r.cls]]}${hit.which === 'B' ? ' · reference' : ''}`),

@@ -13,7 +13,8 @@ import { placeNow, whereWords } from './userplace.js';
 
 export function buildLinkFilters(d) {
   const tk = !!d.track;
-  $('fLos').parentElement.hidden = tk; $('fRoad').hidden = tk; $('fDmin').parentElement.hidden = tk;
+  const sight = d.links.some(l => l.los != null);                            // users placed by hand come without word on it
+  if (!sight) S.filt.los = 'all'; $('fLos').parentElement.hidden = tk || !sight; $('fRoad').hidden = tk; $('fDmin').parentElement.hidden = tk;
   document.querySelector('#linkCard .list-head').className = 'list-head' + (tk ? ' tk' : '');
   document.querySelector('#linkCard .list-head').innerHTML = tk ? '<span>id</span><span>bs</span><span>UE</span><span class="r">d<sub>2D</sub> m</span>'
     : '<span>id</span><span>bs</span><span></span><span class="r">d<sub>2D</sub> m</span><span class="r">gain dB</span>';
@@ -68,7 +69,7 @@ export function renderLinkList() {
       continue;
     }
     const row = h('div', { class: 'lrow' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: [`link ${l.id} · station ${l.station}`, l.road == null ? '' : `road ${l.road}`, whereWords(S.det.A, l.ue), pr.ok ? '' : pr.why].filter(Boolean).join(' · ') },
-      h('span', {}, l.id), h('span', {}, l.station), h('i', { class: 'los' + (l.los ? '' : ' n') }),
+      h('span', {}, l.id), h('span', {}, l.station), l.los == null ? h('span') : h('i', { class: 'los' + (l.los ? '' : ' n') }),
       h('span', { class: 'r' }, fmt(l.d2d_m, 1)), h('span', { class: 'r' + (pr.ok ? '' : ' miss') }, fmt(l.stored.path_gain_db, 1)));
     row.onclick = () => selectLink(l.id);
     frag.append(row);

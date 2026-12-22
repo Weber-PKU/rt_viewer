@@ -49,5 +49,15 @@ For worker B to merge. Each entry says what, on what evidence, and what to do.
 
 ## A path that a server reports is not a path that a person typed
 
-- **Evidence.** `fetch_project.sh` turns a leading home of this computer into `~`, because the shell here has already filled in a `~` that somebody typed. The full path from `sim status` of a server on which another person has the home then points to the wrong place. The test on Linux with two homes found it. On Windows, where the homes never look alike, it stayed hidden.
-- **Do.** Give a full path to such a script in a form it does not touch (`//home/...`), and run tests of copying on Linux as well.
+- **Evidence.** `fetch_project.sh` turned a leading home of this computer into `~`, because the shell here has already filled in a `~` that somebody typed. The full path from `sim status` of a server on which another person has the home then pointed to the wrong place. The test on Linux with two homes found it. On Windows, where the homes never look alike, it stayed hidden. The script now takes full paths as they are (engine 32ef438).
+- **Do.** Run tests of copying on Linux as well, with a home on the other side that looks like the one here.
+
+## A figure that is computed elsewhere needs to know what it is about
+
+- **Evidence.** The page showed "16 links, 13 min" beside one station and two users. With all but one station left out, the old page went on to say "16 links, 14 min" until the engine had answered, and then "4 links, 4 min". Nothing told the two states apart.
+- **Do.** Keep with every answer what it was asked about, and show it as current only while that is still what is chosen.
+
+## What is cut away in a shader has to be cut in every pass
+
+- **Evidence.** The upper floors of a house were left out by its materials. As long as the shadow map still held them, the open floor lay in their shadow, with a mean brightness of 113 instead of 164 of 255. The pass that shades corners draws all meshes with a material of its own as well. Both take the same code now, and the shadow map of what stands is drawn anew when a building is opened.
+- **Do.** For each effect that draws the scene once more, ask with which material it does.

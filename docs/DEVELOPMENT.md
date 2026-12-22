@@ -39,6 +39,14 @@ const v = (await import(document.querySelector('script[type=module]').src.replac
 v.setLevel('medium'); await v.measure()      // median and 95th percentile of the frame time, draw calls, triangles
 ```
 
+## Looking into a building
+
+A user inside is hidden by the building, so it is opened (`house.js`). The scene has one mesh for each material, shared by all buildings, and cutting meshes for every choice of a floor would be slow. The cut is therefore made where pixels are drawn: a material leaves out what lies above the ceiling of the chosen floor and within the boxes of the building, 1 m further than the engine's outline to take the eaves along. Everything else keeps the height of *Clip*. In a run, the engine has made the buildings that hold users objects of their own, named `…-house<k>`, and then exactly these are cut.
+
+The floors come from the engine's boxes and storey height, and `indoors.js` holds the geometry: which walls are outer walls when boxes touch or overlap, and how far a place is from the nearest. The engine counts boxes that touch as one room, and `test_bench.py` compares.
+
+In the realistic view three more things have to know of the cut: the shadow map of what stands, which is drawn anew, the shade in corners, which has a material of its own for all meshes, and the search for a free place for the camera. The inner sides of the walls are drawn only while a building is open.
+
 ## Runs on other computers
 
 `computers.py` asks, `runs.py` decides what is asked. The engine's command line answers in JSON (`sim start`, `pause`, `resume`, `stop`, `status`, `cards`, `doctor`), here in a process of its own and on a server over ssh. The states and the words of the page are its answers.
@@ -87,9 +95,9 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
 | `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
-| `test_bench.py` | Simulation: what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled |
+| `test_bench.py` | Simulation: floors and depth against the engine's buildings, a user on a floor as a job that the engine takes, worlds with more people, what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled |
 | `test_runs.py` | what a page may name, the list of runs while servers are slow or away, the steps of a start and what each failure says, giving up, fetching, and who may do it, with the real engine and `fake_ssh.py` in place of a server |
-| `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. `views_check.mjs`: Rays, Plan and Realistic show the same place, and the keys move evenly in every view. Skipped without Chrome |
+| `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. `views_check.mjs`: Rays, Plan and Realistic show the same place, and the keys move evenly in every view. `users_check.mjs`: step 3 from the click on a building to the user on its floor, and an opened building in the plain and in the realistic scene. Skipped without Chrome |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
 | `test_dsp.py` | the page's beam-domain code against numpy |
@@ -103,7 +111,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `reader.py` | finds the engine, checks that it fits, and opens runs with its reader |
 | `track.py` | tracking runs: who is where in the world, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
 | `tools.py` | how the command line of the engine is called, and the site folder |
-| `newrun.py` | Simulation: passes the page's job to the engine, reads meshes and worlds for the map, writes the commands |
+| `newrun.py` | Simulation: passes the page's job to the engine, has it make worlds and files of users, reads meshes and worlds for the map, writes the commands |
 | `computers.py`, `there.py` | this computer and the servers: how their engines are asked, which ones are in use, and the program that a server runs for it |
 | `runs.py`, `processtree.py` | the list of runs, starting, steering and fetching; ending a script with all it started |
 | `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
@@ -119,11 +127,14 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
+| `static/js/benchusers.js`, `floorplan.js` | step 3: who takes part, the buildings, the plan of a floor, and whoever is to be added to a world |
 | `static/js/waysview.js`, `trialview.js`, `runview.js`, `runsview.js` | the steps with a file of their own: mechanisms, one tried instant, saving and running, the list of runs |
 | `static/js/placeview.js`, `taskview.js` | the choice of computer and cards, and the steps of what is copied or started |
 | `static/js/jobfields.js`, `fields.js`, `benchrows.js` | which step holds which field of a job and which are left out, controls made from the engine's field table, rows and *Advanced settings* |
 | `static/js/draft.js`, `bodies.js` | the draft and its job file, plain shapes of people and vehicles |
 | `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js`, `cutout.js` | Rays, Plan or Realistic, and the realistic view |
+| `static/js/indoors.js`, `house.js`, `inside.js` | buildings and floors: geometry and words, the opened building in the scene, its switch |
+| `static/js/userplace.js` | where the user of a link is, for Explore and Export |
 | `static/js/motion.js`, `theme.js` | movement between two sent moments, light and dark and every colour |
 | `static/js/scene3d.js` | the 3D scene (three.js) |
 | `static/js/camera.js`, `fly.js` | what the cameras of all views share, and moving with the keyboard |

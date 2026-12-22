@@ -9,6 +9,8 @@ import { numInput, selectEl } from './controls.js';
 import { mini, note, row } from './benchrows.js';
 import { message } from './jobfields.js';
 import { B, redraw } from './bench.js';
+import { houseOf } from './benchusers.js';
+import { ROOMS } from './indoors.js';
 
 const MAX_RAYS = 256e6, MAX_LINKS = 128, LOOK_MS = 700, TIMES = 'The first one takes about a minute, the next ones a few seconds. After a mechanism was switched, one takes longer again.';
 let busy = null, rays = 64e6, failed = '', picked = null;                       // busy: {since, stage, tag, stop: AbortController, timer} of the one under way
@@ -60,11 +62,11 @@ function result(r) {
   const line = l => h('button', { class: 'tr-row' + (picked === l.id ? ' on' : ''), onclick: () => show(l), title: 'Show its rays' }, h('span', { class: 'mono' }, `${l.station} → ${l.ue ?? l.id}`), h('i', { class: 'los' + (l.los ? '' : ' n'), title: l.los ? 'line of sight' : 'no line of sight' }),
     h('span', { class: 'tr-bar' }, l.gain_db === null ? '' : h('u', { style: { width: width(l.gain_db) } })), h('span', { class: 'mono r' }, l.gain_db === null ? 'no path' : `${fmt(l.gain_db, 1)} dB`), h('span', { class: 'mono r dim' }, fmtInt(l.paths)));
   return [h('div', { class: 'sub' }, h('span', { class: 'label' }, `Path gain at ${fmt(r.t / 1000, 2)} s`), h('span', { class: 'r mini' }, `${fmt(r.seconds, 1)} s${r.missing_share != null ? ` · about ${pct(r.missing_share, 1)} of the power missed` : ''}`)),
-    stale() ? h('div', { class: 'note risky' }, 'The job has changed since. Try again to see the change.') : null, ...r.warnings.map(w => h('div', { class: 'note warn' }, w)), h('div', { class: 'tr-list' }, ...r.links.map(line))].filter(Boolean);
+    stale() ? h('div', { class: 'note risky' }, 'The job has changed since. Try again to see the change.') : null, ...r.warnings.map(w => h('div', { class: 'note warn' }, w)), h('div', { class: 'tr-list' }, ...r.links.map(line)), r.links.some(l => l.id === picked && houseOf(l.ue)) ? h('div', { class: 'note' }, ROOMS) : null].filter(Boolean);
 }
 async function show(link) {
   if (!link) return;
-  picked = link.id; redraw();
+  picked = link.id; B.house = houseOf(link.ue); redraw();
   const now = B.trial;
   try {
     const answer = await B.ctx.postJson('/api/link', { run: now.run, link: link.id, want_h: false, settings: { time: { span_ms: 0 } } });

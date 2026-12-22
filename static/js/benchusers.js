@@ -42,6 +42,11 @@ export function whereUser(u, t) {
   return (B.options.cars || []).some(c => c.id === a.asset) ? carWords(a.asset) : '';
 }
 const wherePoint = p => Array.isArray(p) ? '' : placeWords(named(p.building) || { name: p.building, boxes: [], storey_m: 3 }, p.floor, p.at);
+// The building and the floor of a user as {name, floor}, or null: of the world, or the i-th of a still scene.
+export function houseOf(u) {
+  const d = B.draft, p = d.kind === 'tracked' ? bodyOf(u) : d.points ? d.points[u] : ((B.told && B.told.indoors) || []).find(x => x.user === u);
+  return p && p.building ? { name: p.building, floor: p.floor } : null;
+}
 export const inCars = d => d.kind === 'tracked' && B.motion ? [...d.users].filter(u => { const a = bodyOf(u); return a && !a.building && a.class === 'car'; }).length : 0;
 
 // ------------------------------------------------------------------------------------------- a building is opened
@@ -54,7 +59,7 @@ export function openHouse(name, floor = null, look = false) {
   const card = B.house && document.querySelector('.us-house'); if (card) card.scrollIntoView({ block: 'nearest' });
 }
 // The opened building with its floor, for the scene, if one is open and the switch is on.
-export const opened = () => { const b = B.house && B.step === 'users' && named(B.house.name); return b && S.view.inside ? { ...b, floor: B.house.floor } : null; };
+export const opened = () => { const b = B.house && ['users', 'try'].includes(B.step) && named(B.house.name); return b && S.view.inside ? { ...b, floor: B.house.floor } : null; };
 // A click on the map where nothing is being placed: on the open floor somebody is put there, on another building that one is opened.
 export function clickMap(clientX, clientY) {
   const view = B.scene.view, inside = opened();

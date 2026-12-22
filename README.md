@@ -36,7 +36,11 @@ A project can also bring its scene as it looks in daylight. *Realistic* shows it
 
 ![Realistic: the same place and moment in daylight](screenshots/realistic.png)
 
-**Simulation** prepares the next run step by step on a map: the scene, the stations, the users and their movement, and the mechanisms by which waves reach them. The time, the disk space and the risks stand beside every choice. On a computer with a GPU you can try one instant before you decide. Then start it from the page, on this computer or on a server that you reach with ssh. The list of runs shows how each one stands, and pauses, resumes, stops and fetches them. The same is there as commands, and as a page for an AI agent.
+A user may be inside a building or in a car. The building is then opened down to their floor, and the page says how far they are behind which wall.
+
+![A user on the third floor: the building is opened, and the paths come through its wall](screenshots/indoors.png)
+
+**Simulation** prepares the next run step by step on a map: the scene, the stations, the users and their movement, and the mechanisms by which waves reach them. Users are placed in the street, on a floor of a building or in a car. The time, the disk space and the risks stand beside every choice. On a computer with a GPU you can try one instant before you decide. Then start it from the page, on this computer or on a server that you reach with ssh. The list of runs shows how each one stands, and pauses, resumes, stops and fetches them. The same is there as commands, and as a page for an AI agent.
 
 ![Simulation: a station is moved on the map, the estimate follows](screenshots/simulation.png)
 

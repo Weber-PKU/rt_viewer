@@ -156,3 +156,13 @@ def test_every_view_shows_the_same_place_and_moves_by_the_keys(address, site):
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
     assert r.returncode == 0 and len(found) >= 17, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])
+
+
+@pytest.mark.skipif(NODE is None or not (TRACKED / ".rtviewer").exists(), reason="needs node, and a world for Simulation")
+def test_users_inside_buildings(address, site):
+    """Step 3 of Simulation with the real engine, and what an opened building looks like in the plain and in the realistic scene."""
+    r = subprocess.run([NODE, str(Path(__file__).with_name("users_check.mjs")), address, *(["--shots", os.environ["RTV_SHOTS"]] if "RTV_SHOTS" in os.environ else [])], capture_output=True, text=True, encoding="utf-8", timeout=280)
+    if r.returncode == 2:
+        pytest.skip(r.stderr.strip()[-200:])
+    found = [json.loads(line) for line in r.stdout.splitlines()]
+    assert r.returncode == 0 and len(found) == 16, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])

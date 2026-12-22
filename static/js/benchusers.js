@@ -8,6 +8,7 @@ import { B, changed, drawScene, hint, loadWorld, redraw, startAdding } from './b
 import { floorPlan } from './floorplan.js';
 import { baseOf, buildingAt, carLabel, carSays, carWords, floorsIn, isInside, kindName, nth, placeWords, ROOMS, wingsOn } from './indoors.js';
 import { setAt } from './jobfields.js';
+import { sameUsers } from './motion.js';
 import { S } from './state.js';
 
 const DEVICE_M = 1.5, MPS = 1 / 3.6;                                       // a device above its floor, as the engine has it without a body; km/h in m/s
@@ -18,8 +19,12 @@ let naming = '', making = false, said = '', glassOn = false, drop = { count: 40,
 export const users = {
   id: 'users', title: '3  Users and movement',
   sum: ({ draft: d, told }) => d.kind === 'tracked' ? `${d.world.id}, ${fmt((d.window[1] - d.window[0]) / 1000, 1)} s, ${d.users.size} of ${d.world.users.length} users` : d.points ? `${d.points.length} placed by hand` : `${told && told.users ? fmtInt(told.users.length) : ''} from ${d.file.file.split('/').pop()}`,
-  body: ({ draft: d }) => [...(d.kind === 'tracked' ? movingBody(d) : stillBody(d)), ...buildingsPart(d), ...(d.kind === 'tracked' ? newPeople(d) : []), ...advancedSettings('users')],
+  // The kinds of the walls come with the engine's answer: what names them is drawn again when they have changed.
+  told: () => { if (B.current() && kinds() !== drawnKinds) redraw(); },
+  body: ({ draft: d }) => (drawnKinds = kinds()) && [...(d.kind === 'tracked' ? movingBody(d) : stillBody(d)), ...buildingsPart(d), ...(d.kind === 'tracked' ? newPeople(d) : []), ...advancedSettings('users')],
 };
+let drawnKinds = '';
+const kinds = () => JSON.stringify([B.told && B.told.wall_db, ((B.told && B.told.buildings) || []).map(b => b.walls), B.draft.kind === 'static' && B.told && B.told.indoors]);
 const act = f => () => { f(); changed(); redraw(); };
 const button = (text, onclick, o = {}) => h('button', { class: 'btn-text sm', onclick, ...o }, text);
 // A row that takes the engine's messages about a field.
@@ -131,12 +136,6 @@ async function makeWorld(d, name) {
 function letIntoCars(d) {
   if (!d.has('refraction')) d.turn('refraction', true); else setAt(d.settings, 'pass3.transmit_entries', [...d.fields.get('pass3.transmit_entries').choices]);
   glassOn = true;
-}
-// Which users of the new world were chosen in the old one or are new. A crowd gives its users other numbers, so they are told by where they start.
-export function sameUsers({ motion, users: old }, now, more) {
-  const start = (m, u) => m.present[u.row] > 0 ? [...m.state.slice(u.row * 8, u.row * 8 + 3)] : null, near = (a, b, m) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < m && (b.length < 3 || Math.abs(a[2] - b[2]) < m);
-  const kept = [...motion.users.filter(u => old.has(u.id)).map(u => start(motion, u)), ...more.map(b => b.at)];
-  return new Set(now.users.filter(u => kept.some(k => near(start(now, u), k, 0.05))).map(u => u.id));
 }
 
 // ------------------------------------------------------------------------------------------- still

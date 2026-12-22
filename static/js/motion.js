@@ -44,3 +44,10 @@ export class Motion {
     return out;
   }
 }
+
+// Which users of the new world were chosen in the old one or are new. A crowd gives its users other numbers, so they are told by where they start.
+export function sameUsers({ motion, users: old }, now, more) {
+  const start = (m, u) => m.present[u.row] > 0 ? [...m.state.slice(u.row * 8, u.row * 8 + 3)] : null, near = (a, b, m) => a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < m && (b.length < 3 || Math.abs(a[2] - b[2]) < m);
+  const kept = [...motion.users.filter(u => old.has(u.id)).map(u => start(motion, u)), ...more.map(b => b.at)];
+  return new Set(now.users.filter(u => kept.some(k => near(start(now, u), k, 0.05))).map(u => u.id));
+}

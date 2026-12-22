@@ -52,6 +52,7 @@ def site(tmp_path_factory):
     shutil.copy(SRC / "scene/scene.xml", d / "modeling/s/v1/rt/simple/s.xml")
     for f in list((SRC / "scene").glob("*.ply"))[:2]:
         shutil.copy(f, d / "modeling/s/v1/rt/simple")
+    (d / "modeling/s/v1/site.json").write_text(json.dumps({"wings": [["Hall / west", "s", [[300, 340, -30, 10, 12.5, 4, "x"], [340, 360, -10, 10, 6.2, 2, "x"]]], ["Hall / east", "s", [[400, 430, 0, 20, 9, 3, "x"]]]], "roof_edges": []}))
     (d / ".rtsite").write_text(json.dumps({"site": "s", "name": "mysite", "scene": {"version": "v1"}}))
     stations = [{"name": n, "position": [x, 0, 10], "orientation": [0, 0.2, 0]} for n, x in (("A", 0), ("B", 50))]
     probes = [{"id": i, "ue": i, "ue_seed": i, "station": s, "position": [i, 5, 1.5]} for i in range(4) for s in ("A", "B")]
@@ -70,7 +71,7 @@ def offered(site):
 # ------------------------------------------------------------------------------------------- the site and a job
 def test_what_the_site_offers(site, offered):
     assert [w["id"] for w in offered["worlds"]] == ["w"] and len(offered["worlds"][0]["users"]) == 16
-    assert [s["name"] for s in offered["station_list"]] == ["A", "B"] and offered["interface"] >= 5
+    assert [s["name"] for s in offered["station_list"]] == ["A", "B"] and offered["interface"] >= 6
     assert {f["path"] for f in offered["fields"]} >= {"discovery_ms", "solve_ms", "pass1.max_depth", "foliage.model", "stations", "points"}
     assert all({"path", "kind", "for", "default", "what", "good", "expert"} <= set(f) for f in offered["fields"])
     m = offered["meshes"]
@@ -383,7 +384,8 @@ def test_what_is_switched_off_is_nowhere_in_the_run(offered, kind):
     rays = {name: j["pass2"]["samples_per_src"] for name, j in jobs.items() if j.get("pass2")}
     assert {rays[n] for n in ("no_specular_reflection", "later", "only_diffuse_reflection")} == {1_000_000} and rays["plain"] == rays["again"] == rays["no_los"] == 4_000_000
     assert "pass2" not in jobs["no_diffuse_reflection"] and "pass3" not in jobs["no_refraction"] and "pass1" not in jobs["only_diffuse_reflection"]
-    assert jobs["no_los"]["pass3"]["transmit_entries"] == ["glass_shelter", "vehicle_glass"] and jobs["no_los"]["pass1"]["diffraction"]
+    panes = next(f["choices"] for f in offered["fields"] if f["path"] == "pass3.transmit_entries")
+    assert jobs["no_los"]["pass3"]["transmit_entries"] == panes and jobs["no_los"]["pass1"]["diffraction"]
     assert {k: v for k, v in jobs["again"].items() if k != "name"} == {k: v for k, v in jobs["plain"].items() if k != "name"}
     for name, job in jobs.items():
         job.get("world", {}).update({"id": "w"} if kind == "tracked" else {})
@@ -422,6 +424,98 @@ def test_a_step_can_be_set_back_alone(offered):
                            ["scene", "users"], ["scene"], []]                     # without diffuse paths their rays do not count as changed, and a step brings back only its own
     assert out["alone"] == [False, True]                                         # accuracy set back leaves the mechanisms as they are
     assert out["a"] == out["b"] and out["a"]["name"] == "mine"
+
+# ------------------------------------------------------------------------------------------- users inside buildings and in cars
+def test_the_page_counts_floors_and_walls_as_the_engine_does(offered):
+    """Storeys, what is inside, and the depth behind the nearest outer wall, for buildings whose parts touch and overlap."""
+    houses = json.loads(tools.ask("options"))["buildings"]
+    assert [b["name"] for b in houses] == ["Hall / west", "Hall / east"] == [b["name"] for b in offered["buildings"]] and houses[0]["floors_of"] == [4, 2]
+    boxes = [[0, 30, 0, 10, 12], [30, 40, -5, 25, 12], [10, 20, 8, 30, 6], [38, 60, 20, 24, 12]]
+    x0, x1, y0, y1, _ = np.array(boxes, float).T
+    inside = lambda x, y, eps=0.0: ((x[:, None] > x0 - eps) & (x[:, None] < x1 + eps) & (y[:, None] > y0 - eps) & (y[:, None] < y1 + eps)).any(1)
+    points = np.random.default_rng(1).uniform([0, -5], [60, 30], (400, 2)).round(3)
+    points = points[inside(*points.T)].tolist()
+    found = run_js("indoors.js", """return {floors: given.houses.map(b => b.boxes.map(x => M.floorsOf(x[4], b.storey_m))), top: given.houses.map(b => M.floorsIn(b)),
+        depth: given.points.map(p => M.depthOf(given.boxes, ...p)), upstairs: M.wingsOn({boxes: given.boxes, storey_m: 3}, 3).length, words: [1, 2, 3, 11, 22].map(M.nth)};""", {"houses": houses, "boxes": boxes, "points": points})
+    assert found["floors"] == [b["floors_of"] for b in houses] and found["top"] == [b["floors"] for b in houses]
+    assert found["upstairs"] == 3 and found["words"] == ["ground floor", "2nd floor", "3rd floor", "11th floor", "22nd floor"]
+    way = np.linspace(0, 2 * np.pi, 3600, endpoint=False)
+    for (x, y), depth in zip(points, found["depth"]):            # so far one is inside whichever way one goes, and a little further one is out
+        ring = lambda r: inside(x + r * np.cos(way), y + r * np.sin(way), 1e-6)
+        assert ring(depth - 1e-3).all() and not ring(depth * 1.0001 + 0.01).all()
+
+
+def test_how_a_place_is_told(offered):
+    b = offered["buildings"][0]
+    said = run_js("indoors.js", "return [M.placeWords({...given, walls: 'high_loss'}, 3, [306, -10]), M.placeWords(given, 1), M.placeWords(given, 3, [350, 0]), M.carWords('suv'), M.carWords('saloon'), M.carWords('car_glass')];", b)
+    assert said == ["3rd floor of Hall / west, 6 m behind the wall, high-loss walls", "ground floor of Hall / west", "3rd floor of Hall / west", "in an SUV", "in a saloon", "in a car"]
+
+
+def test_a_user_on_a_floor_is_a_job_that_the_engine_takes(offered):
+    """Placed on a floor, with the walls of one building chosen; and each step back."""
+    jobs = run_js("draft.js", """const d = new M.Draft(given, 'static', {name: 'x'}), out = {}; d.points = [[5, 5, 1.5], {building: 'Hall / west', floor: 3, at: [310, 0], height_m: 1.5}];
+        for (const s of d.stations) s.on = true; out.closed = d.job(); d.openBuildings(true); out.open = d.job(); d.setWalls('Hall / west', 'high_loss'); out.chosen = d.job(); out.at = d.points.map(p => d.positionOf(p));
+        d.keep(); out.kept = M.Draft.restore(given).job(); d.setWalls('Hall / west', null); out.drawn = d.job(); d.openBuildings(false); out.shut = d.job(); return out;""", offered)
+    assert "buildings" not in jobs["closed"] and jobs["open"]["buildings"] == {"high_loss_share": 0.5} == jobs["drawn"]["buildings"] and jobs["shut"] == jobs["closed"]
+    assert jobs["at"] == [[5, 5, 1.5], [310, 0, 7.5]] and jobs["kept"] == jobs["chosen"]
+    assert any("let waves into buildings" in p for p in newrun.describe(jobs["closed"])["problems"])
+    d = newrun.describe(jobs["chosen"], [0, 1])
+    assert d["problems"] == [] and d["users"] == jobs["at"] and d["indoors"] == [{"user": 1, "building": "Hall / west", "floor": 3, "walls": "high_loss"}]
+    assert set(d["wall_db"]) == {"low_loss", "high_loss"} and d["estimate"]["seconds"] < newrun.describe(jobs["chosen"], [0])["estimate"]["seconds"]
+
+
+def test_a_world_with_more_people(site, monkeypatch):
+    """The engine makes it. A name that is taken or no name, and whatever the engine refuses, leaves the site as it was."""
+    worlds, asked = site / "channels/s/worlds", []
+    before = sorted(p.name for p in worlds.iterdir())
+
+    def ask(*words, **how):
+        asked.append(words)
+        (worlds / f"{words[1]}.yaml").write_text("")
+        (worlds / words[1]).mkdir()
+        if "van" in words[-1]:
+            raise engine.BadRequest("there is no body van")
+        return ""
+    monkeypatch.setattr(tools, "ask", ask)
+    body = {"class": "standing", "asset_id": "adult", "carries_ue": True, "building": "Hall / west", "floor": 2, "at": [310, 0]}
+    for name, base, add, says in (("w", "w", [body], "already"), ("../x", "w", [body], "letters"), ("--help", "w", [body], "letters"), ("new", "w", [body], "description"), ("new", "w", [], "1 to"), ("new", "w", ["x"], "1 to")):
+        with pytest.raises(engine.BadRequest, match=says):
+            newrun.new_world(name, base, add)
+    assert not asked
+    (worlds / "w.yaml").write_text("")
+    try:
+        with pytest.raises(engine.BadRequest, match="no body van"):
+            newrun.new_world("new", "w", [body, {**body, "asset_id": "van"}])
+        assert sorted(p.name for p in worlds.iterdir()) == sorted([*before, "w.yaml"])
+        assert newrun.new_world("new", "w", [body]) == {"id": "new"} and asked[-1][:4] == ("world", "new", "--from", "w") and json.loads(asked[-1][4].removeprefix("--add=")) == body
+        shutil.rmtree(worlds / "new")
+    finally:
+        for f in ("w.yaml", "new.yaml"):
+            (worlds / f).unlink(missing_ok=True)
+
+
+def test_users_are_drawn_once(site, monkeypatch):
+    asked = []
+    monkeypatch.setattr(tools, "ask", lambda *w, **how: asked.append(w) or (site / w[-1]).write_text("{}"))
+    first = newrun.drop_users(40, 0.8, 0)
+    assert first == newrun.drop_users(40, 0.8, 0) != newrun.drop_users(40, 0.8, 1) and len(asked) == 2 and asked[0][:7] == ("users", "--drop", "40", "--indoor", "0.8", "--seed", "0")
+    for bad in ((0, 0.8, 0), (10, 1.2, 0), (10, 0.5, "x"), (10 ** 6, 0.5, 0)):
+        with pytest.raises(engine.BadRequest):
+            newrun.drop_users(*bad)
+    for f in (site / "channels/s").glob("drop_*.json"):
+        f.unlink()
+
+
+def test_the_chosen_users_are_found_again_in_a_new_world():
+    """By where they start, because a crowd gives its users other numbers. Two on one spot, but on different floors, are two."""
+    world = lambda *at: {"users": [{"id": i, "row": i} for i in range(len(at))], "present": [1] * len(at), "state": [v for p in at for v in (*p, 0, 0, 0, 0, 0)]}
+    given = {"old": world((0, 0, 0), (5, 0, 0), (5, 0, 6)), "now": world((9, 9, 0), (5, 0, 0), (5, 0, 6), (0, 0, 0), (7, 7, 3))}
+    assert run_js("motion.js", "return [...M.sameUsers({motion: given.old, users: new Set([0, 2])}, given.now, [{at: [7, 7]}])];", given) == [2, 3, 4]
+
+
+def test_a_body_inside_is_told_with_its_floor():
+    a = {"id": 3, "class": "standing", "asset_id": "adult", "ue_mount_m": None}
+    assert track.World.told(a) == {"id": 3, "class": "standing", "asset": "adult"} and track.World.told({**a, "building": "Hall", "floor": 2}) == {"id": 3, "class": "standing", "asset": "adult", "building": "Hall", "floor": 2}
 
 
 # ------------------------------------------------------------------------------------------- movement

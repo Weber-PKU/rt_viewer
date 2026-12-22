@@ -53,7 +53,7 @@ A diffuse path was traced for one station polarisation and orientation. After yo
 
 ### Realistic
 
-*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it. The target button goes to the selected user at street level.
+*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it, which brings it down to the street when it is far away. The target button goes to the selected user at street level.
 
 *Low*, *Medium* and *High* set the resolution, the shadows, the detail of the trees and how far one sees. The viewer starts with Medium on a graphics card of its own and with Low otherwise, and it remembers your choice.
 

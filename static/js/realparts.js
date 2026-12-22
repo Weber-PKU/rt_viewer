@@ -40,7 +40,7 @@ function once(texture, parser, url, cut) {
 function cutOut(texture) {
   const { width, height } = texture.image, x = new OffscreenCanvas(width, height).getContext('2d'); x.drawImage(texture.image, 0, 0);
   const chain = coverageChain(x.getImageData(0, 0, width, height).data, width, height), out = new THREE.DataTexture(chain[0].data, width, height, THREE.RGBAFormat);
-  Object.assign(out, { mipmaps: chain, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: texture.wrapS, wrapT: texture.wrapT, colorSpace: texture.colorSpace, anisotropy: 8 });
+  Object.assign(out, { mipmaps: chain, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: texture.wrapS, wrapT: texture.wrapT, colorSpace: texture.colorSpace, anisotropy: 8, needsUpdate: true });
   return out;
 }
 

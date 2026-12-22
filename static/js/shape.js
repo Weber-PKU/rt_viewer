@@ -33,6 +33,7 @@ export function leaveShape() { document.body.dataset.shape = ''; scene.hide(fals
 async function open() {
   const me = opening, run = S.runA, d = S.det.A;
   if (realRun !== run) {
+    $('realTools').replaceChildren();                                  // they belong to the view that goes
     const say = share => { const l = $('realLoad'); l.hidden = share >= 1; l.textContent = `Loading the realistic scene, ${Math.round(share * 100)} %`; };
     say(0);
     try {

@@ -18,7 +18,9 @@ import { Actors } from './realactors.js';
 
 const HAZE = new THREE.Color(0.60, 0.70, 0.80), SUN = new THREE.Color(1.0, 0.93, 0.82);       // linear
 const EYE = 1.6, MOVING_AREA = 70;                                // eye height; half the width of the area in which moving bodies cast shadows
+const NEAR = 0.3;                                                 // nearest distance that is drawn, on the ground
 const POLE = 0.09;                                                // radius of a station's pole, metres
+const NEAR_USER = 14, OVER_USER = 2.6;                            // metres to the user the camera goes along with, and above their head when it comes from afar
 
 // The shade in corners is found from the surfaces alone: both sides of them, without glass and without leaves, whose pictures
 // are mostly empty.
@@ -37,10 +39,10 @@ export class RealisticView {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.70;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap; this.renderer.info.autoReset = false;
     this.renderer.domElement.className = 'real-canvas'; el.append(this.renderer.domElement);
-    this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(50, 1, 0.3, 6000); this.camera.up.set(0, 0, 1);
+    this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(50, 1, NEAR, 6000); this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.maxPolarAngle = Math.PI * 0.497; this.controls.minDistance = 1.5; this.controls.zoomSpeed = 1.2;
     this.controls.addEventListener('change', () => this.draw());
-    this.levelName = firstLevel(this.renderer.getContext());
+    this.levelName = firstLevel(this.renderer.getContext()); this.top = 0;                    // height of the highest thing that stands
     this.still = new THREE.Group(); this.scene.add(this.still);
     this._click(); new ResizeObserver(() => this._size()).observe(el);
   }
@@ -123,8 +125,15 @@ export class RealisticView {
   }
   _followTo(p) {
     const d = new THREE.Vector3(...p).sub(this.controls.target); if (this.followed) this.camera.position.add(d); this.controls.target.add(d);
-    if (!this.followed) { const back = this.camera.position.clone().sub(this.controls.target); this.camera.position.copy(this.controls.target).add(back.setLength(Math.min(back.length(), 14))); this.camera.position.z = Math.max(this.camera.position.z, EYE); this.followed = true; }
+    if (!this.followed) { this._comeNear(); this.followed = true; }
     this.controls.update();
+  }
+  // To the user from afar: down to the street, where trees have crowns above their trunks, from the side the camera is on. A
+  // camera that is near already stays where it is.
+  _comeNear() {
+    const at = this.controls.target, back = this.camera.position.clone().sub(at);
+    if (back.length() > NEAR_USER) this.camera.position.copy(this._free(at, Math.atan2(back.y, back.x), NEAR_USER, OVER_USER));
+    this.camera.position.z = Math.max(this.camera.position.z, EYE);
   }
   setFollow(on) { this.follow = on; this.followed = false; this._placeUsers(); this.draw(); }
   _click() {
@@ -162,6 +171,7 @@ export class RealisticView {
     const box = new THREE.Box3(), c = new THREE.Vector3();
     for (const m of this.still.children) if (m.isMesh && m.castShadow) box.expandByObject(m);
     for (const t of this.given.scene.trees) box.expandByPoint(c.set(t.x, t.y, t.crown.center[2] + t.crown.radii[2]));
+    this.top = Math.max(box.max.z, ...this.given.stations.map(s => s.position[2]));
     box.getCenter(c); const r = box.getSize(new THREE.Vector3()).length() / 2, cam = this.sun.shadow.camera;
     cam.up.set(0, 0, 1); cam.left = cam.bottom = -r; cam.right = cam.top = r; cam.near = 1; cam.far = 2 * r + 2; cam.updateProjectionMatrix();
     this.sun.target.position.copy(c); this.sun.position.copy(c).addScaledVector(this.towards, r + 1);
@@ -185,12 +195,19 @@ export class RealisticView {
 
   // To a user at street level, looking past them at the station; to the side where no trunk or person stands in between.
   visit(user, station) {
-    const at = new THREE.Vector3(user[0], user[1], 1.3), away = Math.atan2(user[1] - station[1], user[0] - station[0]);
-    const place = turn => at.clone().add(new THREE.Vector3(7 * Math.cos(away + turn), 7 * Math.sin(away + turn), 1.1));
-    const stands = [...this.given.scene.trees, ...(this.given.motion ? this.given.motion.pose.slice(0, this.given.motion.agents.length).filter(p => p.on && Math.hypot(p.x - user[0], p.y - user[1]) > 0.6) : [])];
+    const at = new THREE.Vector3(user[0], user[1], 1.3);
+    this.lookFrom(this._free(at, Math.atan2(user[1] - station[1], user[0] - station[0]), 7, 1.1), at);
+  }
+  // A place `far` metres from the user at `at` and `up` above that point, in the direction `away` or as little beside it as
+  // leaves the view free of walls, trunks and people.
+  _free(at, away, far, up) {
+    const place = turn => at.clone().add(new THREE.Vector3(far * Math.cos(away + turn), far * Math.sin(away + turn), up));
+    const stands = [...this.given.scene.trees, ...(this.given.motion ? this.given.motion.pose.slice(0, this.given.motion.agents.length).filter(p => p.on && Math.hypot(p.x - at.x, p.y - at.y) > 0.6) : [])];
     const room = p => { const d = p.clone().sub(at).setZ(0), l = d.length(); d.divideScalar(l); return Math.min(...stands.map(s => { const x = s.x - at.x, y = s.y - at.y, k = Math.max(0, Math.min(l + 1, x * d.x + y * d.y)); return Math.hypot(x - k * d.x, y - k * d.y); })); };
-    const tries = [0.22, -0.22, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6].map(place), free = tries.find(p => room(p) > 1.1) || tries.sort((p, q) => room(q) - room(p))[0];
-    this.lookFrom(free, at);
+    const walls = this.still.children.filter(m => m.userData.casts), ray = new THREE.Raycaster();
+    const open = p => { const d = p.clone().sub(at), l = d.length(); ray.set(at, d.divideScalar(l)); ray.far = l + 0.5; return !ray.intersectObjects(walls, false).length; };
+    const tries = [0.22, -0.22, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.2, -2.2, 3].map(place), byRoom = () => [...tries].sort((p, q) => room(q) - room(p));
+    return tries.find(p => room(p) > 1.1 && open(p)) || byRoom().find(open) || byRoom()[0];
   }
   dispose() {
     this.on_ = false; cancelAnimationFrame(this.asked); this.controls.dispose(); if (this.composer) this.composer.dispose();
@@ -211,8 +228,17 @@ export class RealisticView {
   draw() { if (this.on_ && !this.asked) this.asked = requestAnimationFrame(() => { this.asked = null; this.frame(); }); }
   frame() {
     if (!this.trees || !this.level) return;
-    this.camera.updateMatrixWorld(); this.renderer.info.reset(); this.trees.choose(this.camera, this.level); this._movingShadow();
+    this._nearPlane(); this.camera.updateMatrixWorld(); this.renderer.info.reset(); this.trees.choose(this.camera, this.level); this._movingShadow();
+    // three.js r160 looks for changed data before it counts the render. What the render before drew into a shadow map would pass for
+    // up to date and stay for one frame as it was there: after _shadeOnce all trees. Counting once more beforehand prevents it.
+    this.renderer.info.render.frame++;
     if (this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+  }
+  // High above everything nothing is near, and the depth can be told finer from there on: a road lies only centimetres off the
+  // pavement and would vanish in it from afar. Half the height, because things at the edge of the picture are less deep in it.
+  _nearPlane() {
+    const near = Math.max(NEAR, (this.camera.position.z - this.top) / 2);
+    if (Math.abs(near - this.camera.near) > 0.02 * near) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
   }
   // The map of the moving bodies covers what lies before the camera, moved in whole texels so that edges stay calm.
   _movingShadow() {

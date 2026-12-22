@@ -24,7 +24,15 @@ A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives th
 
 `static/js/realistic.js` and its parts are loaded when the view is first opened, and three.js r160 draws it. What costs time is done once. The shadows of everything that stands are drawn into one large map at the start, materials without a texture are merged, and all trees of one model and level of detail are one draw call. Each frame then only chooses the trees by distance and view, moves the bodies, and draws the bodies' shadows into a second, small map. That map belongs to a second light that gives no light, and every material multiplies both shadows into the sun (`realparts.js`, `dress`). Leaves are cut out of a picture by its alpha. Its smaller versions keep the share of each region that is leaf (`cutout.js`), so a sprig neither turns into a blob nor vanishes far away, and at Medium and High an edge covers as many samples of a pixel as it should. Where one level of detail takes over from the next, a tree is drawn in both, each in its share of the pixels. Bodies follow the cubic by which the world itself is stored (`motion.js`), and people walk in the vertex shader in step with the way they have covered.
 
-Nothing is drawn while nothing moves. To measure, open the view in a browser window of its own, because a hidden tab gets only a few frames per second, and run in its console:
+Two things keep a resting picture right. three.js r160 looks for changed data before it counts a render, so after a render that drew an object into a shadow map its next change is skipped once. `frame` therefore counts once more beforehand. The nearest drawn distance grows with the height of the camera above the highest thing, because otherwise the depth cannot tell a road from the pavement a few centimetres off it when seen from above.
+
+Nothing is drawn while nothing moves, so the last frame is the one that stays. `tests/realistic_check.mjs` looks at exactly that one, in Chrome, on any project with a realistic view:
+
+```
+node tests/realistic_check.mjs http://localhost:8765/ --gpu --starts 3 --slow      # cold starts, files arriving late
+```
+
+To measure, open the view in a browser window of its own, because a hidden tab gets only a few frames per second, and run in its console:
 
 ```js
 const v = (await import(document.querySelector('script[type=module]').src.replace('main.js', 'shape.js'))).realView();
@@ -64,6 +72,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
 | `test_bench.py` | Simulation: what the site offers, the job a draft stands for, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU, progress |
+| `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. Skipped without Chrome |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
 | `test_dsp.py` | the page's beam-domain code against numpy |

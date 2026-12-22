@@ -26,3 +26,13 @@ For worker B to merge. Each entry says what, on what evidence, and what to do.
 
 - **Evidence.** The rows of `raw/<station>_pass<k>` belong to the station's links in the order of `links.json`. The first trial server wrote the rows in the order in which the links were asked for and `links.json` by id, so the paths of one user would have been shown for another. The viewer compares the position of every row with its link and refused the answer.
 - **Do.** Whoever writes a run sorts the links once, before tracing. Whoever reads one compares positions before using a row.
+
+## A picture that rests shows the last frame, and three.js may have drawn it with old data
+
+- **Evidence.** three.js r160 uploads changed data once per frame number, looks for it before it raises the number, and draws shadow maps after that. An object that was drawn into a shadow map therefore keeps its old data for the whole next render. The realistic view draws all trees into the sun's map once, after loading and after every change of quality, and rests after the next frame: no tree in it, 60,666 of 418,000 pixels wrong, all of them right one frame later. While anything moves nobody sees it.
+- **Do.** Raise `renderer.info.render.frame` by one before a render that follows changes. Check a view by comparing the picture that rests with the same frame drawn again: any difference is a fault (`tests/realistic_check.mjs`).
+
+## A near plane that never moves loses roads from above
+
+- **Evidence.** With the near plane at 0.3 m, 24 bits of depth resolve 3 cm at 380 m, and on the campus lanes lie 2.5 to 4.3 cm and pavement 0.1 to 5.8 cm above the ground. From the first camera, 267 m up, most of the crossing had vanished in the pavement.
+- **Do.** Let the near plane grow with the height of the camera above the highest thing in the scene.

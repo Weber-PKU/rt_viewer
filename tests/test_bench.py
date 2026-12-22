@@ -84,14 +84,16 @@ def test_only_meshes_the_engine_named_are_served(site, offered):
         newrun.crowns(str(site))
 
 
-def test_crowns_are_those_of_trees_in_the_radio_scene(site, offered):
-    folder = str(Path(offered["scene_folder"]).resolve())
-    assert newrun.crowns(folder) == []
+def test_the_map_shows_the_crowns_the_engine_takes(site, offered):
+    folder = Path(offered["scene_folder"]).resolve()
+    assert newrun.crowns(str(folder)) == []
     crown = {"center": [1, 2, 9], "radii": [3, 3, 4]}
-    v = site / "modeling/s/v1/visual"
-    v.mkdir()
-    (v / "scene.json").write_text(json.dumps({"trees": [{"crown": crown, "radio": True}, {"crown": crown, "radio": False}, {"crown": crown}]}))
-    assert newrun.crowns(folder) == [[1, 2, 9, 3, 3, 4]]
+    (folder.parent / "crowns.json").write_text(json.dumps({"trees": [{"crown": crown}, {"crown": crown}]}))
+    assert newrun.crowns(str(folder)) == [[1, 2, 9, 3, 3, 4]] * 2
+    (site / "mine.json").write_text(json.dumps({"trees": [{"crown": crown, "radio": True}, {"crown": crown, "radio": False}]}))
+    assert len(newrun.crowns(str(folder), "mine.json")) == 1
+    (site.parent / "outside.json").write_text('{"trees": []}')
+    assert newrun.crowns(str(folder), "../outside.json") == [] and newrun.crowns(str(folder), "none.json") == []
 
 
 def test_a_job_is_described_saved_and_refused(site, offered):

@@ -102,16 +102,17 @@ const next = s => { const n = STEPS[STEPS.indexOf(s) + 1]; return n ? [h('div', 
 export function drawScene() {
   const d = B.draft, told = B.told || {};
   B.scene.show({ stations: d.stations, picked: B.picked, panel: panelOf(d), step: B.step, users: d.users || new Set(), window: d.kind === 'tracked' ? d.window : [0, 0],
-    points: d.kind === 'static' && d.points, dots: d.kind === 'static' && !d.points ? told.users : null, crowns: d.settings.foliage ? crowns(told.scene_folder || B.options.scene_folder) : null });
+    points: d.kind === 'static' && d.points, dots: d.kind === 'static' && !d.points ? told.users : null, crowns: d.settings.foliage ? crowns(told.scene_folder || B.options.scene_folder, d.settings.foliage.crowns) : null });
 }
 // The crowns of a scene, read once when leaves are first switched on; the scene is drawn again when they arrive.
 const crownsOf = new Map();
-function crowns(folder) {
-  if (!crownsOf.has(folder)) {
-    crownsOf.set(folder, []);
-    B.ctx.getJson(`/api/new/crowns?folder=${encodeURIComponent(folder)}`).then(r => { crownsOf.set(folder, r.crowns); drawScene(); }, () => {});
+function crowns(folder, file) {
+  const key = `${folder}|${file || ''}`;
+  if (!crownsOf.has(key)) {
+    crownsOf.set(key, []);
+    B.ctx.getJson(`/api/new/crowns?folder=${encodeURIComponent(folder)}${file ? `&file=${encodeURIComponent(file)}` : ''}`).then(r => { crownsOf.set(key, r.crowns); drawScene(); }, () => {});
   }
-  return crownsOf.get(folder);
+  return crownsOf.get(key);
 }
 export const panelOf = d => ({ ...B.options.station_list[0].panel, ...(d.settings.system.panel || {}) });
 // The numbers of the open step follow what is dragged in the scene without the step being built again.

@@ -1,6 +1,6 @@
 # User guide
 
-What each part of the page does and what each number means. The page has four views: [Explore](#explore) for one link, [Export](#export) for writing files, [Overview](#overview) for what the run is, and [New simulation](#new-simulation) for preparing the next one. Most controls explain themselves when the pointer rests on them.
+What each part of the page does and what each number means. The page has three views: [Explore](#explore) for one link, [Simulation](#simulation) for preparing a run, and [Export](#export) for writing files. Most controls explain themselves when the pointer rests on them. The round button in the header switches between light and dark.
 
 ## Two kinds of run
 
@@ -31,6 +31,27 @@ The main paths (line of sight, reflection, diffraction) hold for any antenna. Di
 **Paths & Contribution** lists each mechanism, number of interactions and material with its share of the power. Untick one and every number and chart is computed without it. *Panel* weighs a path through a station element and the user antenna. *Omni* uses isotropic antennas.
 
 The display button at the lower left of the scene sets how many rays are drawn, their colour and width, and the height above which buildings are cut away. *Prune the channel too* applies the same limit to the channel.
+
+### Polarisation
+
+The short lines on the panel and at the user are the polarisation directions of their elements, one colour for each port. They turn with the antenna while you drag a slider under *Parameters*.
+
+The **Polarisation** card first gives the power between every pair of ports. Click a value to see that pair in the antenna charts and in the path powers. Then select a path, with *Path* in the corner of the scene, and the card describes how its wave arrives:
+
+| Entry | Meaning |
+|---|---|
+| Drawing | The curve that the tip of the electric field runs along, as the user sees it looking into the wave. The dashed lines are the user's elements |
+| Axial ratio, tilt | Long over short axis of that ellipse, and the angle of its long axis from the vertical. Above 30 dB the card says *linear* |
+| Cross-polar | How much of a wave sent vertical (V) or horizontal (H) arrives in the same polarisation, over the other |
+| User takes | The share of the arriving power that lies along the field direction of each element of the user |
+
+The scene draws the same ellipse near the user, across the path.
+
+### Realistic
+
+*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it. The target button goes to the selected user at street level.
+
+*Low*, *Medium* and *High* set the resolution, the shadows, the detail of the trees and how far one sees. The viewer starts with Medium on a graphics card of its own and with Low otherwise, and it remembers your choice.
 
 ### Comparing
 
@@ -68,12 +89,35 @@ Most of *Over time* is stored with the run and appears at once. The strongest si
 
 *Save view*, at the top right, saves the scene and the charts as images, or the numbers as JSON or CSV.
 
+### Details and checks
+
+The button in the Run card opens a window about the run: what it holds, how it was made, and the results of the acceptance check that ran after the simulation. *Show it* goes to the moment with the largest power step. Versions, file locations and the raw records are folded away under *Records and versions*.
+
+## Simulation
+
+Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says at once how long the run takes on one GPU, how much disk it needs, and what is wrong or risky. Nothing is started from this page.
+
+1. **Scene.** A *moving world* follows every path over time. A *still scene* is one instant. *Trees* says whether crowns weaken the paths that cross them.
+2. **Stations and antennas.** Tick the stations that take part. Drag one on the map to move it, pick it to turn it or to type its place, or add your own. The antennas can be changed again after the run, the carrier cannot.
+3. **Users and movement.** Choose a world and play it. Drag the violet range below the map to choose the time that is simulated, and click users to take them or leave them out. In a still scene, users come from a file or are placed by a click.
+4. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. This needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
+5. **Accuracy and cost.** The green part of a scale is the recommended range, the red part is risky, and the page says why.
+6. **Summary and commands.** Says in words what will be simulated, saves the job file into the site folder, and gives one block of commands that copy it to a server, start it, follow it and bring the project back.
+7. **Follow, check, export.** Lists the simulations under way in the folders this viewer opens, read again every 30 seconds.
+
+Two time steps of a moving world are easily confused:
+
+- **Find paths** is how often rays are sent out to discover paths that are not known yet. Beyond 20 ms, paths that are strong for a moment are missed or found late.
+- **CSI step** is how often every known path is computed for the positions of that moment. This is the time step of the channel, and it is exact at every step. Take the finest step you will need, because an export can use a coarser one but not a finer one.
+
+*More settings* holds every other field of a job. The reasons behind the recommended ranges are in [Parameters](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/parameters.md). The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`. It keeps the draft while the browser tab is open.
+
 ## Export
 
 The view starts with the link you were looking at and one second from the present time. *All*, *Strongest per user* and *Whole run* widen it.
 
 1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time.
-2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [EXPORT_FORMAT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/EXPORT_FORMAT.md).
+2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
 3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and sionna-rt weber.3.
 4. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
 
@@ -82,27 +126,6 @@ The page runs a small piece first and shows the time and size of the whole. For 
 **A long export** can be stopped, continued and discarded in the list at the left. It goes on when the page is closed or the viewer is restarted, and it is never started twice. *Same settings* fills the form from an earlier export.
 
 **For the server** gives the same export as commands for the machine that made the run.
-
-## Overview
-
-*Checks* are the results of the acceptance check that ran after the simulation. *Show it* opens the moment with the largest power step in Explore. Versions, file locations and the raw records are folded away under *Records and versions*.
-
-## New simulation
-
-Prepares a simulation; it does not start one. Choose the kind, the world and its users, or the users of a static run. The page starts from the production settings and shows at once how long the simulation takes on one GPU, how much disk it needs, what is wrong and what is risky.
-
-**Time steps** of a tracking run are two different things:
-
-- **Find paths**: how often rays are sent out to discover paths that are not known yet. 5–10 ms is recommended. Above 20 ms, paths that are strong for a moment are missed or found late, and the page says so.
-- **CSI step**: how often every known path is computed for the positions of that moment. This is the time step of the channel, and the channel is exact at every step. Take the finest step you will need, for example the slot length. An export can use a coarser one, not a finer one.
-
-The evidence is in [LESSONS.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/LESSONS.md) 58, 65, 69 and 70.
-
-**Send rays** *again when needed* repeats a launch while it still finds a noticeable share of some link's power for the first time. It roughly halves what is missed.
-
-**Moving bodies** either cut a path the moment they touch it, or shade it gradually (3GPP TR 38.901, blockage model B).
-
-*Save the job* writes the job file into the site folder and shows the commands that copy it to a server, start it, follow it and bring the finished project back. Simulations under way in the opened folders are listed with their progress. The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`.
 
 ## Opening projects
 
@@ -114,8 +137,8 @@ The evidence is in [LESSONS.md](https://github.com/Weber-PKU/sionna-rt-weber/blo
 | `--port`, `--open` | another port, open the browser |
 | `--cache-gb` | memory for loaded stations, 6 by default |
 | `RTV_ENGINE` | the engine, `src/sionna/rt/sim` of sionna-rt-weber, when it is not next to the viewer |
-| `RTV_SITE` | the site folder for New simulation, when it is not next to the viewer |
-| `RTV_ENGINE_PYTHON` | the Python with sionna-rt weber.3, for the full diffuse pass |
+| `RTV_SITE` | the site folder for Simulation, when it is not next to the viewer |
+| `RTV_ENGINE_PYTHON` | the Python with sionna-rt weber.3, for the full diffuse pass and for trying an instant |
 
 A page address keeps the run, link, time and view, so it can be sent to a colleague or saved.
 

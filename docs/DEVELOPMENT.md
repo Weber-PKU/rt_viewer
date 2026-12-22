@@ -18,15 +18,32 @@ Before a station is used, the viewer checks its pass files against the run: the 
 
 **SNR** is that of one layer over all ports (`engine.layer_gain`): per resource-block group the largest eigenvalue of H Hᴴ, averaged over the groups. For a user with one port this is maximum-ratio transmission. The training datasets of an export combine a user's two ports the same way.
 
+## Polarisation in the page
+
+A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives the arriving field for any station antenna. `/api/link` sends the matrix and the two directions with every drawn path, and `static/js/polar.js` computes the rest in the page, which is why it follows a slider without a request. It works with vectors in the world frame. An element at a given orientation has the field direction f in the direction of a path, the arriving field E is the sum of the traced ports with the station element's share in each, and the element of the user receives f · E. `tests/test_polar.py` checks the ellipse with hand-made fields and the received power against the engine's path powers.
+
+## The realistic view
+
+`static/js/realistic.js` and its parts are loaded when the view is first opened, and three.js r160 draws it. What costs time is done once. The shadows of everything that stands are drawn into one large map at the start, materials without a texture are merged, and all trees of one model and level of detail are one draw call. Each frame then only chooses the trees by distance and view, moves the bodies, and draws the bodies' shadows into a second, small map. That map belongs to a second light that gives no light, and every material multiplies both shadows into the sun (`realparts.js`, `dress`). Bodies follow the cubic by which the world itself is stored (`motion.js`), and people walk in the vertex shader in step with the way they have covered.
+
+Nothing is drawn while nothing moves. To measure, open the view in a browser window of its own, because a hidden tab gets only a few frames per second, and run in its console:
+
+```js
+const v = (await import(document.querySelector('script[type=module]').src.replace('main.js', 'shape.js'))).realView();
+v.setLevel('medium'); await v.measure()      // median and 95th percentile of the frame time, draw calls, triangles
+```
+
 ## Working with sionna-rt-weber
 
-The two repositories meet in three places, and each is checked:
+The two repositories meet in these places, and each is checked:
 
 | Meeting point | Checked by |
 |---|---|
 | run formats (`campus_rt.rt_run/1`, `/2`, `/4`, `/5`) | the viewer lists only formats it reads and says why it skips a run |
 | the reader `rtlib`, a copy of which travels in every project | the functions the viewer needs are looked up when a project is opened ([PROJECT_FORMAT.md](PROJECT_FORMAT.md#the-rtlib-interface)) |
 | the engine (`src/sionna/rt/sim`: its command line `cli.py` and its data package `data/`) for new simulations and exports | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `tools.py` |
+
+The trial server and the files a running simulation writes (`progress.json`, `summary.log`) follow `INTERFACE.md` of the engine, and so does the folder `visual/`.
 
 A change that the other side must follow raises `INTERFACE` and `NEEDS` together.
 
@@ -35,17 +52,22 @@ A change that the other side must follow raises `INTERFACE` and `NEEDS` together
 ## Tests
 
 ```
-python -s -m pytest tests -q -p no:cacheprovider        # about two minutes, two projects needed (below)
+python -s -m pytest tests -q -p no:cacheprovider        # about four minutes, two projects and the engine needed (below)
 ```
 
-The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (`RTVIEWER_TEST_PROJECTS` for another folder). They are not public, because they contain our scene. Without them only `test_dsp.py` runs.
+The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (`RTVIEWER_TEST_PROJECTS` for another folder). They are not public, because they contain our scene. Without them only `test_dsp.py` runs. The engine is the one next to the viewer, or `RTV_ENGINE`.
+
+Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then sometimes fails to link a kernel and Dr.Jit ends the process ("could not resolve symbol"), which says nothing about the viewer. Run the file again.
 
 | File | Checks |
 |---|---|
 | `test_engine.py` | the channel equals `rtlib.synth.synthesize` within 3e-6 for other panels, polarisations, orientations, speeds and grids, and equals the stored `H.npy` at the run's settings; a changed station polarisation or orientation leaves the diffuse pass out |
 | `test_cases.py` | single answers: empty selections, links without paths, pruning, slant pairs, the SNR against a singular value decomposition, refused settings, runs with damaged files |
 | `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
-| `test_steps.py` | a run solved every half millisecond, curves stored with a run against its blocks, the stored SNR against the metrics, New simulation |
+| `test_steps.py` | a run solved every half millisecond, curves stored with a run against its blocks, the stored SNR against the metrics |
+| `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
+| `test_bench.py` | Simulation: what the site offers, the job a draft stands for, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU, progress |
+| `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key, manifests, versions and tools that do not fit, checks before an export starts |
 | `test_dsp.py` | the page's beam-domain code against numpy |
 
@@ -57,7 +79,9 @@ The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (
 | `projects.py` | the `.rtviewer` manifest, the per-project rtlib import and its checks, recent projects |
 | `track.py` | tracking runs (`campus_rt.rt_run/4` and `/5`): world poses, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
 | `tools.py` | where the engine is, whether it fits, how its command line is called, and the site folder |
-| `newrun.py` | New simulation: passes the page's job to the engine, writes the commands |
+| `newrun.py` | Simulation: passes the page's job to the engine, reads meshes and worlds for the map, writes the commands |
+| `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
+| `progress.py` | simulations under way in the opened folders |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
 | `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` for tracking runs and writes static ones itself |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
@@ -67,9 +91,14 @@ The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (
 | `static/js/links.js`, `params.js`, `cards.js`, `timeline.js`, `channelviews.js`, `overtime.js` | the parts of Explore, one file each |
 | `static/js/world.js`, `reference.js`, `projectmenu.js`, `saveview.js`, `controls.js` | a tracking run in the scene, comparing, the project menu, saving images and numbers, small form controls |
 | `static/js/dsp.js` | the computations of the channel views (beam domain, antenna grids), also run by the tests |
-| `static/js/exportview.js`, `static/js/overview.js`, `static/js/newrun.js` | the Export, Overview and New simulation views |
+| `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
+| `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
+| `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
+| `static/js/draft.js`, `fields.js`, `trialview.js`, `progressview.js`, `bodies.js` | the draft and its job file, controls made from the engine's field table, one tried instant, runs under way, plain shapes of people and vehicles |
+| `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js` | Rays, Plan or Realistic, and the realistic view |
+| `static/js/motion.js`, `theme.js` | movement between two sent moments, light and dark and every colour |
 | `static/js/scene3d.js` | the 3D scene (three.js) |
-| `static/js/charts.js`, `static/js/util.js` | canvas charts, palettes and helpers |
+| `static/js/charts.js`, `static/js/util.js` | canvas charts, helpers |
 | `static/vendor/` | third-party files, see its README |
 | `tests/` | the checks above (`conftest.py` builds the synthetic runs) |
 | `screenshots/` | the running page |

@@ -166,12 +166,12 @@ export function togglePlay() {
   if (!S.playing && frameCount() <= 1) return;
   S.playing = !S.playing;
   $('playIcon').innerHTML = S.playing ? '<path d="M4.5 3.5h2.5v9H4.5zM9 3.5h2.5v9H9z" fill="currentColor"/>' : '<path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/>';
-  if (!S.playing) { cancelAnimationFrame(playT); if (realOn()) realStopped(); return; }
+  if (!S.playing) { cancelAnimationFrame(playT); if (realOn() && isTrack()) realStopped(); return; }
   let last = performance.now(), acc = 0, shown = 0;
   const tick = now => {
     if (!S.playing || !S.resp.A) return;
     const due = now - shown >= 1000 / (S.fps || 5);          // at most S.fps frames per second (default 5)
-    if (realOn()) { realStep((now - last) / 1000 * S.realRate); last = now; playT = requestAnimationFrame(tick); return; }
+    if (realOn() && isTrack()) { realStep((now - last) / 1000 * S.realRate); last = now; playT = requestAnimationFrame(tick); return; }
     if (isTrack()) {                                        // the next tick once the last response has arrived
       acc += (now - last) / 1000 * S.trackRate; last = now;
       if (!(S.mode === 'export' ? worldBusy : S.pending) && due && acc >= stepMs()) { shown = now; const T = TR().time, adv = Math.floor(acc / stepMs()) * stepMs(); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }

@@ -17,10 +17,16 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
 | `POST /api/link` | body `{run, link, settings, want_h}` (and `tick` for a tracked run), see below |
 | `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
-| `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the export tools it uses (path, commit, interface) with `problem` when they do not fit |
-| `GET /api/new/options` | New simulation: worlds, users and stations of the site, production settings, recommended intervals, simulations under way |
-| `POST /api/new/describe` | body `{job}`: `problems`, `advice` and `estimate` of a job file, from the engine's `sim/cli.py describe` |
+| `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
+| `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, agents, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class) and `users` (id, agent, mount) |
+| `GET /api/visual?run=<run>&file=<name>` | a file of the realistic view, from `visual/` of the project (404 without one; `visual` in `/api/run` says so) |
+| `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings and `fields`, the table of every job field), `meshes` of the scene, the `server` of earlier runs, and `trial.problem` (why this viewer cannot try an instant, or null) |
+| `GET /api/new/world?id=<world>` | the movement of a world of the site, as `/api/track/motion` |
+| `GET /api/new/mesh?folder=&file=`, `GET /api/new/crowns?folder=[&file=]` | a mesh of a scene that `options` or `describe` named, and the tree crowns that weaken paths in it |
+| `POST /api/new/describe` | body `{job}`: the engine's `describe` (`problems`, `advice`, `estimate`, `stations`, `users`, `links`) and `meshes` |
 | `POST /api/new/save` | body `{job, server: {alias, projects, gpu}}`: writes the job file into the site and returns its `path` and the `commands` that run it |
+| `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...]}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings` |
+| `GET /api/new/progress` | the simulations under way in the opened folders: `state`, `done_ms`, `total_ms`, `left_s`, `warnings`, the last lines of `summary.log` |
 | `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run; `basis` is `v` (as the page's path gain) or `vv` (runs checked before 2026-12-22) |
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
 | `GET /api/status` | loaded stations, stations being loaded, cache use and budget |
@@ -53,14 +59,14 @@ The response of `/api/link`:
 | `shares` | per basis (`panel`, `omni`): shares by class, interaction count and material over all paths, the share held by the effective selection, the total power; all null for a link without power |
 | `spectra` | per view (`delay`, `aod_az`, `aoa_az`, `aod_el`, `aoa_el`, `doppler`): bin range, label, and power per class and bin `[4, bins]` for both bases, effective selection only; `delay.overflow` is the share of the selected power beyond the window |
 | `metrics` | `omni`: `propagation_metrics` of the effective selection. `panel`: panel power, SNR, eType II loss and participation ratio per frame (null where the frame has no power) |
-| `paths` | `rays` (the drawn paths: points, class, interaction types and materials, delay, power in both bases and relative to the strongest, departure and arrival angles, Doppler), `scatter` (diffuse scatter points and their relative power), the ranking basis and why it fell back to omni, counts of selected, drawable and drawn paths and points |
+| `paths` | `rays` (the drawn paths: points, class, interaction types and materials, delay, power in both bases and relative to the strongest, departure and arrival angles, Doppler, and for its polarisation the traced matrix `m` [user port][station port] with the unit directions `kt` and `kr`), `scatter` (diffuse scatter points and their relative power), the ranking basis and why it fell back to omni, counts of selected, drawable and drawn paths and points |
 | `channel` | `H` [frames, PRBs, ports] with the indices and times of the frames it holds, `tf` [frames, PRBs] for one element, the port layout (Q, S, rows, cols) |
 | `H0` | the channel at the RBG centres and t = 0 [RBGs, ports], the counterpart of `H.npy` |
 | `timing` | seconds spent loading, on the antenna terms, on the channel and on the paths |
 
 ## Exports
 
-The body of the first four is `{spec}`: the run id (`run`), a `name` for the folder, and the request of an export as described at the top of [`rtlib/exportspec.py`](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/rtlib/exportspec.py). The body of the last three is `{run, id}`.
+The body of the first four is `{spec}`: the run id (`run`), a `name` for the folder, and the request of an export as described at the top of `sim/data/exportspec.py` of the engine (see [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md)). The body of the last three is `{run, id}`.
 
 | Request | Returns |
 |---|---|

@@ -2,7 +2,7 @@
 // modelled scene in daylight, realistic.js, loaded when it is first opened and only for projects that bring it).
 import { $, h } from './util.js';
 import { pills, pillsEl } from './controls.js';
-import { clamp, currentLink, curStation, get, isTrack, S, scene, snap, TR } from './state.js';
+import { clamp, currentLink, curStation, get, S, scene, snap, TR } from './state.js';
 import { Motion } from './motion.js';
 import { selectLink } from './links.js';
 import { applyCompare } from './reference.js';
@@ -74,4 +74,4 @@ export function realStep(ms) {
   const T = TR().time; time = clamp(time, T.start_ms, T.stop_ms) + ms; if (time > T.stop_ms) time = T.start_ms;
   S.tick = snap(time); real.setTime(time, true); trackReadout(); moveCursor();
 }
-export function realStopped() { real.setTime(time); if (isTrack()) refreshTick(); }
+export function realStopped() { real.setTime(time); refreshTick(); }

@@ -66,14 +66,18 @@ def mesh(folder: str, file: str) -> Path:
     return d / file
 
 
-def crowns(folder: str) -> list[list[float]]:
-    """The tree crowns that belong to a scene, [x, y, z, rx, ry, rz] each: those of the realistic view of the same version of
-    the site that also stand in the radio scene, because only those weaken paths. Empty without such a file."""
-    if Path(folder) not in _FOLDERS:
+def crowns(folder: str, file: str | None = None) -> list[list[float]]:
+    """The tree crowns that weaken paths in a scene, [x, y, z, rx, ry, rz] each: those of `file` (foliage.crowns of the job,
+    relative to the site folder), else of crowns.json beside the scene's levels of detail, as the engine takes them. A list
+    that also names trees outside the radio scene marks those that count with "radio"."""
+    d = Path(folder)
+    if d not in _FOLDERS:
         raise engine.NotFound("no such scene")
-    f = next((p for d in Path(folder).parents if (p := d / "visual" / "scene.json").exists()), None)
-    trees = json.loads(f.read_text(encoding="utf-8"))["trees"] if f else []
-    return [[*t["crown"]["center"], *t["crown"]["radii"]] for t in trees if t.get("radio") and t.get("crown")]
+    f = (tools.site() / file).resolve() if file else d.parent / "crowns.json"
+    if file and tools.site() not in f.parents or not f.is_file():
+        return []
+    trees = json.loads(f.read_text(encoding="utf-8")).get("trees") or []
+    return [[*t["crown"]["center"], *t["crown"]["radii"]] for t in trees if t.get("crown") and t.get("radio", True)]
 
 
 # ----------------------------------------------------------------------------------------------- saving

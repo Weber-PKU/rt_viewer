@@ -222,7 +222,7 @@ export class SceneView {
     const g = this.groups.users; clearGroup(g);
     this.userLinks = links; this.userMesh = null;
     if (!links.length) { this.render(); return; }
-    const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.55, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), links.length);
+    const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), links.length);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
     links.forEach((l, i) => {
       m4.makeTranslation(l.position[0], l.position[1], l.position[2]);
@@ -243,7 +243,7 @@ export class SceneView {
     if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
-    ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.75, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })));
+    ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })));
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
     sd.ueRot = rot;                                                                 // its elements are drawn by setSlants
     rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, color.ink, 0.8, 0.45));

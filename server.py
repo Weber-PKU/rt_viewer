@@ -348,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
         if what == "mesh":                                   # one mesh of a scene of the site
             return self._file(newrun.mesh(self._need(q, "folder"), self._need(q, "file")), cache=True)
         if what == "crowns":                                 # the tree crowns of a scene, for the map
-            return self._json({"crowns": newrun.crowns(self._need(q, "folder"))})
+            return self._json({"crowns": newrun.crowns(self._need(q, "folder"), q.get("file"))})
         if what == "progress":
             import progress
             return self._json({"runs": progress.runs(self.store)})

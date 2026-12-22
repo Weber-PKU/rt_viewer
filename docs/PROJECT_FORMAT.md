@@ -4,7 +4,7 @@ The viewer opens projects. A project is a folder that holds RT runs and a manife
 
 ## The manifest
 
-`.rtviewer` is a UTF-8 JSON object in the project folder. A standard project written by rtflow has:
+`.rtviewer` is a UTF-8 JSON object in the project folder. A standard project written by the engine has:
 
 ```json
 {
@@ -31,7 +31,7 @@ The viewer opens projects. A project is a folder that holds RT runs and a manife
 | `description`, `maintainer` | no | string | What the project holds, and who answers questions about the data. |
 | `default_run` | no | string | The run opened first, as a path relative to a runs folder. |
 | `kind` | no | `tracked` or `static` | Shown next to the project's name. Without it the viewer looks at the runs. |
-| `layout` | no | 1 | The project follows the standard layout of rtflow ([PROJECT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/PROJECT.md)); `tools/pack_project.py` writes it, `tools/check_project.py` checks it. |
+| `layout` | no | 1 | The project follows the standard layout ([Project layout](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/project.md)); `sim/cli.py pack` writes it and `sim/cli.py check` checks it. |
 
 A manifest with a missing or mistyped field is refused with the field named.
 
@@ -41,9 +41,9 @@ A run folder holds a `run.json` whose `format` field names its format. The viewe
 
 | Format | Specification | Files the viewer uses |
 |---|---|---|
-| `campus_rt.rt_run/4` | [RUN_FORMAT_4.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/RUN_FORMAT_4.md) | a tracked world, read in the same page by the time of its window: `run.json`, `links.json`, `stations.json`, `objects.json`, `scene/`, `scene/agents/*.ply`, `world/agents.json`, `world/traj.npz`, `chains/`, `paths/`, `preview/`, read through `rtlib.trackrun.TrackRun` (the viewer decodes blocks itself with `TrackRun.link_store` and `rtlib.trackstore`) |
-| `campus_rt.rt_run/2` | [RUN_FORMAT_2.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/RUN_FORMAT_2.md) | as `/1`, plus the transmission pass `raw/<bs>_pass3.npz/.json` (V/H ports, read like the first pass) |
-| `campus_rt.rt_run/1` | [RUN_FORMAT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/RUN_FORMAT.md) | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
+| `campus_rt.rt_run/4` | [Run formats](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/run_format.md) | a tracked world, read in the same page by the time of its window: `run.json`, `links.json`, `stations.json`, `objects.json`, `scene/`, `scene/agents/*.ply`, `world/agents.json`, `world/traj.npz`, `chains/`, `paths/`, `preview/`, read through `rtlib.trackrun.TrackRun` (the viewer decodes blocks itself with `TrackRun.link_store` and `rtlib.trackstore`) |
+| `campus_rt.rt_run/2` | [Run formats](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/run_format.md) | as `/1`, plus the transmission pass `raw/<bs>_pass3.npz/.json` (V/H ports, read like the first pass) |
+| `campus_rt.rt_run/1` | [Run formats](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/run_format.md) | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
 
 Inside the viewer a run is named `<project key>:<path below its runs folder>`, for example `static_32:campus_pku/static_32`. The project key is the manifest `name` made safe for URLs; when a project of that name is already open, the key gets a suffix derived from the folder path, so it stays the same across sessions. Two runs folders of one project that hold the same relative run path cannot both be listed; the second is skipped with the reason.
 
@@ -55,6 +55,10 @@ What the viewer checks, and relies on, in a `campus_rt.rt_run/1` run:
 - A packed pass records `pack.format` in its sidecar, and only pack format 1 is read.
 - `H.npy`, if present, has one row per link in increasing link id, shape [links, RBGs, ports]; a file of another shape is ignored with a note.
 - Links of a walk carry `traj` (the walk) and `step` (their order in it).
+
+## The realistic view
+
+A project may hold a folder `visual/` beside its runs. The viewer then offers *Realistic*, and it reads only what `visual/scene.json` names: the rotation from the axes of the files to those of the run (`axes.gltf_to_scene`), the direction of the sun, the trees with their models and places, the list of files with their SHA-256, and the attribution, which the page shows. The files are glTF (`.glb`): `ground`, `buildings`, `trees/<model>_<lod>` and `agents/<class>`. A body model stands on its origin and faces +x. Materials named `tint_*` get a colour for each body, parts named `wheel_*` turn, and `agents/pedestrian.glb` stands in a neutral pose, because the viewer makes it walk.
 
 ## The rtlib interface
 

@@ -40,6 +40,8 @@ A project can also bring its scene as it looks in daylight. *Realistic* shows it
 
 ![Simulation: a station is moved on the map, the estimate follows](screenshots/simulation.png)
 
+![Runs: one at work on a server, with its stage, its log and the doctor's word](screenshots/runs.png)
+
 **Export** writes channels or path tables. Tick links on the plan, drag a time range, and the page tells the time and size before you start. An export can be stopped and continued.
 
 ![Export: chosen links, time range, frequency grid and antennas](screenshots/export.png)

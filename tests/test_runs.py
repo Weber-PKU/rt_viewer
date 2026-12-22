@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -222,6 +223,22 @@ def test_the_steps_on_a_server(site, home, job, tmp_path, monkeypatch, end, fail
     assert computers.kept() == [computers.Computer.of(HOST)]                    # its runs are in the list from now on
 
 
+def test_a_start_against_the_doctors_advice_is_offered_and_asked_for(home, job, tmp_path, monkeypatch):
+    """Where the doctor advises to wait. What it calls FAILED is never offered."""
+    asked, c = [], computers.Computer(None, str(tmp_path / "none"))
+
+    def sim(self, *words, **how):
+        asked.append(words)
+        ok = "--anyway" in words
+        return {"ok": ok, "code": 0 if ok else 1, "says": "started" if ok else "too little memory is free. Wait.", "project": "p", "doctor": {"verdict": verdict, "points": []}}
+    monkeypatch.setattr(computers.Computer, "sim", sim)
+    for verdict, offered_ in (("FAILED", False), ("ATTENTION", True)):
+        t = ended(runs.start(job, c, [0, 1]))
+        assert t.state == "failed" and t.anyway is offered_ and t.steps[0]["says"].startswith("too little")
+    assert ended(runs.start(job, c, [0, 1], anyway=True)).state == "done" and computers.kept() == [c]
+    assert "--anyway" not in asked[0] and asked[-1] == ("start", job, "--gpu", "0,1", f"--projects={tmp_path / 'none'}", "--json", "--anyway")
+
+
 def test_a_server_that_cannot_be_reached_ends_a_start_at_once(home, job):
     t = ended(runs.start(job, computers.Computer.of({**HOST, "alias": "away"}), [0]))
     assert t.state == "failed" and len(t.steps) == 1 and "terminal" in t.steps[0]["says"] and not computers.kept()
@@ -262,7 +279,7 @@ def finished(home, tmp_path, monkeypatch):
 def test_a_finished_project_is_fetched_whole(finished, tmp_path):
     c, store = computers.Computer.of(HOST), engine.Store((), 0.1)
     t = ended(runs.fetch(c, finished), 120)
-    assert t.state == "done", t.told()
+    assert t.state == "done", [s["says"] for s in t.steps]
     assert t.result == str((tmp_path / "here/ready").resolve()) and [p.name for p in (tmp_path / "here").iterdir()] == ["ready"]
     store.roots = [tmp_path / "here"]
     computers.keep(c)
@@ -274,12 +291,11 @@ def test_a_finished_project_is_fetched_whole(finished, tmp_path):
 
 
 def test_fetching_takes_the_place_of_nothing(home, tmp_path):
-    p = {"name": "x", "bytes": 10}
     (tmp_path / "here/x").mkdir(parents=True)
     with pytest.raises(engine.DataError, match="already"):
-        runs._room_for(p, tmp_path / "here")
+        runs._room_for(tmp_path / "here/x", 10)
     with pytest.raises(engine.DataError, match="this disk has"):
-        runs._room_for({"name": "y", "bytes": 10 ** 18}, tmp_path / "here")
+        runs._room_for(tmp_path / "here/y", 10 ** 18)
     put(home / "p", "rests", "PAUSED", "paused")
     with pytest.raises(engine.BadRequest, match="Only a finished"):
         runs.fetch(computers.Computer.of(HOST), str((home / "p/rests").resolve()))
@@ -343,3 +359,33 @@ def test_who_may_only_look_sees_this_computer_only(ask, home, tmp_path):
     elsewhere = {"here": True, "projects": str(tmp_path)}
     assert ask("/api/sim/doctor", {"computer": elsewhere, "folder": folder}, shared=True)[0] == 403
     assert calls(home) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_steps_in_a_browser(home, tmp_path, monkeypatch):
+    """What the page makes of all this (runs_check.mjs), with a run that looks as if it were at work: its lock is held here."""
+    going, ready = put(home / "p", "going", "RUNNING", "running"), put(home / "p", "ready", "DONE SOUND", "done")
+    put(home / "p", "rests", "PAUSED", "paused")
+    (ready / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "ready", "runs": ["runs"], "default_run": "s/ready"}))
+    run = ready / "runs/s/ready/run.json"
+    run.write_text(json.dumps({"complete": True, "name": "ready"}))
+    file = going / "runs/s/going/progress.json"
+    file.write_text(json.dumps({**json.loads(file.read_text()), "updated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 610))}))
+    computers.keep(computers.Computer.of(HOST)), computers.keep(computers.Computer.of({**HOST, "alias": "away"}))
+    store = engine.Store((), 0.1)
+    if not (STATIC / ".rtviewer").exists():
+        pytest.skip("the page needs an open project")
+    store.open_project(STATIC)
+    store.roots = [tmp_path / "mine"]
+    httpd = server.make_server(store, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    writing = reader.load().module("exportlock").writing
+    try:
+        with writing(going, "pipeline.lock", tidy=False), writing(going / "runs/s/going", "run.lock"):
+            r = subprocess.run([shutil.which("node"), str(FAKE.with_name("runs_check.mjs")), f"http://localhost:{httpd.server_address[1]}/"], capture_output=True, text=True, encoding="utf-8", timeout=170)
+    finally:
+        httpd.shutdown(), httpd.server_close()
+    if r.returncode == 2:
+        pytest.skip(r.stderr.strip()[-200:])
+    found = [json.loads(line) for line in r.stdout.splitlines()]
+    assert r.returncode == 0 and len(found) == 8, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])

@@ -17,11 +17,11 @@ export const saveStep = {
   body: ({ draft: d }) => {
     const text = (get, set, o) => { const i = h('input', { class: 'input', value: get, ...o }); i.oninput = () => { set(i.value); changed(); }; return i; };
     const go = h('button', { class: 'btn-text bn-save', disabled: !savable() }, 'Save the job'), said = h('div', { class: 'rn-saved' }), below = h('div', { class: 'rn-done' });
-    const tell = () => said.replaceChildren(...(isSaved() ? [h('div', { class: 'note good' }, `Saved as ${saved.path}`)] : S.readOnly ? [note(`Saving is off: ${S.readOnly}.`)] : []));
+    const tell = () => said.replaceChildren(...(isSaved() ? [h('div', { class: 'note good' }, `Saved as ${saved.path}`)] : S.readOnly ? [note(`Saving and running is off: ${S.readOnly}.`)] : []));
     go.onclick = async () => { go.disabled = true; try { await save(); tell(); show(below); } catch (e) { said.replaceChildren(h('div', { class: 'note warn' }, e.message)); go.disabled = false; } };
-    tell(); show(below);
-    return [row('Name', text(d.name, v => { d.name = v; }, { placeholder: 'e.g. crowd_2s', title: 'Names the project folder: letters, digits, - and _', onchange: () => { tell(); show(below); } })), row('Note', text(d.note, v => { d.note = v; }, { placeholder: 'what it is for' })), words(B),
-      go, said, h('div', { class: 'rn-line' }), ...where(() => show(below)), h('div', { class: 'rn-tabs' }, pillsEl([['page', 'Run it here'], ['commands', 'Commands'], ['agent', 'For an AI agent']], way, v => { way = v; show(below); })), below];
+    tell(); if (!S.readOnly) show(below);
+    return [row('Name', text(d.name, v => { d.name = v; }, { placeholder: 'e.g. crowd_2s', title: 'Names the project folder: letters, digits, - and _', onchange: () => { tell(); if (!S.readOnly) show(below); } })), row('Note', text(d.note, v => { d.note = v; }, { placeholder: 'what it is for' })), words(B),
+      go, said, ...(S.readOnly ? [] : [h('div', { class: 'rn-line' }), ...where(() => show(below)), h('div', { class: 'rn-tabs' }, pillsEl([['page', 'Run it here'], ['commands', 'Commands'], ['agent', 'For an AI agent']], way, v => { way = v; show(below); })), below])];
   },
 };
 const isSaved = () => !!saved && saved.name === B.draft.name.trim();
@@ -50,7 +50,6 @@ async function show(into) {
 
 // Start it from here. On a server the page takes the same steps as the commands do.
 function fromPage(into) {
-  if (S.readOnly) return [note(`Starting is off: ${S.readOnly}.`)];
   const steps = h('div', { class: 'tk-list' }), mine = starting && starting.name === B.draft.name.trim() ? starting.task : null;
   const go = h('button', { class: 'xp-go' + (isSaved() ? '' : ' bn-save'), disabled: !isSaved() && !savable() || !!mine && mine.state !== 'failed' }, isSaved() ? 'Start' : 'Save and start');
   const start = async anyway => {

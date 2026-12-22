@@ -152,6 +152,8 @@ If a run is at work on the server with another version of the engine, copying st
 
 ### Runs
 
+![The list of runs, one of them opened](../screenshots/runs.png)
+
 Each run shows its state, how much is done, the time left, its cards and its size. A click on it opens the rest: which of the four parts it is in (run, check, pack, doctor), the last lines of its log, its warnings, and what the doctor says about it now. For a finished run this includes a table of its links.
 
 | Button | Does |
@@ -164,7 +166,7 @@ Each run shows its state, how much is done, the time left, its cards and its siz
 
 No button deletes a project. *Hide* takes a server off the list, and its runs go on. *Another server* adds one whose runs were started in another way.
 
-The list asks every few seconds while it is open. A server that does not answer is asked less and less often, and the page keeps showing what it said last.
+The list asks every few seconds while it is open. A run itself writes down now and then how far it is, and *as of* tells when that was more than a minute ago. A server that does not answer is asked less and less often, and the page keeps showing what it said last.
 
 Starting and steering need the same right as saving: a viewer on this computer, or the access key. A read-only viewer lists the runs in its own folders and has no buttons for them.
 

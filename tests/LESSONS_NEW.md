@@ -41,3 +41,13 @@ For worker B to merge. Each entry says what, on what evidence, and what to do.
 
 - **Evidence.** A wall sends a ray on as a mirror or scatters it. With specular reflection off it can only scatter, so the diffuse launch of 4 million rays found 5.1 million paths for two users instead of 0.4 million, and took 14 s instead of 0.3 s (campus, one station, second launch). The first trial of diffuse scattering alone gave no answer for three minutes.
 - **Do.** Try every combination that the page offers with the real engine once, not only the usual one. Here the page takes 1 million rays for this combination, and the engine says why.
+
+## Ending Git Bash on Windows leaves its ssh and tar at work
+
+- **Evidence.** A script that runs `sleep 60` was ended with `taskkill /F /T` on its bash: ten seconds later the program that read its output was still waiting, because `sleep` lived on and held the pipe. Git Bash starts programs in a way that Windows does not record as parent and child. With the script in a job object, all of it is gone at once (`processtree.py`, `tests/test_runs.py`).
+- **Do.** Put a script that may have to be ended into a job object before it runs its first line. On Linux a process group does the same.
+
+## A path that a server reports is not a path that a person typed
+
+- **Evidence.** `fetch_project.sh` turns a leading home of this computer into `~`, because the shell here has already filled in a `~` that somebody typed. The full path from `sim status` of a server on which another person has the home then points to the wrong place. The test on Linux with two homes found it. On Windows, where the homes never look alike, it stayed hidden.
+- **Do.** Give a full path to such a script in a form it does not touch (`//home/...`), and run tests of copying on Linux as well.

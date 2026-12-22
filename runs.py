@@ -86,10 +86,15 @@ def _with_us(p: dict, c: Computer, opened: dict, trusted: bool) -> dict:
 def _brought(p: dict) -> Path | None:
     """Where a project of a server lies here, if it was brought: the same name, and started at the same moment."""
     with contextlib.suppress(OSError, ValueError, engine.DataError):
-        folder = newrun.fetched_to().resolve() / p["name"]
+        folder = newrun.fetched_to().resolve() / _last(p["folder"])
         if (folder / ".rtviewer").exists() and p["started"] and json.loads((folder / "pipeline.json").read_text(encoding="utf-8")).get("started") == p["started"]:
             return folder
     return None
+
+
+def _last(folder: str) -> str:
+    """The name of a folder on another computer. It is mostly, but not always, the name of the run in it."""
+    return folder.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
 
 
 def _known(c: Computer, folder) -> dict:
@@ -311,17 +316,19 @@ def fetch(c: Computer, folder: str) -> Task:
         raise engine.BadRequest("Only a finished project can be fetched.")
     computers._check(p["folder"], computers.FOLDER, "The folder of a project that is fetched begins with ~/ or /")
     into = newrun.fetched_to().resolve()
+    place = into / _last(p["folder"])
+    there = "/" + p["folder"]                             # the script takes a path that begins with the home of this computer for one below the server's home; not so with two strokes
 
     def work(t: Task):
         parts = into / f".fetching_{t.id}"                # it takes its place once it is whole and checked
         try:
             with t.step(f"Copy it to {into}", "Try again.") as s:
-                _room_for(p, into)
+                _room_for(place, p["bytes"])
                 parts.mkdir(parents=True)
                 stop = threading.Event()
                 threading.Thread(target=_measure, args=(s, parts, p["bytes"], stop), daemon=True).start()
                 try:
-                    code, lines = t.run(s, [computers.bash(), _script("fetch_project.sh"), c.alias, p["folder"]], {"RT_PROJECTS": parts.as_posix()})
+                    code, lines = t.run(s, [computers.bash(), _script("fetch_project.sh"), c.alias, there], {"RT_PROJECTS": parts.as_posix()})
                 finally:
                     stop.set()
                 at = next((k for k, line in enumerate(lines) if line.startswith("fetched to ")), None)
@@ -332,21 +339,21 @@ def fetch(c: Computer, folder: str) -> Task:
                 word = (lines[at + 1:] or ["FAILED"])[0].split(" ")[0]
                 if word == "FAILED" and p["verdict"] != "FAILED":
                     raise engine.DataError(" ".join(x.strip() for x in lines[at + 1:at + 4]) or "the doctor said nothing")
-                _take_place(parts / p["name"], into / p["name"])
-                t.result, s["says"] = str(into / p["name"]), f"The doctor says {word}. It is at {into / p['name']}."
+                _take_place(parts / place.name, place)
+                t.result, s["says"] = str(place), f"The doctor says {word}. It is at {place}."
         finally:
             shutil.rmtree(parts, ignore_errors=True)
 
     return _only("fetch", p["name"], c, work)
 
 
-def _room_for(p: dict, into: Path) -> None:
-    """DataError if something has this name here already, or the disk is too full."""
-    if (into / p["name"]).exists():
-        raise engine.DataError(f"There is a project in {into / p['name']} already. Move it away or give that folder another name first; nothing was copied.")
-    free = shutil.disk_usage(next(d for d in (into, *into.parents) if d.exists())).free
-    if p["bytes"] and free < 1.1 * p["bytes"]:
-        raise engine.DataError(f"It needs {p['bytes'] / 1e9:.1f} GB, and this disk has {free / 1e9:.1f} GB left; nothing was copied.")
+def _room_for(place: Path, size: int | None) -> None:
+    """DataError if something is in this place already, or the disk is too full."""
+    if place.exists():
+        raise engine.DataError(f"There is a project in {place} already. Move it away or give that folder another name first; nothing was copied.")
+    free = shutil.disk_usage(next(d for d in place.parents if d.exists())).free
+    if size and free < 1.1 * size:
+        raise engine.DataError(f"It needs {size / 1e9:.1f} GB, and this disk has {free / 1e9:.1f} GB left; nothing was copied.")
 
 
 def _take_place(new: Path, place: Path) -> None:

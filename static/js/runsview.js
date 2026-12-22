@@ -44,13 +44,14 @@ function draw() {
   const parts = heard.computers.map(c => {
     const key = `${c.computer.alias}|${c.computer.remote}|${c.computer.projects}`, runs = [...c.projects || []].sort((a, b) => time(b) - time(a)), recent = p => AT_WORK.has(p.state) || Date.now() / 1000 - time(p) < RECENT_S || p.state !== 'done';
     const tasks = heard.tasks.filter(t => t.kind !== 'fetch' && t.computer.alias === c.computer.alias && t.computer.projects === c.computer.projects), old = runs.filter(p => !recent(p));
-    const head = kept(`head|${key}`, [c.name, c.engine, c.error, !!c.projects, runs.length], () => headOf(c, runs)), card = p => kept(keyOf(c, p), [p, taskOf(c, p), open.has(keyOf(c, p)), said.get(keyOf(c, p)), doctors.get(keyOf(c, p)), sure.has(keyOf(c, p))], () => cardOf(c, p));
+    const head = kept(`head|${key}`, [c.name, c.engine, c.error, !!c.projects, runs.length], () => headOf(c, runs)), card = p => kept(keyOf(c, p), [p, p.progress && AT_WORK.has(p.state) ? Math.floor(ageOf(p.progress) / 60) : 0, taskOf(c, p), open.has(keyOf(c, p)), said.get(keyOf(c, p)), doctors.get(keyOf(c, p)), sure.has(keyOf(c, p))], () => cardOf(c, p));
     return h('div', { class: 'fo-computer' }, head, ...tasks.map(t => h('div', { class: 'fo-run' }, h('div', { class: 'fo-head' }, h('b', { class: 'mono' }, t.name || 'engine and site')), h('div', { class: 'tk-list' }, ...stepsOf(t)))),
       ...runs.filter(recent).map(card), old.length ? more(`old|${key}`, `Finished earlier (${old.length})`, h('div', { class: 'fo-list' }, ...old.map(card))) : null);
   });
   box.replaceChildren(...parts);
   for (const c of heard.computers) for (const p of c.projects || []) if (open.has(keyOf(c, p))) askDoctor(c, p);
 }
+const ageOf = q => Date.now() / 1000 - Date.parse(q.updated) / 1000;                    // how long ago a run wrote down how far it is, in s
 const time = p => Date.parse((p.progress && p.progress.updated) || p.started || 0) / 1000 || 0;
 const taskOf = (c, p) => heard.tasks.find(t => t.kind === 'fetch' && t.name === p.name && t.computer.alias === c.computer.alias);
 
@@ -63,7 +64,7 @@ function headOf(c, runs) {
 // ------------------------------------------------------------------------------------------- one run
 function cardOf(c, p) {
   const key = keyOf(c, p), on = open.has(key), q = p.progress, busy = AT_WORK.has(p.state), word = p.state === 'done' ? p.verdict || 'done' : p.state, turn = () => { if (!open.delete(key)) open.add(key); draw(); };
-  const facts = [q && busy ? `${Math.floor(q.share * 100)} %` : '', q && busy && q.left_s !== null ? `${hours(q.left_s)} left` : '', p.cards && busy ? `card${p.cards.length > 1 ? 's' : ''} ${p.cards.join(', ')}` : '', p.bytes ? size(p.bytes) : '', p.warnings.length ? `${p.warnings.length} warning${p.warnings.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  const facts = [q && busy ? `${Math.floor(q.share * 100)} %` : '', q && busy && q.left_s !== null ? `${hours(q.left_s)} left` : '', p.cards && busy ? `card${p.cards.length > 1 ? 's' : ''} ${p.cards.join(', ')}` : '', p.bytes ? size(p.bytes) : '', p.warnings.length ? `${p.warnings.length} warning${p.warnings.length > 1 ? 's' : ''}` : '', q && busy && ageOf(q) >= 60 ? `as of ${hours(ageOf(q))} ago` : ''].filter(Boolean).join(' · ');
   const look = ['ATTENTION', 'FAILED'].includes(p.verdict) && p.state !== 'done', points = p.points.filter(x => x.state !== 'ok'), task = taskOf(c, p);
   return h('div', { class: 'fo-run' + (on ? ' on' : '') }, h('button', { class: 'fo-head', onclick: turn, title: on ? 'Close' : 'See its stages, its log and the doctor’s words' }, h('b', { class: 'mono' }, p.name), look && busy ? h('span', { class: `fo-word ${TONE[p.verdict]}` }, p.verdict) : null, h('span', { class: `fo-word ${TONE[word] || 'run'}` }, word), h('i', { class: 'fo-turn' })),
     q && busy ? h('div', { class: 'xp-bar' }, h('i', { style: { width: `${q.share * 100}%` } })) : null, h('div', { class: 'mini' }, facts || p.headline),

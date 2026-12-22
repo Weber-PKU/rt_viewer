@@ -20,6 +20,7 @@ let bad = 0;
 const judge = (what, ok, found) => { if (!ok) bad++; console.log(JSON.stringify({ what, ok, ...found })); };
 const key = (type, code, modifiers = 0) => send('Input.dispatchKeyEvent', { type, code, key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code.replace(/Left$/, ''), windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : { ShiftLeft: 16, ArrowRight: 39, Space: 32 }[code], modifiers });
 // Holds keys and says how far the view moved, and for how long the page saw them held.
+// With two keys that is the time of both; the first one is held a little longer.
 async function hold(codes, ms = 400, modifiers = 0) {
   await run(`window.__was = place(now()); window.__held = []; window.__hear = e => window.__held.push([e.type, performance.now()]); for (const t of ['keydown', 'keyup']) document.addEventListener(t, window.__hear); `);
   for (const c of codes) await key('keyDown', c, modifiers); await wait(ms); for (const c of [...codes].reverse()) await key('keyUp', c, modifiers);
@@ -47,7 +48,7 @@ try {
   const flat = async (what, prepare = '') => {
     if (prepare) await run(prepare);
     const w = await hold(['KeyW']), a = await hold(['KeyA']), e = await hold(['KeyE']), q = await hold(['KeyQ']), both = await hold(['KeyW', 'KeyD']), fast = await hold(['ShiftLeft', 'KeyS'], 400, 8);
-    judge(`keys in ${what}`, near(w.ahead, SPEED * w.s) && near(w.right, 0) && near(w.up, 0) && w.turned < 1e-3 && near(a.right, -SPEED * a.s) && near(e.up, SPEED * e.s) && near(q.up, -SPEED * q.s) && near(both.ahead, both.right) && near(Math.hypot(both.ahead, both.right), SPEED * both.s) && near(fast.ahead, -4 * SPEED * fast.s), { w, fast: { ahead: fast.ahead, s: fast.s } });
+    judge(`keys in ${what}`, near(w.ahead, SPEED * w.s) && near(w.right, 0) && near(w.up, 0) && w.turned < 1e-3 && near(a.right, -SPEED * a.s) && near(e.up, SPEED * e.s) && near(q.up, -SPEED * q.s) && near(both.right, SPEED * both.s / Math.SQRT2) && both.ahead > both.right - 0.4 && near(fast.ahead, -4 * SPEED * fast.s), Object.fromEntries(Object.entries({ w, a, e, q, both, fast }).map(([k, x]) => [k, [x.s, x.ahead, x.right, x.up].map(v => +v.toFixed(3))])));
   };
   await flat('Rays'); await flat('Realistic', `await to('Realistic');`); await run(`await to('Rays');`);
   // Drawn five times a second, a key covers the same way.

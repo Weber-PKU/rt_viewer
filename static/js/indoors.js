@@ -44,7 +44,7 @@ export const ROOMS = 'Rooms are not modelled. The paths come from the street as 
 // ------------------------------------------------------------------------------------------- cars
 const CAPITALS = { suv: 'SUV' };
 export const carName = id => CAPITALS[id] || id.replace(/_/g, ' ');
-export const carWords = id => `in ${/^[aeiou]|^suv/.test(id) ? 'an' : 'a'} ${carName(id)}`;
+export const carWords = id => /^car/.test(id) ? 'in a car' : `in ${/^[aeiou]|^suv/.test(id) ? 'an' : 'a'} ${carName(id)}`;                   // car_glass and the like are plain shapes
 // "saloon, 9.0 dB": a car of the engine's list with its measured loss.
 export const carLabel = c => `${carName(c.id)}${c.loss_db === null ? '' : ` · ${c.loss_db.toFixed(1)} dB`}`;
 export const carSays = c => c.loss_db === null ? 'Its loss was not measured.' : `From outside to the phone of the front passenger ${c.loss_db.toFixed(1)} dB are lost in the mean over all directions, with a spread of ${c.spread_db.toFixed(1)} dB.`;

@@ -9,6 +9,7 @@ import { leaveShape, restoreShape } from './shape.js';
 import { pills } from './controls.js';
 import { renderTrackTimeline, togglePlay } from './timeline.js';
 import { selectLink } from './links.js';
+import { placeNow } from './userplace.js';
 import { $ } from './util.js';
 
 // Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Simulation: prepare the next run.
@@ -33,6 +34,7 @@ export function setMode(m) {
     showExport().then(() => { if (isTrack()) fetchWorld(S.tick); else drawWorld(); });
   }
   if (m === 'simulation') showBench($('benchPage')); else if (was === 'simulation') hideBench();
+  if (S.det.A) placeNow();
   updateUrl();
 }
 

@@ -13,7 +13,7 @@ import { S } from './state.js';
 const DEVICE_M = 1.5, MPS = 1 / 3.6;                                       // a device above its floor, as the engine has it without a body; km/h in m/s
 // How somebody new is to be: whether a person walks, which car, how fast and where to. They stay for the next one.
 const next = { walks: false, heading: 0, walk_kmh: 3, car: null, drive_kmh: 20, course: 90 };
-let naming = '', making = false, said = '', drop = { count: 40, indoor: 80, seed: 0 };
+let naming = '', making = false, said = '', glassOn = false, drop = { count: 40, indoor: 80, seed: 0, last: '' };
 
 export const users = {
   id: 'users', title: '3  Users and movement',
@@ -106,7 +106,7 @@ function newPeople(d) {
     ...(cars.length ? [row('In a car', selectEl(cars.map(c => [c.id, carLabel(c)]), next.car, v => { next.car = v; redraw(); }), numInput(next.drive_kmh, { min: 0, max: 130, onChange: v => { next.drive_kmh = v; } }), mini('km/h')),
       row('Direction', numInput(next.course, { min: -180, max: 360, onChange: v => { next.course = v; } }), mini('°, 90 is north'), button('Place it on the map', () => startAdding('car'))), note(carSays(chosen))] : []),
     d.more.length ? h('div', { class: 'us-list' }, ...d.more.map((b, i) => line('+', text(b), b.building && (() => openHouse(b.building, b.floor, true)), act(() => { d.more.splice(i, 1); said = ''; }), true))) : null,
-    d.more.length ? row('New world', name, go) : null, said ? h('div', { class: 'note warn' }, said) : null];
+    d.more.length ? row('New world', name, go) : null, glassOn && d.has('refraction') ? note('Transmission through glass was switched on (step 4), because waves reach a user in a car through its windows.') : null, said ? h('div', { class: 'note warn' }, said) : null];
 }
 export function placeCar(p) {
   B.draft.more.push({ class: 'car', asset_id: next.car, carries_ue: true, at: [+p[0].toFixed(1), +p[1].toFixed(1)], heading_deg: next.course, speed_mps: next.drive_kmh * MPS });
@@ -130,7 +130,7 @@ async function makeWorld(d, name) {
 // Waves reach a user in a car through its windows: transmission is switched on, with every pane there is.
 function letIntoCars(d) {
   if (!d.has('refraction')) d.turn('refraction', true); else setAt(d.settings, 'pass3.transmit_entries', [...d.fields.get('pass3.transmit_entries').choices]);
-  said = 'Transmission through glass is on now (step 4), because waves reach a user in a car through its windows.';
+  glassOn = true;
 }
 // Which users of the new world were chosen in the old one or are new. A crowd gives its users other numbers, so they are told by where they start.
 export function sameUsers({ motion, users: old }, now, more) {
@@ -144,7 +144,7 @@ function stillBody(d) {
   const hand = !!d.points;
   return [row('Users', pillsEl([['file', 'From a file'], ['hand', 'Placed by hand']], hand ? 'hand' : 'file', v => { d.points = v === 'hand' ? [] : null; if (v === 'hand') { for (const s of d.stations) s.on = true; startAdding('user'); } changed(); redraw(); })),
     ...(hand ? [note('In the street by a click on the map; inside, click a building and then the place in the plan of a floor.'), row('Height', numInput(B.height, { min: 0.1, max: 100, step: 0.1, onChange: v => { B.height = v; } }), mini('m above the ground or roof')),
-      placed('points', row('Placed', mini(`${d.points.length} users`), button('Place more in the street', () => startAdding('user')), button('Remove the last', act(() => d.points.pop()), { disabled: !d.points.length }))), pointList(d)]
+      placed('points', row('Placed', mini(`${d.points.length} users`), button('Place more', () => startAdding('user')), button('Remove the last', act(() => d.points.pop()), { disabled: !d.points.length }))), pointList(d)]
       : [placed('probes', row('File', selectEl(B.options.users_files.map(u => [u.file, `${u.file.split('/').pop()} · ${fmtInt(u.users)}`]), d.file.file, f => { d.setFile(f); changed(); redraw(); }))), row('Take one in', numInput(d.every, { min: 1, max: 10000, onChange: v => { d.every = Math.round(v); changed(); } }), mini('users of each station')), ...dropRows(d)])];
 }
 function pointList(d) {
@@ -155,11 +155,11 @@ function pointList(d) {
 function dropRows(d) {
   const num = (k, max) => numInput(drop[k], { min: k === 'count' ? 1 : 0, max, onChange: v => { drop[k] = Math.round(v); } });
   const go = button('Draw them', async e => {
-    e.target.disabled = true; said = '';
-    try { const { file } = await B.ctx.postJson('/api/new/drop', { count: drop.count, indoor: drop.indoor / 100, seed: drop.seed }); d.options = B.options = await B.ctx.getJson('/api/new/options'); d.setFile(file); if (drop.indoor > 0) d.openBuildings(true); } catch (err) { said = err.message; }
+    e.target.disabled = true; said = ''; const wanted = `${drop.count}|${drop.indoor}`; drop.seed = wanted === drop.last ? drop.seed + 1 : 0;                    // the same wish again means other users
+    try { const { file } = await B.ctx.postJson('/api/new/drop', { count: drop.count, indoor: drop.indoor / 100, seed: drop.seed }); d.options = B.options = await B.ctx.getJson('/api/new/options'); d.setFile(file); drop.last = wanted; if (drop.indoor > 0) d.openBuildings(true); } catch (err) { said = err.message; }
     changed(); redraw();
   }, { disabled: !!S.readOnly });
-  return [row('Or draw', num('count', 2000), mini('users,'), num('indoor', 100), mini('% inside, draw'), num('seed', 1e6), go), note('By the rule of 3GPP TR 38.901: most of those inside are near a wall and on the lower floors. They become a file of their own.'), said ? h('div', { class: 'note warn' }, said) : null];
+  return [row('Or draw', num('count', 2000), mini('users,'), num('indoor', 100), mini('% inside'), go), note('Users at random by the rule of 3GPP TR 38.901, inside mostly near a wall. They become a file of their own; press again for others.'), said ? h('div', { class: 'note warn' }, said) : null];
 }
 
 // ------------------------------------------------------------------------------------------- buildings

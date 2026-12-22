@@ -2,7 +2,8 @@
 // as they do in it. It is loaded when it is first opened (main.js) and draws over the plain scene.
 //
 // What stands is lit and shaded once: its shadow map is drawn at the start and kept. For every frame only what moves is
-// drawn into a second, small shadow map near the camera. While nothing moves, nothing is drawn.
+// drawn into a second, small shadow map near the camera. While nothing moves, nothing is drawn. The building of a user who is inside can
+// be opened (house.js); its shadow is then drawn anew.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
@@ -11,6 +12,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FOV, MAX_POLAR, walk } from './camera.js';
+import { House } from './house.js';
 import { color } from './theme.js';
 import { LEVELS, firstLevel } from './realquality.js';
 import { dress, merged, readModel, softEdges } from './realparts.js';
@@ -23,6 +25,7 @@ const LEAST = 1.5;                                                // nearest tha
 const NEAR = 0.3;                                                 // nearest distance that is drawn, on the ground
 const POLE = 0.09;                                                // radius of a station's pole, metres
 const NEAR_USER = 14, OVER_USER = 2.6;                            // metres from the user the camera goes along with, and above the point it looks at, when it comes from afar
+const NEAR_INSIDE = 9, OVER_INSIDE = 9;                           // the same for a user in an opened building, who is seen from above
 
 // The shade in corners is found from the surfaces alone: both sides of them, without glass and without leaves, whose pictures
 // are mostly empty.
@@ -45,7 +48,7 @@ export class RealisticView {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement); this.controls.maxPolarAngle = MAX_POLAR; this.controls.minDistance = LEAST; this.controls.zoomSpeed = 1.2;
     this.controls.addEventListener('change', () => this.draw());
     this.levelName = firstLevel(this.renderer.getContext()); this.top = 0;                    // height of the highest thing that stands
-    this.still = new THREE.Group(); this.scene.add(this.still);
+    this.still = new THREE.Group(); this.house = new House(); this.scene.add(this.still, this.house.group);
     this._click(); new ResizeObserver(() => this._size()).observe(el);
   }
   get level() { return LEVELS[this.levelName]; }
@@ -56,7 +59,7 @@ export class RealisticView {
     const { scene, file, motion } = given, toScene = new THREE.Matrix4().setFromMatrix3(new THREE.Matrix3().set(...scene.axes.gltf_to_scene.flat()));
     this.given = given;
     const models = Array.isArray(scene.tree_models) ? scene.tree_models : Object.keys(scene.tree_models);
-    const total = 2 + models.length * scene.tree_lods + (motion ? new Set(motion.agents.map(a => a.class)).size : 0); let done = 0;
+    const total = 2 + models.length * scene.tree_lods + (motion ? new Set(motion.agents.map(a => `${a.class}|${a.asset}`)).size : 0); let done = 0;
     const one = () => this.on.progress(Math.min(1, ++done / total));
     this._light(new THREE.Vector3(...scene.sun_direction.towards_sun));
     this.trees = new Trees(scene.trees, file, toScene, this.clock);
@@ -64,7 +67,8 @@ export class RealisticView {
     const [ground, buildings] = await Promise.all([...['ground.glb', 'buildings.glb'].map(async f => { const p = await readModel(file(f), toScene); one(); return p; }),
       this.trees.load(models, scene.tree_lods, one), this.actors && this.actors.load(new Set(Object.keys(scene.files)), one)]);
     for (const [parts, casts] of [[ground, false], [buildings, true]]) for (const p of merged(parts)) {
-      const m = new THREE.Mesh(p.geometry, dress(p.material)); m.castShadow = casts; m.receiveShadow = true; m.matrixAutoUpdate = false; this.still.add(m);
+      const m = new THREE.Mesh(p.geometry, dress(p.material, casts ? this.house.code() : {})); m.castShadow = casts;
+      if (casts) m.customDepthMaterial = this.house.cut(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: p.material.map || null, alphaTest: p.material.alphaTest || 0, side: THREE.DoubleSide })); m.receiveShadow = true; m.matrixAutoUpdate = false; this.still.add(m);
     }
     this.still.add(this._far(), ...given.stations.map(s => this._station(s, given.wavelength)));
     this.scene.add(this.trees.group); if (this.actors) this.scene.add(this.actors.group);
@@ -134,7 +138,7 @@ export class RealisticView {
   // camera that is near already stays where it is.
   _comeNear() {
     const at = this.controls.target, back = this.camera.position.clone().sub(at);
-    if (back.length() > NEAR_USER) this.camera.position.copy(this._free(at, Math.atan2(back.y, back.x), NEAR_USER, OVER_USER));
+    if (back.length() > NEAR_USER) this.camera.position.copy(this._free(at, Math.atan2(back.y, back.x), ...(this._isInside(at) ? [NEAR_INSIDE, OVER_INSIDE] : [NEAR_USER, OVER_USER])));
     this.camera.position.z = Math.max(this.camera.position.z, EYE);
   }
   setFollow(on) { this.follow = on; this.followed = false; this._placeUsers(); this.draw(); }
@@ -148,6 +152,16 @@ export class RealisticView {
       if (best) this.on.pickUser(best.id);
     });
   }
+
+  // ------------------------------------------------------------------------------------------- a building that is looked into
+  // {name, boxes, storey_m, walls, floor} or null.
+  setHouse(b) {
+    if (!this.trees || !this.house.open(b, () => dress(new THREE.MeshStandardMaterial({ color: 0xa88f6e, roughness: 0.85, side: THREE.DoubleSide })))) return;
+    // From above one sees the inner sides of the walls, which are not drawn otherwise.
+    for (const m of this.still.children) if (m.customDepthMaterial) { m.userData.side ??= m.material.side; m.material.side = b ? THREE.DoubleSide : m.userData.side; m.material.needsUpdate = true; }
+    this._shadeOnce(); this.trees.last = null; this.draw();
+  }
+  _isInside(p) { const b = this.house.at; return !!b && b.boxes.some(([x0, x1, y0, y1]) => p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1); }
 
   // ------------------------------------------------------------------------------------------- quality
   setLevel(name) {
@@ -164,7 +178,7 @@ export class RealisticView {
   _composer(q) {
     const c = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: q.samples }));
     c.addPass(new RenderPass(this.scene, this.camera));
-    if (q.occlusion) { const ao = new GTAOPass(this.scene, this.camera, 8, 8); ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1, samples: 12 }); ao.blendIntensity = 0.85; c.addPass(ao); solidOnly(ao); }
+    if (q.occlusion) { const ao = new GTAOPass(this.scene, this.camera, 8, 8); ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1, samples: 12 }); ao.blendIntensity = 0.85; c.addPass(ao); solidOnly(ao); this.house.cut(ao.normalMaterial); }
     const out = new OutputPass(); out.material.fragmentShader = out.material.fragmentShader.replace(/\}\s*$/, 'gl_FragColor.a = 1.0; }');       // soft edges leave their alpha behind; the page must not shine through
     c.addPass(out); return c;
   }
@@ -197,8 +211,8 @@ export class RealisticView {
 
   // To a user at street level, looking past them at the station; to the side where no trunk or person stands in between.
   visit(user, station) {
-    const at = new THREE.Vector3(user[0], user[1], 1.3);
-    this.lookFrom(this._free(at, Math.atan2(user[1] - station[1], user[0] - station[0]), 7, 1.1), at);
+    const inside = this._isInside({ x: user[0], y: user[1] }), at = new THREE.Vector3(user[0], user[1], inside ? user[2] - 0.2 : 1.3);
+    this.lookFrom(this._free(at, Math.atan2(user[1] - station[1], user[0] - station[0]), ...(inside ? [NEAR_INSIDE, OVER_INSIDE] : [7, 1.1])), at);
   }
   // A place `far` metres from the user at `at` and `up` above that point, in the direction `away` or as little beside it as
   // leaves the view free of walls, trunks and people.
@@ -207,7 +221,7 @@ export class RealisticView {
     const stands = [...this.given.scene.trees, ...(this.given.motion ? this.given.motion.pose.slice(0, this.given.motion.agents.length).filter(p => p.on && Math.hypot(p.x - at.x, p.y - at.y) > 0.6) : [])];
     const room = p => { const d = p.clone().sub(at).setZ(0), l = d.length(); d.divideScalar(l); return Math.min(...stands.map(s => { const x = s.x - at.x, y = s.y - at.y, k = Math.max(0, Math.min(l + 1, x * d.x + y * d.y)); return Math.hypot(x - k * d.x, y - k * d.y); })); };
     const walls = this.still.children.filter(m => m.userData.casts), ray = new THREE.Raycaster();
-    const open = p => { const d = p.clone().sub(at), l = d.length(); ray.set(at, d.divideScalar(l)); ray.far = l + 0.5; return !ray.intersectObjects(walls, false).length; };
+    const open = p => { const d = p.clone().sub(at), l = d.length(); ray.set(at, d.divideScalar(l)); ray.far = l + 0.5; return !ray.intersectObjects(walls, false).some(x => !this.house.hides(x.point)); };
     const tries = [0.22, -0.22, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.2, -2.2, 3].map(place), byRoom = () => [...tries].sort((p, q) => room(q) - room(p));
     return tries.find(p => room(p) > 1.1 && open(p)) || byRoom().find(open) || byRoom()[0];
   }

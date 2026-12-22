@@ -9,6 +9,7 @@ import { applyCompare } from './reference.js';
 import { moveCursor } from './overtime.js';
 import { refreshTick, showWarn } from './request.js';
 import { setRatePills, trackReadout } from './timeline.js';
+import { placeNow } from './userplace.js';
 
 let real = null, realRun = null, opening = 0, time = 0;
 export const realOn = () => S.shape === 'real' && S.mode === 'explore' && !!real && realRun === S.runA;
@@ -50,7 +51,7 @@ async function open() {
     } catch (e) { say(1); console.error(e); showWarn([{ text: `The realistic view cannot be shown: ${e.message}` }]); return; }
     say(1); if (me !== opening) return;
   }
-  bar(); real.show(true); real.setTime(S.tick); selectInReal();
+  bar(); real.show(true); real.setTime(S.tick); selectInReal(); placeNow();
 }
 const usersOf = d => [...new Map(d.links.map(l => [l.ue, { id: l.ue, position: l.position }])).values()];
 function pickUser(id) {

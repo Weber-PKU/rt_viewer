@@ -1,5 +1,5 @@
-// Realistic view: people, cyclists and cars moving along the run's own trajectories. All bodies of a class are drawn
-// together. People walk without a skeleton: the vertex shader swings the legs about the hip and the arms about the shoulder,
+// Realistic view: people, cyclists and cars moving along the run's own trajectories. A body has the shape of its
+// own kind (an SUV) if the project brings it, else that of its class. All bodies of one shape are drawn together. People walk without a skeleton: the vertex shader swings the legs about the hip and the arms about the shoulder,
 // in step with the way covered, so feet do not slide. Parts named wheel_* turn. Materials named tint_* get a colour for each
 // body.
 import * as THREE from 'three';
@@ -30,10 +30,11 @@ export class Actors {
     this.way = covered(motion);
   }
   async load(available, one) {
-    const classes = [...new Set(this.motion.agents.map(a => a.class))];
-    await Promise.all(classes.map(async cls => {
-      const file = [cls, 'pedestrian'].map(c => `agents/${c}.glb`).find(f => available.has(f)); if (!file) return;
-      const rows = this.motion.agents.flatMap((a, k) => a.class === cls ? [k] : []), walks = cls === 'pedestrian', step = new THREE.InstancedBufferAttribute(new Float32Array(rows.length * 2), 2).setUsage(THREE.DynamicDrawUsage);
+    const fileOf = a => [a.asset, a.class, 'pedestrian'].map(c => `agents/${c}.glb`).find(f => available.has(f)), kinds = new Map();
+    this.motion.agents.forEach((a, k) => { const key = `${a.class}|${fileOf(a)}`; if (!kinds.has(key)) kinds.set(key, { cls: a.class, file: fileOf(a), rows: [] }); kinds.get(key).rows.push(k); });
+    await Promise.all([...kinds.values()].map(async ({ cls, file, rows }) => {
+      if (!file) return;
+      const walks = cls === 'pedestrian', step = new THREE.InstancedBufferAttribute(new Float32Array(rows.length * 2), 2).setUsage(THREE.DynamicDrawUsage);
       const read = await readModel(this.file(file), this.toScene); one();
       for (const p of read) p.moves = [p.node, p.name].find(n => /^wheel/.test(n)) || '';                         // a wheel keeps a mesh of its own
       merged(read, { alone: p => /^tint_/.test(p.material.name), steps: 2 }).forEach((p, i) => {

@@ -5,6 +5,7 @@ import { check, pills, pillsEl, slider, toggle } from './controls.js';
 import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stepMs } from './state.js';
 import { refresh, renderAll } from './request.js';
 import { openOverview } from './overview.js';
+import { placeOf, whereWords } from './userplace.js';
 
 const tip = $('sceneTip');
 export function setBasisPills() {
@@ -29,10 +30,10 @@ export function renderRunCard(d) {
 
 export function renderHero() {
   const A = S.resp.A, l = A.link, om = A.metrics.omni || {};
-  $('heroLabel').textContent = A.track ? `Link ${l.id} · station ${l.station} → UE ${l.ue}` : `Link ${l.id} · station ${l.station} · road ${l.road}`;
+  $('heroLabel').textContent = A.track ? `Link ${l.id} · station ${l.station} → UE ${l.ue}` : `Link ${l.id} · station ${l.station}${l.road == null ? '' : ` · road ${l.road}`}`;
   $('heroNum').textContent = fmt(om.path_gain_db, 1);
   $('heroUnit').textContent = 'dB path gain';
-  const los = om.has_los ? 'line of sight' : (l.los ? 'line of sight, no LOS path selected' : 'shadowed');
+  const los = om.has_los ? ((placeOf(S.det.A, l.ue) || {}).house ? 'straight path, through the wall' : 'line of sight') : (l.los ? 'line of sight, no LOS path selected' : 'shadowed');
   $('heroSub').textContent = A.track ? `${los} · ${fmt(l.d2d_m, 1)} m · tick ${A.track.tick} ms` : `${los} · ${fmt(l.d2d_m, 1)} m`;
   const box = $('heroRead'); box.innerHTML = '';                   // path counts are in the Metrics card
   if (S.resp.B) box.append('ref ', h('b', {}, fmt((S.resp.B.metrics.omni || {}).path_gain_db, 1)), ' dB');
@@ -189,14 +190,14 @@ export function buildDrawControls() {
 // ------------------------------------------------------------------------------------------- path detail
 export function sceneHover(hit, x, y) {
   if (!hit) { tip.hidden = true; return; }
-  tip.innerHTML = '';
-  if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, `UE ${hit.link.ue}`), h('div', { class: 'mono' }, 'click: add or leave out its links'));
+  tip.innerHTML = ''; const where = ue => { const w = whereWords(S.det.A, ue); return w ? h('div', {}, w) : ''; };
+  if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, `UE ${hit.link.ue}`), where(hit.link.ue), h('div', { class: 'mono' }, 'click: add or leave out its links'));
   else if (hit.kind === 'user' && isTrack()) {
     const l = hit.link;
-    tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), h('div', { class: 'mono' }, `station ${l.station} · tick ${S.tick} ms`));
+    tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), where(l.ue), h('div', { class: 'mono' }, `station ${l.station} · tick ${S.tick} ms`));
   } else if (hit.kind === 'user') {
     const l = hit.link;
-    tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.station}`), h('div', { class: 'mono' }, `${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m · road ${l.road} · ${fmt(l.stored.path_gain_db, 1)} dB`));
+    tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.station}`), h('div', { class: 'mono' }, `${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m${l.road == null ? '' : ` · road ${l.road}`} · ${fmt(l.stored.path_gain_db, 1)} dB`), where(l.ue));
   } else {
     const r = hit.ray, resp = S.resp[hit.which] || S.resp.A, basis = resp ? resp.paths.basis : 'panel';
     tip.append(h('div', { class: 't', style: { color: CLASS_COLOR[CLASSES[r.cls]] } }, `${CLASS_NAME[CLASSES[r.cls]]}${hit.which === 'B' ? ' · reference' : ''}`),

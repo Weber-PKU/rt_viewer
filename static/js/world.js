@@ -6,6 +6,7 @@ import { currentLink, isTrack, postJson, S, scene, TR } from './state.js';
 import { chartEls, CHARTS } from './channelviews.js';
 import { drawWorld } from './exportview.js';
 import { setupSteps } from './timeline.js';
+import { placeNow, placeOf } from './userplace.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 
 export let agentGroup, trackGroup, agentObjs = new Map(), trackLines = new Map();
@@ -14,8 +15,9 @@ export function initWorld() {
   agentGroup = new THREE.Group(); trackGroup = new THREE.Group();
   scene.scene.add(agentGroup, trackGroup);
 }
-const AGENT_COLOR = { body: 'body', rider: 'body', cycle: 'body-3', shell: 'body-2', windows: 'glass-blue', cabin: 'body-2' };      // names of theme.js
-const agentColor = part => paint(AGENT_COLOR[part] || 'body-2');
+const AGENT_COLOR = { body: 'body', rider: 'body', cycle: 'body-3', shell: 'body-2', windows: 'glass-blue', windscreen: 'glass-blue', people: 'body', cabin: 'body-2' };      // names of theme.js
+// The parts of the engine's cars are named after the car: suv_shell, suv_people.
+const agentColor = part => paint(AGENT_COLOR[part.split('_').pop()] || 'body-2');
 export let worldBusy = false, worldNext = null;
 export async function fetchWorld(t) {                               // cheap: poses only, so that scrubbing is smooth
   if (worldBusy) { worldNext = t; return; }
@@ -66,10 +68,10 @@ export async function buildAgents(d) {
 
 export function buildTracks(d) {
   for (const l of trackLines.values()) { trackGroup.remove(l); l.geometry.dispose(); l.material.dispose(); }
-  trackLines = new Map();
+  trackLines = new Map(); const inside = ue => !!(placeOf(d, +ue) || {}).house;
   for (const [ue, pts] of Object.entries(d.track.ue_tracks)) {
     if (pts.length < 2) continue;
-    const geo = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], 0.15)));
+    const geo = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], inside(ue) ? p[2] : 0.15)));
     const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: color['ink-3'], transparent: true, opacity: 0.4 }));
     trackLines.set(+ue, ln); trackGroup.add(ln);
   }
@@ -97,9 +99,10 @@ export function applyWorld(w) {
   S.worldNow = w;
   const shown = new Set(w.agents.id);
   for (const [id, g] of agentObjs) if (!shown.has(id)) g.visible = false;
-  w.agents.id.forEach((id, i) => { const g = agentObjs.get(id); if (g) { g.visible = true; g.position.set(w.agents.x[i], w.agents.y[i], 0); g.rotation.z = w.agents.yaw[i]; } });
+  w.agents.id.forEach((id, i) => { const g = agentObjs.get(id); if (g) { g.visible = true; g.position.set(w.agents.x[i], w.agents.y[i], w.agents.z[i]); g.rotation.z = w.agents.yaw[i]; } });
   if (S.mode === 'export') { drawWorld({ ...w, run: S.runA }); return; }
   const bs = (currentLink() || {}).station, pos = new Map(w.ues.id.map((id, i) => [id, w.ues.pos[i]]));
+  placeNow();
   scene.setUsers(S.det.A.links.filter(l => l.station === bs && pos.has(l.ue)).map(l => ({ ...l, position: pos.get(l.ue), los: l.id === S.linkId })));
   scene.render();
 }

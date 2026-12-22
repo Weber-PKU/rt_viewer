@@ -12,7 +12,11 @@ const REACH = 1.0;                                                // what sticks
 const SLAB = 0.03;                                                // the drawn floor lies this far above the engine's, so that a roof or the ground at its height does not shine through
 export const kindColor = kind => color[kind === 'high_loss' ? 'wall-high' : 'wall-low'];
 
-const VERTEX_HEAD = 'varying vec3 vPlace;', VERTEX = 'vPlace = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;';
+const VERTEX_HEAD = 'varying vec3 vPlace;', VERTEX = `vec4 place = vec4( transformed, 1.0 );
+  #ifdef USE_INSTANCING
+    place = instanceMatrix * place;
+  #endif
+  vPlace = ( modelMatrix * place ).xyz;`;
 const PIXEL_HEAD = `varying vec3 vPlace; uniform vec4 uHouse[ ${MOST} ]; uniform int uBoxes; uniform int uWhich; uniform float uCut; uniform float uClip;
   bool ofTheHouse() {
     #ifdef HOUSE
@@ -65,6 +69,8 @@ export class House {
     line([...at(b.floor, baseOf(b, b.floor) + SLAB), ...at(b.floor, top)], 2, c, 0.95);
     line(Array.from({ length: b.floor - 1 }, (_, k) => at(k + 1, baseOf(b, k + 1) + SLAB)).flat(), 1, c, 0.35);
   }
+  // Whether the cut takes off what is at this point.
+  hides({ x, y, z }) { return !!this.at && z > this.uniforms.uCut.value && this.at.boxes.some(([x0, x1, y0, y1]) => x > x0 - REACH && x < x1 + REACH && y > y0 - REACH && y < y1 + REACH); }
   clear() { for (const m of [...this.group.children]) { m.geometry.dispose(); m.material.dispose(); this.group.remove(m); } }
 }
 

@@ -8,6 +8,7 @@ import { $, CLASS_NAME, CLASSES, copyText, debounce, exportStep, fmt, fmtInt, h,
 import { color } from './theme.js';
 import { heatmap, empty } from './charts.js';
 import { S } from './state.js';
+import { exportUsers, whereWords } from './userplace.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
 const span = s => s >= 5400 ? (s / 3600).toFixed(1) + ' h' : s >= 90 ? Math.round(s / 60) + ' min' : Math.max(1, Math.round(s)) + ' s';
@@ -104,11 +105,11 @@ const card = (title, head, ...kids) => h('section', { class: 'card' }, h('div', 
 let el = {};
 function build() {
   const tr = det.track, T = tr && tr.time;
-  el = { count: h('span', { class: 'head-val' }), table: h('div', { class: 'xp-table' }), list: h('div', { class: 'xp-list' }), listHead: h('span', { class: 'head-val' }) };
+  el = { count: h('span', { class: 'head-val' }), table: h('div', { class: 'xp-table' }), places: h('div', { class: 'us-list' }), list: h('div', { class: 'xp-list' }), listHead: h('span', { class: 'head-val' }) };
   const names = det.stations.map(s => s.name);
   $('exLeft').replaceChildren(
     card('Links', el.count, h('div', { class: 'xp-tools' }, link('All', () => setLinks(det.links.map(l => l.id))), link('None', () => setLinks([])),
-      names.length > 1 ? link('Strongest per user', strongest, 'The station with the most power for every user') : '', link('Current link', () => setLinks([C.getLink()]), 'The link shown in the Explore view')), el.table),
+      names.length > 1 ? link('Strongest per user', strongest, 'The station with the most power for every user') : '', link('Current link', () => setLinks([C.getLink()]), 'The link shown in the Explore view')), el.table, el.places),
     card('Exports of this project', el.listHead, el.list));
 
   // time: numbers here, the curves below
@@ -181,9 +182,11 @@ function drawLinks() {
   const top = el.table.scrollTop, of = u => names.map(n => at.get(`${u}|${n}`)).filter(Boolean).map(l => l.id);
   el.table.replaceChildren(h('table', {},
     h('thead', {}, h('tr', {}, h('th', {}, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...names.map(n => h('th', {}, box(det.links.filter(l => l.station === n).map(l => l.id), n, 'hd', `Every link of station ${n}`))))),
-    h('tbody', {}, ...users.map(u => h('tr', {}, h('th', { title: kind.get(u) || null }, box(of(u), `UE ${u}`, 'hd', `Every station of this user${kind.get(u) ? ` (${kind.get(u)})` : ''}`)),
+    h('tbody', {}, ...users.map(u => h('tr', {}, h('th', { title: whereWords(det, u) || kind.get(u) || null }, box(of(u), `UE ${u}`, 'hd', `Every station of this user${whereWords(det, u) || kind.get(u) ? ` (${whereWords(det, u) || kind.get(u)})` : ''}`)),
       ...names.map(n => { const l = at.get(`${u}|${n}`), p = l && power(l); return h('td', {}, l ? box([l.id], p === null || p === undefined ? `${l.id}` : p.toFixed(0).replace('-', '−'), 'cell', `Link ${l.id}${p === null || p === undefined ? '' : `: mean path gain ${p} dB`}`) : ''); }))))));
   el.table.scrollTop = top;
+  const taken = [...new Set(chosen().map(l => l.ue))].sort((a, b) => a - b); exportUsers(taken);                  // where the chosen users are, if not in the street
+  el.places.replaceChildren(...taken.map(u => [u, whereWords(det, u)]).filter(([, w]) => w).map(([u, w]) => h('div', { class: 'us-row' }, h('i', { class: 'us-no' }, String(u)), h('span', { class: 'us-say' }, w))));
   el.count.textContent = `${X.links.size} of ${det.links.length} · path gain, dB`;
   el.count.title = det.track ? 'Mean over the run, V transmitter and both receive ports, without diffuse' : 'V transmitter and both receive ports';
   drawTime(); drawWorld(); changed();

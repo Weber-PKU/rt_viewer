@@ -9,6 +9,7 @@ import { applyTracks, colourCarrier, fetchWorld } from './world.js';
 import { drawPot } from './overtime.js';
 import { polarNow } from './polarview.js';
 import { selectInReal } from './shape.js';
+import { placeNow, whereWords } from './userplace.js';
 
 export function buildLinkFilters(d) {
   const tk = !!d.track;
@@ -60,13 +61,13 @@ export function renderLinkList() {
   for (const l of L) {
     const pr = S.ref ? refPairing(l.id) : { ok: true };
     if (isTrack()) {
-      const row = h('div', { class: 'lrow tk' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.station} · UE ${l.ue} · distance at the start of the window` },
+      const row = h('div', { class: 'lrow tk' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: [`link ${l.id} · station ${l.station} · UE ${l.ue}`, whereWords(S.det.A, l.ue), 'distance at the start of the window'].filter(Boolean).join(' · ') },
         h('span', {}, l.id), h('span', {}, l.station), h('span', {}, l.ue), h('span', { class: 'r' }, fmt(l.d2d_m, 1)));
       row.onclick = () => selectLink(l.id);
       frag.append(row);
       continue;
     }
-    const row = h('div', { class: 'lrow' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.station} · road ${l.road}${pr.ok ? '' : ' · ' + pr.why}` },
+    const row = h('div', { class: 'lrow' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: [`link ${l.id} · station ${l.station}`, l.road == null ? '' : `road ${l.road}`, whereWords(S.det.A, l.ue), pr.ok ? '' : pr.why].filter(Boolean).join(' · ') },
       h('span', {}, l.id), h('span', {}, l.station), h('i', { class: 'los' + (l.los ? '' : ' n') }),
       h('span', { class: 'r' }, fmt(l.d2d_m, 1)), h('span', { class: 'r' + (pr.ok ? '' : ' miss') }, fmt(l.stored.path_gain_db, 1)));
     row.onclick = () => selectLink(l.id);
@@ -106,7 +107,7 @@ export function selectLink(id, reframe = false, keepCamera = false) {
   if (!keepCamera) scene.frameLink();
   if (isTrack()) { colourCarrier(); applyTracks(); fetchWorld(S.tick); }
   scene.setStations('A', S.det.A.stations, l.station, null);
-  selectPath(null); selectInReal();
+  selectPath(null); selectInReal(); placeNow();
   updateUrl();
   if (prevBs !== undefined && prevBs !== l.station) buildParams();   // the station's own panel and orientation
   refresh();

@@ -16,3 +16,13 @@ For worker B to merge. Each entry says what, on what evidence, and what to do.
 
 - **Evidence.** An empty animation loop got 2 frames per second in a tab that was not on screen, while the same page reached 200 in a window of its own on the same card.
 - **Do.** Measure a page that draws in a visible window, and time single frames as well (docs/DEVELOPMENT.md, "The realistic view").
+
+## Python's web server turns connections away while Python is busy
+
+- **Evidence.** `http.server` keeps five waiting connections. Two pages opened at the same moment ask for twelve files at once, and while a thread computes, nobody accepts them: `app.css` and `main.js` failed after 5 ms, and the page stayed empty. `tests/test_server.py` opens 40 connections before the server starts to accept. With the default of five they time out, with 64 all are answered.
+- **Do.** Set `request_queue_size` of a server that computes to at least the number of files of a page, and bound the requests that are answered at the same time separately.
+
+## The order of links is part of a run
+
+- **Evidence.** The rows of `raw/<station>_pass<k>` belong to the station's links in the order of `links.json`. The first trial server wrote the rows in the order in which the links were asked for and `links.json` by id, so the paths of one user would have been shown for another. The viewer compares the position of every row with its link and refused the answer.
+- **Do.** Whoever writes a run sorts the links once, before tracing. Whoever reads one compares positions before using a row.

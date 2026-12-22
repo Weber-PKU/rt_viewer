@@ -610,7 +610,7 @@ def run_health(run) -> dict:
         if f.exists():
             try:
                 out[key] = json.loads(f.read_text())
-            except ValueError:
+            except (ValueError, OSError):                 # Windows refuses a file that is being replaced at this moment
                 out[key] = None
     mon = path / "monitor.jsonl"
     if mon.exists():

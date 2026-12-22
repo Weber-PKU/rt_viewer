@@ -97,6 +97,11 @@ def test_usual_names_are_taken():
     assert computers.Computer.of({"here": True, "projects": "D:/my runs"}) == computers.Computer(None, "D:/my runs")
 
 
+def test_an_export_on_a_server_finds_the_engine_that_made_the_run(home):
+    computers.keep(computers.Computer.of(HOST))
+    assert [computers.engine_of(*x) for x in (("host", "/home/me/p/run"), ("host", "~/p/run"), ("host", "/home/me/q/run"), ("other", "/home/me/p/run"))] == ["~/below/sionna-rt-weber"] * 2 + ["~/sionna-rt-weber"] * 2
+
+
 def test_only_the_name_of_the_server_is_an_argument_of_ssh(home):
     """Everything else goes in as JSON, and the line that the server's shell sees is always the same."""
     c = computers.Computer.of(HOST)
@@ -217,7 +222,7 @@ def test_the_steps_on_a_server(site, home, job, tmp_path, monkeypatch, end, fail
     assert [s["state"] for s in t.steps] == ["done"] * (failed - 1) + ["failed"]
     there = home / "below/mysite" / job
     if failed == 4:                                                           # the doctor of the server looked at the job that was copied, and there is no such card
-        assert json.loads(there.read_text())["name"] == "from_page" and t.doctor["name"] == "from_page" and t.steps[1]["says"] == "synced engine"
+        assert json.loads(there.read_text()) == {**json.loads((site / job).read_text()), "server_alias": "host"} and t.doctor["name"] == "from_page" and t.steps[1]["says"] == "synced engine"
     else:
         assert not there.exists() and t.steps[1]["says"].startswith("to host, below below, from site") and t.steps[1]["do"] and ("at work" in t.steps[1]["says"]) == ("Wait until" in t.steps[1]["do"])
     assert computers.kept() == [computers.Computer.of(HOST)]                    # its runs are in the list from now on
@@ -388,4 +393,4 @@ def test_the_steps_in_a_browser(home, tmp_path, monkeypatch):
     if r.returncode == 2:
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
-    assert r.returncode == 0 and len(found) == 8, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])
+    assert r.returncode == 0 and len(found) == 9, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])

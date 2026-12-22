@@ -37,13 +37,14 @@ export function where(again) {
 
 // ------------------------------------------------------------------------------------------- the cards
 function watchCards(box, again) {
-  let timer = null, over = false, shown = '';
+  let timer = null, over = false, shown = null;
   const draw = (key, ...els) => { if (key !== shown) { shown = key; box.replaceChildren(...els.filter(Boolean)); } };
   const look = async () => {
     let r, wait = EVERY_MS;
     try { r = document.hidden ? null : await B.ctx.postJson('/api/sim/cards', { computer: computer() }); } catch (e) { r = { cards: null, error: e.message, ready: true }; }
     if (over) return;
-    if (r) { if (r.asking && !r.cards && !r.error) wait = SOON_MS; draw(JSON.stringify([r.cards, r.error, r.ready, r.problem]), ...content(r, again)); }
+    if (r && r.ready && !r.cards && !r.error && !r.problem) wait = SOON_MS;                          // nothing was heard yet
+    else if (r) draw(JSON.stringify([r.cards, r.error, r.ready, r.problem]), ...content(r, again));
     timer = setTimeout(look, wait);
   };
   draw('', note(`Asking ${place().here ? 'this computer' : place().alias} for its graphics cards…`)); look();

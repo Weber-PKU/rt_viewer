@@ -231,6 +231,13 @@ def test_the_brief_is_the_engines(site, offered):
     assert text.startswith("# ") and "`briefed`" in text and "`host`, card 1" in text and "doctor" in text
 
 
+def test_the_brief_for_this_computer_has_paths_that_its_shell_takes(site, offered):
+    job = {**offered["tracked"], "name": "briefed_here"}
+    job["world"]["id"] = "w"
+    text = newrun.brief(newrun.save(job)["job"], {"here": True, "projects": str(site.parent / "own" / "projects"), "cards": [0, 1]})
+    assert "This computer, cards 0,1" in text and f"--projects {(site.parent / 'own/projects').as_posix()}" in text and "\\" not in text and "ssh" not in text
+
+
 def test_names_of_servers_come_from_the_ssh_configuration(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     assert newrun._ssh_names() == []

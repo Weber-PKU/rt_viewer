@@ -20,7 +20,6 @@ import engine
 import reader
 
 HERE = Path(__file__).resolve().parent
-SERVER_SIM = "~/sionna-rt-weber/src/sionna/rt/sim"             # the engine on a server, after scripts/sync_server.sh
 PYTHON = Path(os.environ.get("RTV_ENGINE_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
                              ("Scripts/python.exe" if os.name == "nt" else "bin/python")))
 

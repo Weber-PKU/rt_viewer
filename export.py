@@ -36,6 +36,7 @@ import time
 import traceback
 from pathlib import Path
 
+import computers
 import engine
 import projects
 import reader
@@ -493,7 +494,7 @@ def server_commands(store, spec: dict) -> dict:
     if not srv.get("run_dir") or not srv.get("alias"):
         raise engine.BadRequest("this project does not say on which server it was made (PROVENANCE.json, server)")
     out = f"{srv['project_dir']}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
-    q, sim, n = shlex.quote, tools.SERVER_SIM, reader.NEEDS
+    q, sim, n = shlex.quote, f"{computers.engine_of(srv['alias'], srv['project_dir'])}/src/sionna/rt/sim", reader.NEEDS
     lines = [f"# on {srv['alias']}; set GPU to a card that is free. Running these lines again goes on where an export stopped",
              f"GPU={srv.get('gpu') or 0}; PY=~/venvs/sionna_weber3/bin/python; OUT={q(out)}",
              f'grep -qE "^INTERFACE = ({n}|[{n + 1}-9]|[1-9][0-9])" {sim}/data/exportspec.py || echo "the engine there is older than this viewer: sync it first (scripts/sync_server.sh)"',

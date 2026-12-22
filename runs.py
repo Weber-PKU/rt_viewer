@@ -258,8 +258,9 @@ def start(rel: str, c: Computer, gpus: list[int], anyway: bool = False) -> Task:
         if not c.here:
             _bring(t, c)
             t.go_on()
-            with t.step("Copy the job"):
-                c.ask(file={"path": rel, "text": (tools.site() / rel).read_text(encoding="utf-8")})
+            with t.step("Copy the job"):                  # with the name of the server, by which a later export finds it again
+                job = json.loads((tools.site() / rel).read_text(encoding="utf-8"))
+                c.ask(file={"path": rel, "text": json.dumps({**job, "server_alias": job.get("server_alias") or c.alias}, indent=1)})
         t.go_on()
         with t.step("Ask the doctor, and start") as s:
             answer = c.sim("start", rel, "--gpu", ",".join(map(str, gpus)), f"--projects={c.projects}", "--json", *(["--anyway"] if anyway else []), timeout=300, tracing=True)

@@ -183,7 +183,7 @@ def commands(rel: str, server: dict) -> dict[str, str]:
     scripts, name, enter = (reader.SIM.parents[3] / "scripts").as_posix(), Path(rel).stem, f"cd {q(tools.site().as_posix())} && "
     if at.here:
         sim = f"{q(tools.PYTHON.as_posix())} -s {q((reader.SIM / 'cli.py').as_posix())}"
-        root = _for_shell(at.projects if at.projects.startswith("~/") else Path(at.projects).as_posix())
+        root = _for_shell(_written(at))
         return {"run": f"{enter}{sim} start {q(rel)} --gpu {gpu} --projects {root}", "look": f"{sim} doctor {root}/{q(name)}"}
     below = f"~/{at.remote}/" if at.remote else "~/"
     there, sim = f"{below}{tools.site_name()}", f"{below}sionna-rt-weber/scripts/sim"
@@ -195,6 +195,11 @@ def commands(rel: str, server: dict) -> dict[str, str]:
             "fetch": f"{enter}bash {q(scripts + '/fetch_project.sh')} {q(at.alias)} {q(f'{at.projects}/{name}')}"}
 
 
+def _written(at: computers.Computer) -> str:
+    """The folder for projects as a command names it: on this computer with / also on Windows, whose shell here is Git Bash."""
+    return Path(at.projects).as_posix() if at.here and not at.projects.startswith("~/") else at.projects
+
+
 def _for_shell(path: str) -> str:
     """A path within a command. A ~ at its beginning stands outside the quotes, for the shell to fill in."""
     return "~/" + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
@@ -204,4 +209,4 @@ def brief(rel: str, server: dict) -> str:
     """The engine's page for an AI agent that is to start a saved job, watch it and bring back the result."""
     rel, at = saved_job(rel), computers.Computer.of(server)
     return tools.ask("brief", rel, *(["--here"] if at.here else ["--server", at.alias, *(["--remote", at.remote] if at.remote else [])]),
-                     "--gpu", ",".join(map(str, cards(server.get("cards", 0)))), "--projects", at.projects)
+                     "--gpu", ",".join(map(str, cards(server.get("cards", 0)))), "--projects", _written(at))

@@ -175,6 +175,13 @@ def kept() -> list[Computer]:
     return list(dict.fromkeys(out))
 
 
+def engine_of(alias: str, project: str) -> str:
+    """The folder of the engine on a server that holds a project: as it was chosen when runs were started there, else below the home."""
+    root = project.rsplit("/", 1)[0]
+    c = next((c for c in kept() if c.alias == alias and (root == c.projects or c.projects.startswith("~/") and root.endswith(c.projects[1:]))), Computer(alias))
+    return c.engine_folder
+
+
 def keep(computer: Computer, on: bool = True) -> None:
     """Remember a computer, or forget it. Nothing changes on the computer itself."""
     with _LOCK:

@@ -81,6 +81,14 @@ export const cyc = ramp(CYC_STOPS);
 export const rgbStr = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 export const cssGradient = (stops) => `linear-gradient(90deg, ${stops.join(', ')})`;
 
+// The clipboard needs https or localhost; on a plain http address of another machine the old command still works.
+export async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const t = h('textarea', { style: { position: 'fixed', opacity: 0 } }); t.value = text;
+  document.body.append(t); t.select(); const ok = document.execCommand('copy'); t.remove();
+  if (!ok) throw new Error('copy refused');
+}
+
 export function download(name, blobOrUrl) {
   const a = document.createElement('a');
   a.download = name;

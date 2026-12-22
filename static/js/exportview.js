@@ -4,7 +4,7 @@
 // Every rule lives in the export tool (rtflow rtlib/exportspec.py): the page builds a request and shows what the
 // server says about it (/api/export/plan).
 import * as THREE from 'three';
-import { $, h, fmt, fmtInt, debounce, decode, CLASSES, CLASS_NAME, ACCENT } from './util.js';
+import { $, h, fmt, fmtInt, debounce, copyText, CLASSES, CLASS_NAME, ACCENT } from './util.js';
 import { heatmap, empty } from './charts.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
@@ -313,7 +313,7 @@ function item(x) {
     x.error || x.warnings.length ? h('div', { class: 'xp-err' }, x.error || x.warnings.join('; ')) : '',
     run || x.resumable && x.total ? h('div', { class: 'xp-bar' }, h('i', { style: { width: part * 100 + '%' } })) : '',
     h('div', { class: 'xp-tools' }, run ? link('Stop', () => act('stop', x), 'Keeps what is written; it can be continued') : '', x.resumable ? link('Continue', () => act('resume', x), 'Goes on where it stopped') : '',
-      x.request ? link('Same settings', () => reuse(x), 'Fill the form with the settings of this export') : '', link('Copy path', e => { navigator.clipboard.writeText(x.path); e.target.textContent = 'Copied'; }), ['stopped', 'interrupted', 'error'].includes(x.status) ? drop : ''));
+      x.request ? link('Same settings', () => reuse(x), 'Fill the form with the settings of this export') : '', link('Copy path', e => copyText(x.path).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = x.path; })), ['stopped', 'interrupted', 'error'].includes(x.status) ? drop : ''));
 }
 function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};

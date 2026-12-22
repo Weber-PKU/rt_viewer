@@ -181,3 +181,25 @@ def test_project_keys_are_stable():
     a = P.open_project(PROJECT, set(), **o)
     b = P.open_project(PROJECT, {a.key}, **o)
     assert a.key == "base" and b.key.startswith("base-") and b.key == P.open_project(PROJECT, {a.key}, **o).key
+
+
+def test_access_key(srv):
+    """With a key set, nothing is answered without it; the link that carries it stores a cookie and hides the key."""
+    _, store = srv
+    key = "k3y" * 8
+    httpd = server.make_server(store, "127.0.0.1", 0, key=key)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    try:
+        for path in ("/", "/api/runs", "/static/js/main.js", "/?key=wrong", "/api/runs?key="):
+            assert req(port, "GET", path)[0] == 401
+        assert req(port, "POST", "/api/projects/close", {"key": key})[0] == 401     # the body is no place for it
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        c.request("GET", f"/?view=export&key={key}", headers={"Host": f"localhost:{port}"})
+        r = c.getresponse()
+        assert r.status == 303 and r.getheader("Location") == "/?view=export" and "HttpOnly" in r.getheader("Set-Cookie")
+        cookie = {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+        assert req(port, "GET", "/api/runs", headers=cookie)[0] == 200
+        assert req(port, "GET", "/api/runs", headers={"Cookie": cookie["Cookie"] + "x"})[0] == 401
+    finally:
+        httpd.shutdown()

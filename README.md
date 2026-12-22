@@ -6,7 +6,7 @@ The viewer is a program of its own and keeps no data. It opens *projects*: folde
 - a *site folder* such as `../campus_rt`, whose `.rtviewer` reads its runs with the current rtflow;
 - a *packed project* (`rt_projects/<name>/`, written by rtflow's `pack_project.py` for each tracked run), which carries its own copy of `rtlib` and opens the same way years later.
 
-Current version: **v1.6.0** (2026-12-21). It opens two kinds of project: **tracking** (a moving world, every path stored each millisecond) and **static** (fixed positions, one snapshot), and goes with sionna-rt-weber `weber/main`; see the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
+Current version: **v1.6.1** (2026-12-21). It opens two kinds of project: **tracking** (a moving world, every path stored each millisecond) and **static** (fixed positions, one snapshot), and goes with sionna-rt-weber `weber/main`; see the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
 
 ## Showcase
 
@@ -34,7 +34,9 @@ From this folder, with the `eiwmac` environment (numpy, torch with CUDA, mitsuba
 python -s server.py --projects-root ../rt_projects --port 8765
 ```
 
-Then open <http://localhost:8765/>. `--projects-root` opens every project in a folder, and those that arrive later when the page is reloaded; `start_viewer.cmd` starts it this way. Without either option the server reopens the projects of the last session (`~/.rtviewer/recent.json`). Further projects can be opened from the page (Project, +, then the folder path). Options: `--project` (repeatable), `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`, `--allow-remote-projects`.
+Then open <http://localhost:8765/>. `--projects-root` opens every project in a folder, and those that arrive later when the page is reloaded; `start_viewer.cmd` starts it this way. Without either option the server reopens the projects of the last session (`~/.rtviewer/recent.json`). Further projects can be opened from the page (Project, +, then the folder path). Options: `--project` (repeatable), `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`, `--allow-remote-projects`, `--key-file`.
+
+To reach a viewer on another machine, start it there with `--host 0.0.0.0 --key-file <file>`, the file holding a random key of letters and digits, and open `http://<machine>:8765/?key=<key>` once; the browser keeps the key as a cookie. Without a key anyone who can reach the port can read the runs and start exports. The connection is not encrypted, so use it inside a network you trust, or through an SSH tunnel.
 
 Opening a project imports its rtlib, which then runs with your permissions, so open only folders you trust. The server answers the page itself and nothing else: it listens on this computer, accepts only a `localhost` host name, refuses requests from other web origins, and takes JSON bodies only. From the page it opens projects whose rtlib lies inside the project folder; an rtlib elsewhere needs the project on the command line. With `--host` set beyond this computer, opening and closing projects from the page is off unless `--allow-remote-projects` is given.
 

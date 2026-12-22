@@ -9,11 +9,13 @@ Then open http://localhost:8765/.  API: see README.md.
 Requests are accepted from the page itself only: the Host header must name this server (a loopback name when it
 listens on loopback), a browser Origin must be the same, and every POST carries a JSON body. Opening a project runs
 its rtlib, so with --host other than loopback, opening and closing projects from the page needs
---allow-remote-projects.
+--allow-remote-projects. With --key-file every request needs the key in that file: open the page once as
+http://<server>:<port>/?key=<key>, and the browser keeps it as a cookie.
 """
 from __future__ import annotations
 
 import argparse
+import hmac
 import ipaddress
 import json
 import math
@@ -22,9 +24,10 @@ import sys
 import threading
 import time
 import traceback
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 import numpy as np
 
@@ -135,6 +138,7 @@ class Handler(BaseHTTPRequestHandler):
     store: engine.Store = None
     bind_host = "127.0.0.1"
     allow_remote_projects = False
+    key: str | None = None                                # access key every request must carry (--key-file)
     server_version = "rt-viewer/1"
 
     def log_message(self, fmt, *args):  # quiet: only errors are printed
@@ -202,10 +206,34 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(400, f"missing parameter {k!r}")
         return d[k]
 
+    def _check_key(self) -> bool:
+        """With an access key set: True for a request carrying it as a cookie. An address with ?key=<key> stores the cookie
+        and is sent on without the key (answered here: False); anything else is refused."""
+        if self.key is None:
+            return True
+        ok = lambda x: hmac.compare_digest(str(x).encode(), self.key.encode())
+        try:
+            c = SimpleCookie(self.headers.get("Cookie") or "").get(f"rtv_key_{self.server.server_address[1]}")
+        except CookieError:
+            c = None
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        if self.command == "GET" and ok((q.pop("key", None) or [""])[0]):
+            self.send_response(303)
+            self.send_header("Set-Cookie", f"rtv_key_{self.server.server_address[1]}={self.key}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800")
+            self.send_header("Location", "/" + ("?" + urlencode(q, doseq=True) if q else ""))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        if c is None or not ok(c.value):
+            raise HttpError(401, "this viewer needs its access key: open the link that carries ?key=...")
+        return True
+
     def _handle(self, fn):
         try:
             self._check_origin()
-            return fn()
+            return fn() if self._check_key() else None
         except HttpError as e:
             return self._error(e.code, str(e))
         except engine.BadRequest as e:
@@ -426,9 +454,9 @@ def warmup(store: engine.Store):
         traceback.print_exc()
 
 
-def make_server(store, host="127.0.0.1", port=8765, allow_remote_projects=False):
+def make_server(store, host="127.0.0.1", port=8765, allow_remote_projects=False, key=None):
     handler = type("BoundHandler", (Handler,), {"store": store, "bind_host": host,
-                                                "allow_remote_projects": allow_remote_projects})
+                                                "allow_remote_projects": allow_remote_projects, "key": key})
     srv = ThreadingHTTPServer((host, port), handler)
     srv.daemon_threads = True
     return srv
@@ -444,7 +472,11 @@ def main():
     ap.add_argument("--no-warmup", action="store_true")
     ap.add_argument("--allow-remote-projects", action="store_true",
                     help="with a non-loopback --host: let the page open and close projects (runs their rtlib)")
+    ap.add_argument("--key-file", help="file holding an access key every request must carry (for a non-loopback --host)")
     a = ap.parse_args()
+    key = Path(a.key_file).read_text().strip() if a.key_file else None
+    if key is not None and (len(key) < 16 or not key.isalnum()):
+        ap.error("the access key must be at least 16 letters and digits")
     store = engine.Store((), a.cache_gb)
     store.roots = [Path(r).resolve() for r in a.projects_root]
     opened = [p.path for p in store.open_roots()]
@@ -462,10 +494,11 @@ def main():
         projects.remember_all(opened)
     if not a.no_warmup:
         threading.Thread(target=warmup, args=(store,), daemon=True).start()
-    srv = make_server(store, a.host, a.port, a.allow_remote_projects)
+    srv = make_server(store, a.host, a.port, a.allow_remote_projects, key)
     print(f"RT viewer on http://{'localhost' if is_loopback(a.host) else a.host}:{a.port}/", flush=True)
     if not is_loopback(a.host):
-        print("warning: listening beyond this computer; anyone who can reach it can read the runs"
+        print(("listening beyond this computer, access key required" if key else
+               "warning: listening beyond this computer; anyone who can reach it can read the runs and start exports")
               + ("" if a.allow_remote_projects else " (opening projects from the page is off)"), flush=True)
     try:
         srv.serve_forever()

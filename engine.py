@@ -363,7 +363,7 @@ def discover(project: "P.Project", existing: dict | None = None):
                 fmt = json.loads(p.read_text(encoding="utf-8")).get("format")
                 if fmt not in P.SUPPORTED_FORMATS:
                     raise DataError(f"format {fmt!r} not supported (this viewer reads {sorted(P.SUPPORTED_FORMATS)})")
-                if fmt == "campus_rt.rt_run/4":                  # a tracked world: its own reader (track.py)
+                if fmt in ("campus_rt.rt_run/4", "campus_rt.rt_run/5"):      # a tracked world: its own reader (track.py)
                     import track
                     st = track._stamp(d)
                     old = existing.get(rid)
@@ -1317,7 +1317,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         import track
         svc = track.service(store)
         if tick is None:
-            raise BadRequest(f"{run_id} is a tracked world run (campus_rt.rt_run/4): the request needs a tick")
+            raise BadRequest(f"{run_id} is a tracked run: the request needs a tick")
         tick = run.check_tick(tick)
         link = svc.link_at(run, link_id, tick)
     else:

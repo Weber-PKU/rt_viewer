@@ -1,13 +1,15 @@
-"""Tracked world runs (campus_rt.rt_run/4, rtflow docs/RUN_FORMAT_4.md) for the RT viewer.
+"""Tracked world runs (campus_rt.rt_run/4 and /5, rtflow docs/RUN_FORMAT_4.md) for the RT viewer.
 
-A /4 run holds one world window in which every path is tracked at 1 ms. The viewer reads a run in the same page and
+Such a run holds one world window in which every path is solved at a fixed step (`solve_ms`: 1 ms, or a fraction in /5).
+A tick is a time in ms, whole or not; a step counts solutions (step k is the time k * solve_ms). The viewer reads a run in the same page and
 with the same channel code as a static run; this module turns "link L at tick t" into what that code takes:
-    paths/<bs>/<start>.npz     per-ms solutions of one station, one block per file (through the project's rtlib.trackrun,
+    paths/<bs>/<start>.npz     the solutions of one station, one block per file (through the project's rtlib.trackrun,
                                decoded once per link and block, then kept compactly in a byte-bounded cache): the paths
                                of the first and, where a scene transmits, third pass at the tick
     chains/<bs>_pass<n>.npz    what each path is (types, stable object ids)
     preview/<bs>/<tick>.npz    the strongest paths of every pass with their interaction points, every preview_ms: the
                                points of the per-ms paths that the preview holds, and the diffuse pass (second pass)
+    check/series.npz           curves over time of every link, computed once after the run (rtflow rtlib/curves.py)
     world/agents.json, traj.npz  poses of agents and UEs (cubic Hermite on 10 ms knots, read here by the documented rule)
     scene/*.ply, scene/agents/*.ply  buildings and agent parts
 
@@ -33,12 +35,13 @@ import engine
 from engine import BadRequest, DataError, NotFound
 
 SNR_STEP_MS = 10                                             # SNR over time: one exact sample every 10 ms
-FORMAT = "campus_rt.rt_run/4"
+FORMATS = ("campus_rt.rt_run/4", "campus_rt.rt_run/5")
 TRACKED_PASSES = (1, 3)                 # per-ms store: first pass and, where a scene transmits, third pass
 CLASSES = ("los", "specular", "diffraction", "transmission")      # classes of the power-over-time plot
 SEQ_LETTER = {1: "R", 2: "S", 4: "T", 8: "D"}      # reflection, diffuse scattering, transmission, diffraction
 STEP_MS = 10                                        # knot spacing of world/traj.npz
 PREVIEW_FILES = 4                                   # preview files kept in memory
+CURVES = ("delay_ns", "asd_deg", "asa_deg", "zsd_deg", "zsa_deg", "k_db", "doppler_hz", "switched")   # shown as stored
 CLS_DIFFUSE = 3                                     # engine.CLASSES index of the diffuse class
 
 
@@ -84,7 +87,7 @@ def omni_power(a: np.ndarray) -> np.ndarray:
 
 # ----------------------------------------------------------------------------------------------- world poses
 class Poses:
-    """Agents and UEs at integer ms from world/agents.json and traj.npz: cubic Hermite in position and unwrapped yaw on
+    """Agents and UEs at any time from world/agents.json and traj.npz: cubic Hermite in position and unwrapped yaw on
     10 ms knots (rtflow worldgen/README.md, Read poses). The UE sits at the carrier's position plus the mount
     offset rotated by the yaw; its orientation is a fixed draw per UE ("random") or the carrier's yaw ("heading")."""
 
@@ -114,12 +117,13 @@ class Poses:
         return p[i] + u * (c + u * (b + u * a)), (c + u * (2 * b + 3 * u * a)) / dt
 
     def pose(self, t_ms):
-        """position [..., A, 3], yaw [..., A], velocity, yaw rate, present [..., A] at integer ms t_ms (scalar or array)."""
+        """position [..., A, 3], yaw [..., A], velocity, yaw rate, present [..., A] at t_ms (scalar or array)."""
         t = np.asarray(t_ms)
-        if t.dtype.kind not in "iu" or np.any((t < 0) | (t > self.duration_ms)):
-            raise BadRequest(f"tick must be an integer ms inside the world (0 to {self.duration_ms})")
+        if t.dtype.kind not in "iuf" or not np.all((t >= 0) & (t <= self.duration_ms)):
+            raise BadRequest(f"tick must be a time in ms inside the world (0 to {self.duration_ms})")
         z = self.z
-        tick, rem = np.divmod(t.astype(np.int64), STEP_MS)
+        tick, rem = np.divmod(t, STEP_MS)
+        tick = tick.astype(np.int64)
         i = np.minimum(tick, len(self.time_ms) - 2)
         u = ((t - i * STEP_MS) / STEP_MS)[..., None]
         p, v = self._hermite(z["position"], z["velocity"], i, u[..., None])
@@ -179,8 +183,8 @@ class TrackInfo:
         self.stamp = stamp if stamp is not None else _stamp(path)
         rd = lambda f: json.loads((path / f).read_text(encoding="utf-8"))
         self.info = rd("run.json")
-        if self.info.get("format") != FORMAT:
-            raise DataError(f"run.json: format {self.info.get('format')!r}, expected {FORMAT!r}")
+        if self.info.get("format") not in FORMATS:
+            raise DataError(f"run.json: format {self.info.get('format')!r}, expected {' or '.join(FORMATS)}")
         fc = self.info.get("frequency_hz")
         if not isinstance(fc, (int, float)) or not math.isfinite(fc) or fc <= 0:
             raise DataError(f"run.json: frequency_hz must be a positive number, got {fc!r}")
@@ -189,9 +193,10 @@ class TrackInfo:
         try:
             self.t0, self.t1 = int(tm["start_ms"]), int(tm["stop_ms"])
             self.block_ms, self.preview_ms = int(tm["block_ms"]), int(tm["preview_ms"])
+            self.us = int(round(1000 * float(tm.get("solve_ms", 1))))          # microseconds between two solutions
         except (KeyError, TypeError, ValueError) as e:
             raise DataError(f"run.json: time needs start_ms, stop_ms, block_ms and preview_ms ({e!r})") from e
-        if not (self.t1 >= self.t0 and self.block_ms > 0 and self.preview_ms > 0):
+        if not (self.t1 >= self.t0 and self.block_ms > 0 and self.preview_ms > 0 and self.us > 0):
             raise DataError(f"run.json: inconsistent time {tm!r}")
         stations = rd("stations.json")
         self.stations = {}
@@ -233,6 +238,15 @@ class TrackInfo:
         self._tabs = {}
         self.notes = []
 
+    @property
+    def steps(self) -> int:
+        """Solutions in the window."""
+        return (self.t1 - self.t0) * 1000 // self.us + 1
+
+    def step(self, tick) -> int:
+        """Index of the solution at a time of check_tick(), counted from the start of the window."""
+        return int(round((tick - self.t0) * 1000 / self.us))
+
     # ---------------------------------------------------------------- readers
     def trackrun(self):
         if self._tr is not None:                         # cached: no lock (a prefetch may hold it for a block decode)
@@ -242,7 +256,7 @@ class TrackInfo:
                 try:
                     mod = importlib.import_module(f"{self.lib.name}.trackrun")
                 except Exception as e:  # noqa: BLE001
-                    raise DataError(f"the project's rtlib cannot read {FORMAT} runs (rtlib.trackrun: {e!r})") from e
+                    raise DataError(f"the project's rtlib cannot read tracked runs (rtlib.trackrun: {e!r})") from e
                 self._tr = mod.TrackRun(self.path)
             return self._tr
 
@@ -270,8 +284,8 @@ class TrackInfo:
                                    "depth": (c["types"] != 0).sum(1).astype(np.int16)}
             return self._tabs[key]
 
-    def block_start(self, tick: int) -> int:
-        return self.t0 + (tick - self.t0) // self.block_ms * self.block_ms
+    def block_start(self, tick) -> int:
+        return self.t0 + int((tick - self.t0) // self.block_ms) * self.block_ms
 
     def preview_tick(self, tick: int) -> int:
         """The preview tick nearest to `tick` (the rule of TrackRun.preview)."""
@@ -279,13 +293,17 @@ class TrackInfo:
         t = self.t0 + int(round((tick - self.t0) / p)) * p
         return min(max(t, self.t0), self.t1 // p * p)
 
-    def check_tick(self, tick) -> int:
-        if isinstance(tick, bool) or not isinstance(tick, (int, float)) or float(tick) != int(tick):
-            raise BadRequest(f"tick must be an integer ms, got {tick!r}")
-        tick = int(tick)
+    def check_tick(self, tick):
+        """A time in ms at which a solution is stored: an int when whole, else a float."""
+        if isinstance(tick, bool) or not isinstance(tick, (int, float)) or not math.isfinite(tick):
+            raise BadRequest(f"tick must be a time in ms, got {tick!r}")
         if not self.t0 <= tick <= self.t1:
             raise BadRequest(f"tick {tick} lies outside the window {self.t0} to {self.t1} ms")
-        return tick
+        us = self.step(tick) * self.us
+        if abs(self.t0 * 1000 + us - tick * 1000) > 1e-3:
+            raise BadRequest(f"no solution is stored at {tick} ms: this run is solved every {self.us / 1000:g} ms")
+        us += self.t0 * 1000
+        return us // 1000 if us % 1000 == 0 else us / 1000
 
     def check_link(self, link):
         try:
@@ -301,7 +319,7 @@ class TrackInfo:
                 "group": self.path.parent.name, "links": len(self.links), "stations": list(self.stations),
                 "created": i.get("created"), "sionna_rt": i.get("sionna_rt"), "scene": i.get("scene"), "walk": False,
                 "frequency_hz": self.frequency_hz, "track": True,
-                "time": {"start_ms": self.t0, "stop_ms": self.t1, "block_ms": self.block_ms,
+                "time": {"start_ms": self.t0, "stop_ms": self.t1, "step_ms": self.us / 1000, "block_ms": self.block_ms,
                          "preview_ms": self.preview_ms}}
 
     def system(self):
@@ -356,9 +374,9 @@ class TrackInfo:
 # ----------------------------------------------------------------------------------------------- decoded blocks
 @dataclass
 class LinkBlock:
-    """One link, one pass, one block, decoded and sorted by tick: rows offs[i]:offs[i+1] are the paths at start + i."""
+    """One link, one pass, one block, decoded and sorted by time: rows offs[i]:offs[i+1] are the paths of its i-th solution."""
     start: int
-    offs: np.ndarray            # int64 [n_ticks + 1]
+    offs: np.ndarray            # int64 [solutions + 1]
     chain: np.ndarray           # int32 [N]
     a: np.ndarray               # complex64 [N, R, T]
     tau: np.ndarray             # float64 [N]
@@ -382,19 +400,20 @@ def _empty_block(start):
 
 
 class Service:
-    """Reads of /4 runs: frames, previews and power-over-time series, with the caches. One per Store."""
+    """Reads of tracked runs: frames, previews and curves over time, with the caches. One per Store."""
 
     def __init__(self, store, block_gb: float = 1.5):
         self.store = store
         self.blocks = engine.LRU(block_gb * 2 ** 30, lambda v: v.nbytes(), keep_oversized=True)
         self.previews = engine.LRU(PREVIEW_FILES, lambda v: 1)                      # preview files, by count
+        self.kept = {}                                                              # check/series.npz of each run: (its time and size, arrays)
         self.jobs = {}
         self.lock = threading.RLock()
 
     def run(self, run_id: str) -> TrackInfo:
         r = self.store.run(run_id)
         if not isinstance(r, TrackInfo):
-            raise BadRequest(f"{run_id} is not a {FORMAT} run")
+            raise BadRequest(f"{run_id} is not a tracked run")
         return r
 
     def purge(self, uids):
@@ -403,6 +422,8 @@ class Service:
         with self.lock:
             for k in [k for k in self.jobs if k[0] in uids]:
                 self.jobs.pop(k).cancel = True
+            for k in [k for k in self.kept if k in uids]:
+                self.kept.pop(k)
 
     # ---------------------------------------------------------------- blocks
     def get_block(self, info: TrackInfo, link: int, n: int, start: int) -> LinkBlock:
@@ -449,10 +470,10 @@ class Service:
                             f"({e.filename}); the run may be incomplete") from e
         if st is None or len(st["kn_chain"]) == 0:
             return _empty_block(start)
-        ti = st["kn_tick"] - start
+        ti = st["kn_tick"] - start * 1000 // info.us
         order = np.argsort(ti, kind="stable")                       # by tick, chains ascending within a tick
         ti = ti[order]
-        nt = max(info.block_ms, int(ti[-1]) + 1)
+        nt = max(info.block_ms * 1000 // info.us, int(ti[-1]) + 1)
         offs = np.concatenate([[0], np.cumsum(np.bincount(ti, minlength=nt))]).astype(np.int64)
         a = st["kn_a"][order].astype(np.complex64)
         return LinkBlock(start, offs, st["kn_chain"][order].astype(np.int32), a, st["kn_tau"][order],
@@ -467,8 +488,8 @@ class Service:
             return None
         start = info.block_start(tick)
         lb = self.get_block(info, link, n, start)
-        i = tick - start
-        if i >= info.block_ms // 2:                                  # past the middle: decode the next block meanwhile
+        i = info.step(tick) - info.step(start)
+        if tick - start >= info.block_ms // 2:                                  # past the middle: decode the next block meanwhile
             self.prefetch(info, link, n, start + info.block_ms)
         if i + 1 >= len(lb.offs):
             return None
@@ -497,7 +518,7 @@ class Service:
                         pv = {k: z[k] for k in z.files}
                     except FileNotFoundError as e:
                         raise DataError(f"{info.id}: preview file {f.name} of station {bs} is missing") from e
-                    if str(pv.get("format")) != "campus_rt.rt_run/4:preview/1":
+                    if str(pv.get("format")) != "campus_rt.rt_run/4:preview/1":              # (the same in /5)
                         raise DataError(f"{f}: preview format {pv.get('format')!r} is not read by this viewer")
                     self.previews.put(key, pv)
         return pv
@@ -608,17 +629,63 @@ class Service:
         info = self.run(run_id)
         return self.world(info, info.check_tick(tick))
 
-    # ---------------------------------------------------------------- power over time
+    # ---------------------------------------------------------------- curves over time
+    def stored(self, info: TrackInfo, link: int, name: str):
+        """A curve of a link from the run's check record, one value per solution, or None if the record lacks it (a run not
+        checked yet, or checked by tools before the curves existed)."""
+        z = self._record(info)
+        if name not in z or "link" not in z:
+            return None
+        row = np.flatnonzero(z["link"] == link)
+        return z[name][row[0]] if len(row) else None
+
+    def _record(self, info: TrackInfo) -> dict:
+        """The arrays of check/series.npz, read again when the file has changed ({} without one)."""
+        f = info.path / "check" / "series.npz"
+        try:
+            st = f.stat(); stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return {}
+        with self.lock:
+            if self.kept.get(info.uid, (None,))[0] != stamp:
+                try:
+                    with np.load(f) as z:
+                        self.kept[info.uid] = (stamp, {k: z[k] for k in z.files})
+                except (OSError, ValueError):                      # being written, or damaged
+                    return {}
+            return self.kept[info.uid][1]
+
+    def stored_gain(self, info: TrackInfo, link: dict, settings: dict | None):
+        """(gain in dB every `step` ms, step) of one layer over the run's own antennas, stored with the run, if `settings`
+        ask for exactly those antennas, frequencies and all paths; else None. Noise and power may be anything."""
+        g = self.stored(info, link["id"], "gain_db")
+        if g is None:
+            return None
+        s, sy = engine.merge(engine.DEFAULTS, settings or {}), info.system()
+        same = lambda ask, have: all(v is None or v == have.get(k) for k, v in ask.items() if k != "orientation_deg")
+        f, fr = s["filters"], s["freq"]
+        own = np.degrees(np.asarray(info.stations[link["station"]]["orientation"], float))
+        turned = s["bs"].get("orientation_deg")
+        if (not same(s["bs"], sy["panel"]) or not same(s["ue"], sy["ue"]) or s["ue"].get("orientation_deg") is not None
+                or turned is not None and np.abs(np.asarray(turned, float) - own).max() > 1e-6
+                or not same({"num_prb": fr.get("num_prb"), "rbg_size": fr.get("rbg_size"),
+                             "scs_hz": None if fr.get("scs_khz") is None else fr["scs_khz"] * 1e3}, sy)
+                or set(f["classes"]) != set(engine.CLASSES) or f.get("depths") is not None or f.get("materials_off")):
+            return None
+        return g, float(self._record(info)["gain_step_ms"])
+
     def series(self, run_id: str, link, kind: str = "total", keys=None, start: int = 0, settings=None) -> dict:
         """State of the power-over-time job of a link (started on first call) and its samples from index `start`.
-        kind total: total power, power per class, the strongest path, and the number of paths, per ms.
-        kind paths: the power of single paths per ms; keys [[pass, chain], ...] or, without keys, the five paths
+        kind total: total power, power per class, the strongest path, and the number of paths, per solution.
+        kind curves: delay and angular spreads, K factor, Doppler and switched power, as stored with the run.
+        kind paths: the power of single paths per solution; keys [[pass, chain], ...] or, without keys, the five paths
         with the most energy over the window.
-        kind snr: the SNR and panel power of the Metrics card (engine.compute_link with `settings`), every SNR_STEP_MS."""
+        kind snr: the SNR of the Metrics card (engine.compute_link with `settings`), every SNR_STEP_MS; for the run's own
+        antennas from the stored gain. What the run stores (check/series.npz) is ready at once; the rest is read from its blocks."""
         info = self.run(run_id)
         l = info.check_link(link)
-        if kind not in ("total", "paths", "snr"):
-            raise BadRequest(f"series kind must be total, paths or snr, got {kind!r}")
+        if kind not in ("total", "paths", "snr", "curves"):
+            raise BadRequest(f"series kind must be total, paths, snr or curves, got {kind!r}")
         if kind == "snr":
             keys = json.dumps(settings or {}, sort_keys=True)          # one job per link and Parameters
         if keys is not None and kind != "snr":
@@ -634,17 +701,22 @@ class Service:
                     self.jobs.pop(next(iter(self.jobs))).cancel = True
                 job = self.jobs[jk] = SeriesJob(self, info, l["id"], kind, keys, settings if kind == "snr" else None)
                 job.start()
+                fresh = True
+            else:
+                fresh = False
+        if fresh:
+            job.thread.join(0.3)                                        # stored curves are ready in this answer
         return job.state(max(0, int(start)))
 
 
 class SeriesJob:
-    """Reads every block of one link in a background thread and fills per-ms series as it goes."""
+    """Fills the series of one link in a background thread: from the run's stored curves, else block by block as it goes."""
 
     def __init__(self, svc: Service, info: TrackInfo, link: int, kind: str, keys, settings=None):
         self.svc, self.info, self.link, self.kind, self.keys = svc, info, link, kind, keys
         self.settings = settings
-        self.step = SNR_STEP_MS if kind == "snr" else 1                # ms between samples
-        self.T = (info.t1 - info.t0) // self.step + 1                  # samples
+        self.step = max(SNR_STEP_MS, info.us / 1000) if kind == "snr" else info.us / 1000      # ms between samples
+        self.T = int((info.t1 - info.t0) / self.step + 1e-9) + 1       # samples
         self.cancel = False
         self.error = None
         self.retry = False
@@ -660,7 +732,9 @@ class SeriesJob:
         if kind == "total":
             self._alloc(["total", "los", "specular", "diffraction", "transmission", "strongest", "count"])
         elif kind == "snr":
-            self._alloc(["snr", "panel"])
+            self._alloc(["snr"])
+        elif kind == "curves":
+            self._alloc(CURVES)
         self.thread = threading.Thread(target=self._guard, daemon=True)
 
     def _alloc(self, names):
@@ -676,6 +750,8 @@ class SeriesJob:
                 self._run_total()
             elif self.kind == "snr":
                 self._run_snr()
+            elif self.kind == "curves":
+                self._run_curves()
             else:
                 self._run_paths()
             self.finished = True
@@ -690,16 +766,30 @@ class SeriesJob:
         for s in range(info.t0, info.t1 + 1, info.block_ms):
             if self.cancel:
                 raise RuntimeError("cancelled")
-            yield s, min(info.block_ms, info.t1 + 1 - s)
+            yield info.step(s), min(info.block_ms * 1000 // info.us, info.steps - info.step(s)), s
 
-    def _run_total(self):
+    def _run_curves(self):
+        for k in CURVES:
+            v = self.svc.stored(self.info, self.link, k)
+            if v is None:
+                raise BadRequest("this run stores no such curves; write them with rtflow tools/track_check.py <run> --series")
+            self.arrays[k][:] = v
+        self.done = self.T
+
+    def _run_total(self, ranking: bool = False):
+        """ranking: also the energy of every path over the window, which only the blocks tell."""
         info = self.info
+        got = {k: self.svc.stored(info, self.link, "power_v" if k == "total" else k) for k in self.names}
+        if not ranking and all(v is not None and len(v) == self.T for v in got.values()):
+            for k, v in got.items():
+                self.arrays[k][:] = v if k == "count" else _db(v)
+            self.done = self.T
+            return
         self.phase = "reading blocks"
         tabs = {n: info.tab(self.bs, n) for n in self.passes}
         for n in self.passes:
             self.energy[n] = np.zeros(len(tabs[n]["cls"]))
-        for s, nt in self._blocks():
-            i0 = s - info.t0
+        for i0, nt, s in self._blocks():
             tot = np.zeros(nt)
             cnt = np.zeros(nt)
             cls = np.zeros((4, nt))
@@ -727,18 +817,25 @@ class SeriesJob:
             self.done = i0 + nt
 
     def _run_snr(self):
-        """The Metrics card's SNR and panel power, exactly (the same engine.compute_link), every `step` ms. It shares the
+        """The Metrics card's SNR, exactly (the same engine.compute_link), every `step` ms. It shares the
         engine with the page, so it fills a sample at a time and yields between samples."""
         info = self.info
+        kept = self.svc.stored_gain(info, info.link[self.link], self.settings)
+        if kept is not None and kept[1] == self.step and len(kept[0]) == self.T:
+            s, sy = engine.merge(engine.DEFAULTS, self.settings or {}), info.system()
+            n = s["noise"]
+            self.arrays["snr"][:] = info.lib.metrics.snr_db(kept[0].astype(float) - 10 * math.log10(32), n["p_tot_dbm"], n["noise_dbm_hz"],
+                                                            n["nf_db"], n["iot_db"], sy["num_prb"] * 12 * sy["scs_hz"])
+            self.done = self.T
+            return
         self.phase = "computing"
         for i in range(self.T):
             if self.cancel:
                 raise RuntimeError("cancelled")
-            t = info.t0 + i * self.step
+            t = info.check_tick(info.t0 + i * self.step)
             out = engine.compute_link(self.svc.store, info.id, self.link, self.settings or {}, want_h=False, tick=t)
             m = out["metrics"]["panel"]
             self.arrays["snr"][i] = float(np.ravel(m["snr_db"])[0])
-            self.arrays["panel"][i] = float(np.ravel(m["panel_power_db"])[0])
             self.done = i + 1
             time.sleep(0.002)                                          # let a page request in between
 
@@ -752,11 +849,8 @@ class SeriesJob:
         keys = self.keys
         if keys is None:
             self.phase = "ranking paths"
-            tj = self.svc.series(info.id, self.link, "total")          # starts the total job if needed; wait for it
-            tjob = self.svc.jobs[(info.uid, self.link, "total", None)]
-            tjob.thread.join()
-            if tjob.error:
-                raise DataError(f"the total-power pass failed: {tjob.error}")
+            tjob = SeriesJob(self.svc, info, self.link, "total", None)
+            tjob._run_total(ranking=True)
             keys = tuple(tjob.top_keys(5))
         tabs = {n: info.tab(self.bs, n) for n in self.passes}
         self.meta = []
@@ -768,8 +862,7 @@ class SeriesJob:
                               "objs": self.svc._objects(info, t["objects"][c])})
         self._alloc([m["key"] for m in self.meta])
         self.phase = "reading blocks"
-        for s, nt in self._blocks():
-            i0 = s - info.t0
+        for i0, nt, s in self._blocks():
             for n in self.passes:
                 want = [(m["key"], m["chain"]) for m in self.meta if m["n"] == n]
                 if not want:

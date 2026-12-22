@@ -27,8 +27,8 @@ from pathlib import Path
 MANIFEST = ".rtviewer"
 MANIFEST_VERSION = 1
 SUPPORTED_FORMATS = {"campus_rt.rt_run/1", "campus_rt.rt_run/2",    # run formats this viewer reads (engine.Run); /2 adds
-                     "campus_rt.rt_run/4"}                          # the transmission pass raw/<bs>_pass3; /4 is a
-                                                                    # tracked world (track.py, /track page)
+                     "campus_rt.rt_run/4", "campus_rt.rt_run/5"}    # the transmission pass raw/<bs>_pass3; /4 and /5
+                                                                    # are tracked worlds (track.py), /5 at any time step
 HERE = Path(__file__).resolve().parent
 VERSION = (HERE / "VERSION").read_text(encoding="utf-8").strip()       # of the code this process runs
 RECENT = Path.home() / ".rtviewer" / "recent.json"

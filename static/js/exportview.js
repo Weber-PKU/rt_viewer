@@ -117,7 +117,7 @@ function build() {
     for (const i of [el.t0, el.t1]) i.addEventListener('change', drawTime);
   }
   $('exBelow').replaceChildren(...(tr ? [
-    h('section', { class: 'card xp-timecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Time'), h('div', { class: 'xp-tools' }, el.t0, mini('to'), el.t1, mini('ms, every'), num('step', 1, 1e5, 48), mini('ms'),
+    h('section', { class: 'card xp-timecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Time'), h('div', { class: 'xp-tools' }, el.t0, mini('to'), el.t1, mini('ms, every'), num('step', T.step_ms || 1, 1e5, 52, T.step_ms || 1), mini('ms'),
       link('Whole run', () => range(T.start_ms, T.stop_ms)), link('1 s from here', () => range(C.getTick(), C.getTick() + 999), 'One second from the time shown above'))), h('div', { class: 'card-body' }, el.chart)),
     h('section', { class: 'card xp-samplecard' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Trial'), el.sampleSub), h('div', { class: 'card-body' }, el.sample))] : []));
 

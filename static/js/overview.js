@@ -24,7 +24,7 @@ const hours = s => s === null || s === undefined ? '—' : (s >= 3600 ? (s / 360
 // ------------------------------------------------------------------------------------------------ what it is, how it was made
 function run(det, linked) {
   const s = det.summary, i = det.info || {}, tr = det.track;
-  return [['Name', s.name], s.note && ['Note', s.note], ['Kind', tr ? 'tracking: a moving world, every path stored each millisecond' : 'static: fixed positions, one snapshot'],
+  return [['Name', s.name], s.note && ['Note', s.note], ['Kind', tr ? `tracking: a moving world, every path stored every ${tr.time.step_ms || 1} ms` : 'static: fixed positions, one snapshot'],
     tr && ['Time', `${fmt((tr.time.stop_ms - tr.time.start_ms) / 1000, 1)} s (${tr.time.start_ms}–${tr.time.stop_ms} ms)${tr.complete ? '' : ', not complete: ticks beyond the last block have no paths'}`],
     ['Links', `${fmtInt(s.links)}: ${s.stations.length} stations (${s.stations.join(', ')}) × ${linked.size} users`],
     tr && ['World', `${(i.world && i.world.spec && i.world.spec.id) || (i.world && i.world.kind) || ''}: ${count(tr, 'pedestrian')} walking, ${count(tr, 'standing')} standing, ${count(tr, 'cyclist')} cyclists, ${count(tr, 'car')} cars; ${tr.ues.length} of them carry a user`],
@@ -46,7 +46,7 @@ function setUp(det) {
     ['Station', `${antennaText(st.panel || sy.panel)}; ${fmt((st.position || [])[2], 0)} m high, ${fmt(st.downtilt_deg, 1)}° down`],
     ['User', antennaText({ num_rows: 1, num_cols: 1, ...sy.ue }) + (tr ? (tr.orientation_policy === 'heading' ? ', turned along its way' : ', one random orientation each') : ', one random orientation each')],
     ['Main paths', pass(i.pass1)], ['Diffuse paths', i.pass2 ? pass(i.pass2) : 'not traced'], i.pass3 && ['Transmission', pass(i.pass3)],
-    tr && ['Tracking', `rays look for new paths every ${i.time.discovery_ms} ms; every known path is solved each ms; diffuse paths are kept as a preview every ${tr.time.preview_ms} ms`]];
+    tr && ['Tracking', `rays look for new paths every ${i.time.discovery_ms} ms; every known path is solved every ${tr.time.step_ms || 1} ms${i.blockage === 'knife_edge' ? ', shaded by the bodies near it' : ''}; diffuse paths are kept as a preview every ${tr.time.preview_ms} ms`]];
 }
 
 // ------------------------------------------------------------------------------------------------ checks and records
@@ -54,7 +54,7 @@ const CHECKS = {              // name in check.json -> [what it asks, the answer
   complete: ['Every file is there', v => v.n_missing ? `${v.n_missing} files missing` : 'none missing'],
   integrity: ['No file changed since the run', v => `${v.blocks_recorded - v.mismatched.length} of ${v.blocks_expected} blocks unchanged`],
   decode: ['Every stored path can be read', v => `${million(v.rows)} path solutions, ${v.n_errors} errors`],
-  continuity: ['Power changes smoothly', v => `${fmtInt(v.steps_over_3db)} of ${fmtInt(v.steps)} steps of 1 ms exceed 3 dB; the largest is ${fmt(v.worst_db, 1)} dB`],
+  continuity: ['Power changes smoothly', v => `${fmtInt(v.steps_over_3db)} of ${fmtInt(v.steps)} steps of ${v.step_ms || 1} ms exceed 3 dB; the largest is ${fmt(v.worst_db, 1)} dB`],
   monitor: ['Paths were found in time', v => `${pct(v.store_gap_alarm_share_of_link_checks)} of the checks found one late (at most 10% allowed)`],
   resolve: ['Stored paths equal a fresh solution', v => differ(v, 45)],
   diffuse: ['Diffuse previews equal a fresh solution', v => v ? differ(v, 45) : 'no diffuse pass'],
@@ -65,7 +65,7 @@ function differ(v, limit) {
   const n = Array.isArray(v.samples) ? v.samples.length : v.samples, e = v.worst_nmse_db;
   return e === null || e === undefined ? 'nothing to compare' : `${n} samples, ${e < -200 ? 'identical' : `differ by ${fmt(e, 0)} dB at most (limit −${limit} dB)`}`;
 }
-const STAGES = { discover_total: 'finding paths', solve_total: 'solving every ms', gapcheck: 'checking', flush_total: 'writing' };
+const STAGES = { discover_total: 'finding paths', solve_total: 'solving them', gapcheck: 'checking', flush_total: 'writing', wait_for_disk: 'waiting for the disk' };
 
 async function records(checks, tech, det, wanted) {
   checks.append(h('div', { class: 'note' }, 'reading the run\'s records…'));

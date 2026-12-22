@@ -24,7 +24,7 @@ The two repositories meet in three places, and each is checked:
 
 | Meeting point | Checked by |
 |---|---|
-| run formats (`campus_rt.rt_run/1`, `/2`, `/4`) | the viewer lists only formats it reads and says why it skips a run |
+| run formats (`campus_rt.rt_run/1`, `/2`, `/4`, `/5`) | the viewer lists only formats it reads and says why it skips a run |
 | the reader `rtlib`, a copy of which travels in every project | the functions the viewer needs are looked up when a project is opened ([PROJECT_FORMAT.md](PROJECT_FORMAT.md#the-rtlib-interface)) |
 | the export tools, used from the installed rtflow | `INTERFACE` in `rtlib/exportspec.py` against `NEEDS` in `export.py` |
 
@@ -45,6 +45,7 @@ The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (
 | `test_engine.py` | the channel equals `rtlib.synth.synthesize` within 3e-6 for other panels, polarisations, orientations, speeds and grids, and equals the stored `H.npy` at the run's settings; a changed station polarisation or orientation leaves the diffuse pass out |
 | `test_cases.py` | single answers: empty selections, links without paths, pruning, slant pairs, the SNR against a singular value decomposition, refused settings, runs with damaged files |
 | `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
+| `test_steps.py` | a run solved every half millisecond, curves stored with a run against its blocks, the stored SNR against the metrics, New simulation |
 | `test_server.py` | status codes, same-origin rules, the access key, manifests, versions and tools that do not fit, checks before an export starts |
 | `test_dsp.py` | the page's beam-domain code against numpy |
 
@@ -54,14 +55,15 @@ The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (
 |---|---|
 | `server.py` | HTTP server (standard library): static files, the API, the same-origin rules |
 | `projects.py` | the `.rtviewer` manifest, the per-project rtlib import and its checks, recent projects |
-| `track.py` | `campus_rt.rt_run/4` runs: world poses, decoded blocks and previews with their caches, a link at a tick as engine paths, power-over-time jobs |
+| `track.py` | tracking runs (`campus_rt.rt_run/4` and `/5`): world poses, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
+| `newrun.py` | New simulation: passes the page's job to rtflow's `tools/job.py`, writes the commands |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
 | `export.py` | exports: plans, trials, jobs; it starts rtflow's `track_export.py` for tracking runs and writes static ones itself |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
 | `static/index.html`, `static/css/app.css` | page layout and style |
 | `static/js/main.js` | page state, requests, panels, channel views, timeline |
 | `static/js/dsp.js` | the computations of the channel views (beam domain, antenna grids), also run by the tests |
-| `static/js/exportview.js`, `static/js/overview.js` | the Export and Overview views |
+| `static/js/exportview.js`, `static/js/overview.js`, `static/js/newrun.js` | the Export, Overview and New simulation views |
 | `static/js/scene3d.js` | the 3D scene (three.js) |
 | `static/js/charts.js`, `static/js/util.js` | canvas charts, palettes and helpers |
 | `static/vendor/` | third-party files, see its README |

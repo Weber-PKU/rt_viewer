@@ -8,6 +8,7 @@ import { heatmap, lines, empty as emptyChart, attachHover } from './charts.js';
 import { antennaGrid, beamDomain, antFreq, binFreq, binRange, isEmpty, nearest, arcLength } from './dsp.js';
 import { SceneView } from './scene3d.js';
 import { initOverview, showOverview } from './overview.js';
+import { initNewRun, showNewRun } from './newrun.js';
 import { initExportView, showExport, hideExport, exportOn, toggleUser, drawWorld } from './exportview.js';
 import * as THREE from 'three';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
@@ -103,9 +104,9 @@ async function init() {
   });
   agentGroup = new THREE.Group(); trackGroup = new THREE.Group();
   scene.scene.add(agentGroup, trackGroup);
-  const openAt = (link, tick) => { setMode('explore'); if (isTrack()) S.tick = clamp(tick, TR().time.start_ms, TR().time.stop_ms); selectLink(link, true); if (isTrack()) { trackReadout(); drawPot(); } };
+  const openAt = (link, tick) => { setMode('explore'); if (isTrack()) S.tick = snap(tick); selectLink(link, true); if (isTrack()) { trackReadout(); drawPot(); } };
   const page = { open: openAt, getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene };
-  initOverview(page); initExportView(page);
+  initOverview(page); initExportView(page); initNewRun(page);
   attachHover($('charts'), $('chartTip')); attachHover($('exBelow'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
   $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
@@ -157,10 +158,10 @@ async function init() {
   document.querySelectorAll('.collapsible').forEach(el => el.onclick = () => { el.classList.toggle('closed'); $(el.dataset.target).hidden = el.classList.contains('closed'); });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeModal();
-    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || S.mode === 'overview' || !S.det.A) return;
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || ['overview', 'new'].includes(S.mode) || !S.det.A) return;
     const links = S.mode === 'explore';                  // Export shows the world's time, not one link; the Overview neither
     if (isTrack()) {                                     // a tracked world: left and right step the world time, up and down the links
-      const big = e.ctrlKey || e.altKey ? 100 : e.shiftKey ? 10 : 1;
+      const big = e.ctrlKey || e.altKey ? 100 : e.shiftKey ? 10 : stepMs();
       if (e.key === 'ArrowRight') { setTick(S.tick + big); e.preventDefault(); }
       if (e.key === 'ArrowLeft') { setTick(S.tick - big); e.preventDefault(); }
       if (links && e.key === 'ArrowDown') { stepLink(1); e.preventDefault(); }
@@ -171,7 +172,7 @@ async function init() {
     }
     if (e.key === ' ' && !['BUTTON', 'SUMMARY'].includes(e.target.tagName) && (links || isTrack())) { togglePlay(); e.preventDefault(); }
   });
-  setupScrub(); setupSplit(); setupSceneResize(); buildCharts(); setRatePills(); setupSteps();
+  setupScrub(); setupSplit(); setupSceneResize(); buildCharts(); setRatePills();
   $('tickIn').onchange = () => setTick(+$('tickIn').value);
   window.addEventListener('resize', debounce(() => { renderCharts(); if (!$('modal').hidden) drawModal(); }, 120));
 
@@ -185,7 +186,7 @@ async function init() {
   fillRunSelects(first);
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
   await loadRun(first, url.get('link') ? +url.get('link') : null, url.get('tick') !== null ? +url.get('tick') : null);
-  setMode(['export', 'overview'].includes(url.get('view')) ? url.get('view') : 'explore');
+  setMode(['export', 'overview', 'new'].includes(url.get('view')) ? url.get('view') : 'explore');
   const cmp = url.get('ref') || url.get('cmp');
   if (cmp && S.runs.some(r => r.id === cmp && !r.track) && !isTrack()) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);
@@ -206,9 +207,9 @@ function checkVersion(v) {
 // Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Overview: what the run is.
 function setMode(m) {
   const was = S.mode; S.mode = m;
-  pills($('pageMode'), [['explore', 'Explore'], ['export', 'Export'], ['overview', 'Overview']], m, setMode);
+  pills($('pageMode'), [['explore', 'Explore'], ['export', 'Export'], ['overview', 'Overview'], ['new', 'New simulation']], m, setMode);
   document.body.dataset.view = m;
-  $('app').hidden = m === 'overview'; $('ovPage').hidden = m !== 'overview';
+  $('app').hidden = m === 'overview' || m === 'new'; $('ovPage').hidden = m !== 'overview'; $('nrPage').hidden = m !== 'new';
   if (S.playing && m !== was) togglePlay();
   if (was === 'export' && m !== 'export') {
     hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
@@ -225,6 +226,7 @@ function setMode(m) {
     showExport().then(() => { if (isTrack()) fetchWorld(S.tick); else drawWorld(); });
   }
   if (m === 'overview') showOverview($('ovPage'));
+  if (m === 'new') showNewRun($('nrPage'));
   updateUrl();
 }
 function frameRun() {
@@ -418,7 +420,7 @@ async function loadRun(id, keepLink, tick = null) {
   if (S.fillProjects) S.fillProjects();
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
   S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map(); S.walk = null;
-  if (d.track) { if (S.ref && S.ref.run !== id) clearRef(); S.tick = clamp(tick ?? d.track.time.start_ms, d.track.time.start_ms, d.track.time.stop_ms); }
+  if (d.track) { if (S.ref && S.ref.run !== id) clearRef(); S.tick = snap(tick ?? d.track.time.start_ms); }
   setTrackMode(!!d.track);
   if (d.track) trackReadout();
   renderRunCard(d);
@@ -455,7 +457,7 @@ function applyCompare() {
 function renderRunCard(d) {
   const sy = d.system || {}, T = d.track && d.track.time, st = d.stations[0] || {}, users = new Set(d.links.map(l => T ? l.ue : l.point ?? l.id)).size;
   const rows = [
-    T && ['Time', `${fmt((T.stop_ms - T.start_ms) / 1000, 1)} s, every ms`],
+    T && ['Time', `${fmt((T.stop_ms - T.start_ms) / 1000, 1)} s, every ${stepMs() === 1 ? '' : stepMs() + ' '}ms`],
     ['Links', `${fmtInt(d.links.length)}: ${d.stations.length} stations × ${users} users`],
     ['Station', antennaText(st.panel || sy.panel)], ['User', antennaText({ num_rows: 1, num_cols: 1, ...sy.ue })],
     ['Carrier', `${hz(d.summary.frequency_hz)}, ${hz(sy.num_prb * 12 * sy.scs_hz)} wide`],
@@ -1055,7 +1057,10 @@ function renderLegend() {
 }
 
 // ------------------------------------------------------------------------------------------- timeline
-function frameCount() { if (isTrack()) { const T = TR().time; return T.stop_ms - T.start_ms + 1; } return S.walk ? S.walk.links.length : S.resp.A ? S.resp.A.resolved.times_s.length : 1; }
+// Time in a tracked world is ms, whole or not: solutions are step_ms apart, and every time shown is one of theirs.
+const stepMs = () => (TR().time.step_ms || 1);
+const snap = t => { const T = TR().time, s = stepMs(), k = Math.round((clamp(t, T.start_ms, T.stop_ms) - T.start_ms) / s); return Math.round((T.start_ms + k * s) * 1000) / 1000; };
+function frameCount() { if (isTrack()) { const T = TR().time; return Math.round((T.stop_ms - T.start_ms) / stepMs()) + 1; } return S.walk ? S.walk.links.length : S.resp.A ? S.resp.A.resolved.times_s.length : 1; }
 const walkDist = i => S.walk.cum[Math.max(0, Math.min(S.walk.cum.length - 1, i))];
 
 function setRatePills() {
@@ -1085,7 +1090,7 @@ function renderTrackTimeline() {
   if (!A) { trackReadout(); return; }                        // no link computed yet (the page opened on another view)
   const d = A.track.preview_distance_ms;
   $('tlNote').textContent = `rays: ${A.track.preview_tick} ms`;
-  $('tlNote').title = `The 3D rays come from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}): per-ms paths store no interaction points, so their geometry is drawn from the nearest 100 ms preview. Power, metrics and channel are exact at this tick. Ticks on the scrubber mark the previews.`;
+  $('tlNote').title = `The 3D rays come from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}): per-ms paths store no interaction points, so their geometry is drawn from the nearest preview. Power, metrics and channel are exact at this tick. Ticks on the scrubber mark the previews.`;
   trackReadout();
 }
 function trackReadout() {
@@ -1095,15 +1100,14 @@ function trackReadout() {
   const A = S.resp.A;
   $('tlDist').textContent = A && A.track && A.track.tick === S.tick ? `UE ${fmt(A.resolved.speed_mps, 2)} m/s · link ${A.link.id}` : '';
   $('tlWarn').hidden = true;
-  $('tickIn').value = S.tick;
-  S.frame = S.tick - T.start_ms;
+  $('tickIn').step = stepMs(); $('tickIn').value = S.tick;
+  S.frame = Math.round((S.tick - T.start_ms) / stepMs());
 }
 // Move the world to a tick: the agents at once, the link's paths and metrics when the server answers.
 function setTick(t) {
   if (!isTrack()) return;
-  const T = TR().time;
-  t = Math.round(+t); if (!isFinite(t)) return;
-  t = clamp(t, T.start_ms, T.stop_ms);
+  if (!isFinite(+t)) return;
+  t = snap(+t);
   if (t === S.tick && S.resp.A && S.resp.A.track && S.resp.A.track.tick === t) return;
   if (S.mode === 'export') { S.tick = t; trackReadout(); fetchWorld(t); updateUrl(); return; }
   S.tick = t; trackReadout(); if (!S.playing) fetchWorld(t); drawPot(); updateUrl(); refreshTick();   // playing: the response brings the world
@@ -1130,8 +1134,9 @@ async function fetchWorld(t) {                               // cheap: poses onl
   if (worldNext !== null) { worldNext = null; fetchWorld(S.tick); }
 }
 function setupSteps() {
-  const box = $('steps');
-  for (const k of [-100, -10, -1, 1, 10, 100]) {
+  const box = $('steps'), s = isTrack() ? stepMs() : 1, up = [...(s < 1 ? [s] : []), ...[1, 10, 100].filter(k => k >= s)];
+  box.innerHTML = '';
+  for (const k of [...up.map(k => -k).reverse(), ...up]) {
     const b = h('button', { title: `${k > 0 ? '+' : '−'}${Math.abs(k)} ms` }, (k > 0 ? '+' : '−') + Math.abs(k));
     b.onclick = () => setTick(S.tick + k);
     box.append(b);
@@ -1194,7 +1199,7 @@ function walkReadout() {
 const goWalkStep = debounce(i => selectLink(S.walk.links[i], false, true), 120);
 
 function setFrame(i, redraw = true) {
-  if (isTrack()) { if (redraw) setTick(TR().time.start_ms + i); return; }
+  if (isTrack()) { if (redraw) setTick(TR().time.start_ms + i * stepMs()); return; }
   if (S.walk) {
     S.frame = Math.max(0, Math.min(S.walk.links.length - 1, i));
     walkReadout();
@@ -1236,7 +1241,7 @@ function togglePlay() {
     const due = now - shown >= 1000 / (S.fps || 5);          // at most S.fps frames per second (default 5)
     if (isTrack()) {                                        // the next tick once the last response has arrived
       acc += (now - last) / 1000 * S.trackRate; last = now;
-      if (!(S.mode === 'export' ? worldBusy : S.pending) && due && acc >= 1) { shown = now; const T = TR().time, adv = Math.floor(acc); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
+      if (!(S.mode === 'export' ? worldBusy : S.pending) && due && acc >= stepMs()) { shown = now; const T = TR().time, adv = Math.floor(acc / stepMs()) * stepMs(); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
       else if (S.pending) acc = Math.min(acc, Math.max(50, S.trackRate / (S.fps || 5)));
       playT = requestAnimationFrame(tick); return;
     }
@@ -1292,7 +1297,7 @@ const CHARTS = [
   { id: 'pdp', title: 'Power delay profile' },
   { id: 'ang', title: 'Angular spectrum', ctl: () => { const s = selectEl([['aod_az', 'AoD'], ['aoa_az', 'AoA'], ['aod_el', 'EoD'], ['aoa_el', 'EoA']], S.view.angle, v => { S.view.angle = v; renderCharts(); drawModal(); }); s.title = 'AoD, AoA: azimuth of departure, of arrival. EoD, EoA: elevation of departure, of arrival'; return s; } },
   { id: 'dop', title: 'Doppler spectrum' },
-  { id: 'pot', title: 'Power over time', track: true, ctl: () => pillsEl([['cls', 'By class'], ['paths', 'Strongest paths'], ['snr', 'SNR']], S.view.pot, v => { S.view.pot = v; drawPot(); drawModal(); }) },
+  { id: 'pot', title: 'Over time', track: true, ctl: () => { const s = selectEl([['cls', 'power by class'], ['paths', 'power of the strongest paths'], ['snr', 'SNR'], ...Object.entries(CURVES).map(([k, c]) => [k, c.name])], S.view.pot, v => { S.view.pot = v; document.querySelectorAll('select.over-time').forEach(x => { x.value = v; }); drawPot(); drawModal(); }); s.classList.add('over-time'); s.title = 'What to show over the window'; return s; } },
   { id: 'ser', title: 'Over frames', ctl: () => { const s = selectEl([['panel_power_db', 'power'], ['snr_db', 'SNR'], ['et2_loss_db', 'eType II'], ['spatial_pr', 'PR']], S.view.series, v => { S.view.series = v; renderCharts(); drawModal(); }); s.title = 'panel power, SNR, eType II loss or participation ratio'; return s; } },
 ];
 const chartEls = {};
@@ -1510,7 +1515,7 @@ const renderFrameViews = () => { for (const id of ['ant', 'beam', 'af', 'tf', 's
 // motion and frames go, a reference is the same run at the same tick, and the scene holds the agents and the UE tracks.
 function setTrackMode(on) {
   document.body.classList.toggle('tracked', on);
-  $('steps').hidden = !on; $('tickBox').hidden = !on;
+  $('steps').hidden = !on; $('tickBox').hidden = !on; if (on) setupSteps();
   for (const c of CHARTS) chartEls[c.id].card.hidden = c.track ? !on : (on && ['tf', 'ser'].includes(c.id));
   S._rateMode = null;
   if (!on) $('tlNote').textContent = '';
@@ -1579,15 +1584,24 @@ function applyWorld(w) {
   scene.render();
 }
 
-// ------------------------------------------------------------------------------------------- tracked worlds: power over time
+// ------------------------------------------------------------------------------------------- tracked worlds: curves over time
+// Curves stored with the run (rtflow rtlib/curves.py): [array, colour, name, factor].
+const CURVES = {
+  delay: { name: 'delay spread', unit: 'ns', note: 'RMS delay spread', lines: [['delay_ns', '#191919', 'delay spread']] },
+  angle: { name: 'angular spread', unit: 'deg', note: 'circular angular spreads (3GPP TR 38.901)', lines: [['asd_deg', '#e4572e', 'azimuth, station'], ['asa_deg', '#6a4ce2', 'azimuth, user'], ['zsd_deg', '#c9a227', 'zenith, station'], ['zsa_deg', '#17a398', 'zenith, user']] },
+  k: { name: 'K factor', unit: 'dB', signed: true, note: 'line of sight over all other paths; empty without line of sight', lines: [['k_db', '#191919', 'K factor']] },
+  doppler: { name: 'largest Doppler', unit: 'Hz', note: 'largest Doppler shift among the paths within 20 dB of the strongest', lines: [['doppler_hz', '#191919', 'Doppler']] },
+  switched: { name: 'power switched', unit: '%', note: 'share of the power that appeared or vanished since the solution before', lines: [['switched', '#e4572e', 'switched', 100]] },
+};
+const sample = a => { const n = Math.ceil(a.length / 20000); return n <= 1 ? a : a.filter((_, i) => i % n === 0); };      // (Math.max takes no huge lists)
 const POT_ML = 42, POT_MR = 10;
 const PATH_COLORS = ['#e4572e', '#17a398', '#7768ae', '#c9a227', '#3b7ddd'];
 const potKey = (kind, keys) => `${S.runA}|${S.linkId}|${kind}|${keys ? JSON.stringify(keys) : ''}`;
 function ensureSeries(kind, keys, settings = null) {
   const key = potKey(kind, keys);
   if (S.series.has(key)) return S.series.get(key);
-  const T = TR().time, n = T.stop_ms - T.start_ms + 1;
-  const st = { key, kind, keys, settings, n, step: 1, t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
+  const T = TR().time, n = frameCount();
+  const st = { key, kind, keys, settings, n, step: stepMs(), t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
   S.series.set(key, st);
   pollSeries(st);
   return st;
@@ -1615,8 +1629,8 @@ function drawPotChart(plot, sub) {
   const T = TR().time, [cv] = canvasesFor(plot, 1);
   const tot = ensureSeries('total', null);
   if (!tot.names.length) { sub.textContent = ''; return emptyChart(cv, tot.error ? tot.error : 'reading the blocks of this link …'); }
-  const x0 = tot.t0 - 0.5, ser = [];
-  const add = (st, nm, o) => ser.push({ y: st.arrays[nm], x0, dx: 1, ...o });
+  const x0 = tot.t0 - tot.step / 2, ser = [];
+  const add = (st, nm, o) => ser.push({ y: st.arrays[nm], x0, dx: st.step, ...o });
   let note = '';
   if (S.view.pot === 'snr') {                                  // the Metrics card's SNR, exact, every 10 ms, with the current Parameters
     const set = forLink(S.settings, S.det.A, S.linkId);
@@ -1625,8 +1639,16 @@ function drawPotChart(plot, sub) {
     if (!sn.names.length) { sub.textContent = ''; return emptyChart(cv, sn.error ? sn.error : 'computing the SNR …'); }
     sub.textContent = (sn.status === 'running' ? `computing ${Math.round(sn.done / sn.n * 100)}% · ` : '') + (sn.error ? sn.error + ' · ' : '')
       + `link ${S.linkId} · SNR of the Metrics card (panel, current Parameters), every ${sn.step} ms · click to move the time`;
-    return lines(cv, [{ y: sn.arrays.snr, x0: sn.t0, dx: sn.step, color: '#191919', width: 2, name: 'SNR' }],
+    return lines(cv, [{ y: sn.arrays.snr, x0: sn.t0 - sn.step / 2, dx: sn.step, color: '#191919', width: 2, name: 'SNR' }],
       { x: [T.start_ms, T.stop_ms], vlines: vl, pad: 4, xlabel: 'tick (ms)', ylabel: 'SNR (dB)', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
+  }
+  if (CURVES[S.view.pot]) {                                     // stored with the run
+    const c = CURVES[S.view.pot], cu = ensureSeries('curves', null), what = `link ${S.linkId} · ${c.note}`;
+    if (!cu.names.length || cu.error) { sub.textContent = ''; return emptyChart(cv, cu.error || 'reading …'); }
+    c.lines.forEach(([nm, color, name, k]) => add(cu, nm, { y: k ? cu.arrays[nm].map(v => v * k) : cu.arrays[nm], color, width: 1.6, name }));
+    const all = ser.flatMap(s => [...s.y]).filter(isFinite), lo = Math.min(0, ...[Math.min(...sample(all))]), hi = Math.max(...sample(all));
+    sub.replaceChildren(what, ...(c.lines.length > 1 ? c.lines.flatMap(([, color, name]) => [' · ', h('span', { style: { color, fontWeight: 600 } }, name)]) : []), ' · click to move the time');
+    return lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: [{ x: S.tick, color: '#6a4ce2', dash: [] }], ylim: all.length ? [c.signed ? lo - 2 : 0, hi * 1.08 + 1e-6] : [0, 1], xlabel: 'time (ms)', ylabel: c.unit, xname: 't', xunit: 'ms', xdigits: stepMs() < 1 ? 3 : 0, ml: POT_ML });
   }
   if (S.view.pot === 'cls') {
     ['los', 'specular', 'diffraction', 'transmission'].forEach(c => add(tot, c, { color: { los: CLASS_COLOR.los, specular: CLASS_COLOR.specular, diffraction: CLASS_COLOR.diffraction, transmission: '#9a55c9' }[c], width: 1.2, name: c === 'transmission' ? 'Transmission' : CLASS_NAME[c] }));
@@ -1643,7 +1665,7 @@ function drawPotChart(plot, sub) {
   const vl = [{ x: S.tick, color: '#6a4ce2', dash: [] }];
   const pt = S.resp.A && S.resp.A.track && S.resp.A.track.preview_tick;
   if (pt != null) vl.push({ x: pt, color: '#b9b9b9', dash: [2, 3] });
-  sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · path gain per ms, without diffuse · click to move the time${note}`;
+  sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · path gain, without diffuse · click to move the time${note}`;
   lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: vl, range: 70, pad: 4, floorGaps: true, xlabel: 'tick (ms)', ylabel: 'dB', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
 }
 function plotClick(plot) {

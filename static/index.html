@@ -119,7 +119,7 @@
 
     <div id="timeline" class="card">
       <button class="btn-play" id="play" title="Play (space)"><svg viewBox="0 0 16 16" id="playIcon"><path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/></svg></button>
-      <div class="tk-steps" id="steps" hidden title="Step the world time; the arrow keys step 1 ms (Shift 10 ms, Ctrl 100 ms)"></div>
+      <div class="tk-steps" id="steps" hidden title="Step the world time; the arrow keys step one solution (Shift 10 ms, Ctrl 100 ms)"></div>
       <div class="tl-rate">
         <div id="rate" title="Playback speed: world time per second of real time"></div>
         <div id="fps" title="Frames drawn per second while playing; each frame advances the time by speed / fps"></div>
@@ -153,6 +153,7 @@
   </aside>
 </main>
 <main id="ovPage" hidden></main>
+<main id="nrPage" hidden></main>
 
 <div id="modal" hidden><div class="modal-card card"><div class="card-head"><span class="label" id="modalTitle"></span><div class="ctl" id="modalCtl"></div><button class="btn-round sm" id="modalClose" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg></button></div><div class="sub-title" id="modalSub"></div><div id="modalBody"><div id="modalPlot" class="plot"></div></div></div></div>
 <div class="tip" id="chartTip" hidden></div>

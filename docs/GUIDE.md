@@ -1,10 +1,10 @@
 # User guide
 
-What each part of the page does and what each number means. The page has three views: [Explore](#explore) for one link, [Export](#export) for writing files and [Overview](#overview) for what the run is. Most controls explain themselves when the pointer rests on them.
+What each part of the page does and what each number means. The page has four views: [Explore](#explore) for one link, [Export](#export) for writing files, [Overview](#overview) for what the run is, and [New simulation](#new-simulation) for preparing the next one. Most controls explain themselves when the pointer rests on them.
 
 ## Two kinds of run
 
-A **tracking** run is a stretch of a moving world. Every path is stored at every millisecond, so the timeline is the time of the world.
+A **tracking** run is a stretch of a moving world. Every path is stored at a fixed step, usually every millisecond, so the timeline is the time of the world.
 
 A **static** run is one snapshot of users at fixed positions. Its timeline shows what the Doppler shift of each path would do for a speed and heading you set. That holds over about 0.25 m, after which the timeline turns orange.
 
@@ -16,7 +16,7 @@ The **Links** card lists every station–user pair. Click one, or step through t
 
 | Key | Tracking run | Static run |
 |---|---|---|
-| ← → | 1 ms back or forward (Shift 10 ms, Ctrl 100 ms) | previous or next link |
+| ← → | one step back or forward (Shift 10 ms, Ctrl 100 ms) | previous or next link |
 | ↑ ↓ | previous or next link | |
 | Space | play or pause | play or pause |
 
@@ -51,7 +51,7 @@ With two polarisations at either end, panel power, eType II loss and the antenna
 
 ### Diffuse paths and rays in a tracking run
 
-Diffuse paths are too many to store every millisecond. A run keeps the strongest ones every 100 ms, and the page shows those nearest in time, for example as "5,000 (preview, 57%)": they hold 57% of the diffuse power. The interaction points that rays are drawn from are stored every 100 ms too. Power, delay and phase of the main paths are exact at every millisecond.
+Diffuse paths are too many to store at every step. A run keeps the strongest ones every 100 ms, and the page shows those nearest in time, for example as "5,000 (preview, 57%)": they hold 57% of the diffuse power. The interaction points that rays are drawn from are stored every 100 ms too. Power, delay and phase of the main paths are exact at every step.
 
 ### Charts
 
@@ -61,8 +61,10 @@ Diffuse paths are too many to store every millisecond. A run keeps the strongest
 | Beam domain | The same channel seen as beams (2D Fourier transform of the panel). Paths going down appear below the centre |
 | Antenna × frequency, Time × frequency | Magnitude over the band |
 | Power delay profile, Angular spectrum, Doppler spectrum | Where the power lies, by mechanism |
-| Power over time | Tracking runs: path gain by mechanism, the strongest single paths, or the SNR. Click to move the time |
+| Over time | Tracking runs, over the whole window: path gain by mechanism, the strongest single paths, the SNR, delay and angular spread, K factor, largest Doppler shift, and the share of power that appeared or vanished since the step before. Click to move the time |
 | Over frames | Static runs: power, SNR, eType II loss or participation ratio over the frames |
+
+Most of *Over time* is stored with the run and appears at once. The strongest single paths are read from the run, and the SNR is computed when the antennas or the choice of paths differ from the run's. A run checked before 2026-12-22 stores only its power; rtflow's `tools/track_check.py <run> --series` adds the rest.
 
 *Save view*, at the top right, saves the scene and the charts as images, or the numbers as JSON or CSV.
 
@@ -72,7 +74,7 @@ The view starts with the link you were looking at and one second from the presen
 
 1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time.
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [EXPORT_FORMAT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/EXPORT_FORMAT.md).
-3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every millisecond, which needs a GPU and sionna-rt weber.3.
+3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and sionna-rt weber.3.
 4. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
 
 The page runs a small piece first and shows the time and size of the whole. For *full*, which takes the GPU for about a minute, it waits for *Try now*.
@@ -85,6 +87,23 @@ The page runs a small piece first and shows the time and size of the whole. For 
 
 *Checks* are the results of the acceptance check that ran after the simulation. *Show it* opens the moment with the largest power step in Explore. Versions, file locations and the raw records are folded away under *Records and versions*.
 
+## New simulation
+
+Prepares a simulation; it does not start one. Choose the kind, the world and its users, or the users of a static run. The page starts from the production settings and shows at once how long the simulation takes on one GPU, how much disk it needs, what is wrong and what is risky.
+
+**Time steps** of a tracking run are two different things:
+
+- **Find paths**: how often rays are sent out to discover paths that are not known yet. 5–10 ms is recommended. Above 20 ms, paths that are strong for a moment are missed or found late, and the page says so.
+- **CSI step**: how often every known path is computed for the positions of that moment. This is the time step of the channel, and the channel is exact at every step. Take the finest step you will need, for example the slot length. An export can use a coarser one, not a finer one.
+
+The evidence is in [LESSONS.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/LESSONS.md) 58, 65, 69 and 70.
+
+**Send rays** *again when needed* repeats a launch while it still finds a noticeable share of some link's power for the first time. It roughly halves what is missed.
+
+**Moving bodies** either cut a path the moment they touch it, or shade it gradually (3GPP TR 38.901, blockage model B).
+
+*Save the job* writes the job file into the site folder and shows the commands that copy it to a server, start it, follow it and bring the finished project back. Simulations under way in the opened folders are listed with their progress. The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`.
+
 ## Opening projects
 
 `--projects-root <folder>` opens every project in a folder. Reload the page to see projects that arrived later. The + next to *Project* opens or closes single ones. Without options the viewer opens the projects of the last session.
@@ -95,6 +114,7 @@ The page runs a small piece first and shows the time and size of the whole. For 
 | `--port`, `--open` | another port, open the browser |
 | `--cache-gb` | memory for loaded stations, 6 by default |
 | `RTV_RTFLOW` | the `rtflow` folder of sionna-rt-weber when it is not next to the viewer |
+| `RTV_SITE` | the site folder for New simulation, when it is not next to the viewer |
 | `RTV_WEBER3_PYTHON` | the Python with sionna-rt weber.3, for the full diffuse pass |
 
 A page address keeps the run, link, time and view, so it can be sent to a colleague or saved.

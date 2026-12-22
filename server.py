@@ -315,6 +315,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/exports":                         # the exports of a run's project, running ones included
             import export
             return self._json({"exports": export.listing(self.store, self._need(q, "run"))})
+        if u.path == "/api/new/options":                     # New simulation: what the site offers
+            import newrun
+            return self._json(newrun.options(self.store))
         if u.path == "/api/run/overview":                    # power of every link over the window (tracked runs)
             return self._json(run_overview(self.store.run(self._need(q, "id"))))
         if u.path == "/api/run/health":                      # tracked runs: monitor summary, time per stage, sizes
@@ -349,6 +352,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(track.service(self.store).series(self._need(b, "run"), self._need(b, "link"),
                                                                b.get("kind") or "total", b.get("keys"), int(b.get("from") or 0),
                                                                b.get("settings")))
+        if u.path in ("/api/new/describe", "/api/new/save"):  # New simulation: check a job; write its file into the site
+            import newrun
+            if u.path.endswith("/describe"):
+                return self._json(newrun.describe(self._need(b, "job")))
+            if not (is_loopback(self.bind_host) or self.key):
+                raise HttpError(403, "saving a job is off for a server that others reach without a key (start it with --key-file)")
+            return self._json(newrun.save(self.store, self._need(b, "job"), b.get("server") or {}))
         if u.path in ("/api/projects/open", "/api/projects/close") and not self._may_open():
             raise HttpError(403, "opening and closing projects is off for a server reachable from other hosts "
                                  "(start it with --allow-remote-projects)")

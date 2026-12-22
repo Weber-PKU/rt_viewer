@@ -11,13 +11,16 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open |
 | `POST /api/projects/close` | body `{key}` |
 | `GET /api/run?id=<run>[&bs=<station>]` | `summary`, `info` (run.json), `meta` (meta.json without the job and materials), `project`, `library` (rtlib path, version, commit, environment), `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top and pack per pass), `siblings` (runs of the same group), `walks`, `walk_H` (the stored channel of the walk steps and the run's RBG frequencies), `system`, `defaults`, `notes`. Starts loading the run's stations in the background, `bs` first. For a tracked run the same fields, with the links at the start of the window, and `track` (time, agents, UEs, UE tracks, passes). |
-| `POST /api/track/world` | body `{run, tick}`: the agents and the UEs present at the tick of a tracked run, with their poses |
-| `POST /api/track/series` | body `{run, link, kind, keys, from}`: the state of the power-over-time job of a link (`total` or `paths`) and its samples from index `from` as base64 float32; poll until `status` is `done` |
+| `POST /api/track/world` | body `{run, tick}` (ms, whole or not): the agents and the UEs present at that time of a tracked run, with their poses |
+| `POST /api/track/series` | body `{run, link, kind, keys, from}`: the state of the curves of a link over time (`total`, `paths`, `snr` or `curves`; what the run stores is ready at once) and its samples from index `from` as base64 float32; poll until `status` is `done` |
 | `GET /api/track/mesh?run=<run>&part=<name>` | a PLY of `scene/agents/` |
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
 | `POST /api/link` | body `{run, link, settings, want_h}` (and `tick` for a tracked run), see below |
 | `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
 | `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the export tools it uses (path, commit, interface) with `problem` when they do not fit |
+| `GET /api/new/options` | New simulation: worlds, users and stations of the site, production settings, recommended intervals, simulations under way |
+| `POST /api/new/describe` | body `{job}`: `problems`, `advice` and `estimate` of a job file, from rtflow's `tools/job.py` |
+| `POST /api/new/save` | body `{job, server: {alias, projects, gpu}}`: writes the job file into the site and returns its `path` and the `commands` that run it |
 | `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run; `basis` is `v` (as the page's path gain) or `vv` (runs checked before 2026-12-22) |
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
 | `GET /api/status` | loaded stations, stations being loaded, cache use and budget |

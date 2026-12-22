@@ -50,7 +50,7 @@ HERE = Path(__file__).resolve().parent
 FOLDERS = ("sionna_rt_weber", "sionna-rt-weber")              # next to this folder: our name, and the name `git clone` gives
 RTFLOW = Path(os.environ["RTV_RTFLOW"]) if os.environ.get("RTV_RTFLOW") else next(
     (p for f in FOLDERS if (p := HERE.parent / f / "rtflow").is_dir()), HERE.parent / FOLDERS[0] / "rtflow")
-NEEDS = 2                                                     # rtlib/exportspec.py INTERFACE this viewer was written for
+NEEDS = 3                                                     # rtlib/exportspec.py INTERFACE this viewer was written for
 BUSY = 3                                                      # exit code of the tool: another process writes the folder
 WEBER3_PY = Path(os.environ.get("RTV_WEBER3_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
                                 ("Scripts/python.exe" if os.name == "nt" else "bin/python")))

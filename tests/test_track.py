@@ -235,7 +235,7 @@ def test_time_from_a_trial_then_from_experience(svc):
         time.sleep(0.1)
     assert p["known"] == "test" and p["seconds"] > 0 and len(p["sample"]["db"]) == 14 and len(p["sample"]["db"][0]) == 32
     wide = export.plan(svc.store, {**spec, "t1_ms": 199})             # another range: the same speed, no new trial
-    assert wide["known"] == "test" and wide["bytes_paths"] == 2 * p["bytes_paths"]
+    assert wide["known"] == "test" and wide["bytes_paths"] == pytest.approx(2 * p["bytes_paths"], abs=1)
     other = export.plan(svc.store, {**spec, "settings": {"bs": {"polarization": "cross"}}})
     assert other["known"] == "earlier" and other["experience"] == 1
 

@@ -345,6 +345,15 @@ def test_a_still_scene_has_an_empty_world(offered):
 
 
 @needs_node
+def test_a_world_with_users_inside_or_in_cars_lets_waves_in(offered):
+    given = {**offered, "worlds": [{**offered["worlds"][0], "id": k, "inside": i, "in_cars": c} for k, i, c in (("street", [], []), ("house", [2], []), ("car", [], [3]))]}
+    jobs = run_js("draft.js", """const jobs = {}; for (const w of ['street', 'house', 'car']) jobs[w] = new M.Draft(given, 'tracked', {name: w, world: w}).job();
+        const d = new M.Draft(given, 'tracked', {name: 'x', world: 'street'}); d.setWorld('house'); jobs.changed = d.job(); return jobs""", given)
+    assert [k for k, j in jobs.items() if j.get("buildings")] == ["house", "changed"] and [k for k, j in jobs.items() if j.get("pass3")] == ["car"]
+    assert "vehicle_film_glass" in jobs["car"]["pass3"]["transmit_entries"]
+
+
+@needs_node
 def test_a_still_scene_takes_a_file_or_placed_users(offered):
     out = run_js("draft.js", """
         const d = new M.Draft(given, 'static', {name: 's'}), jobs = {file: d.job()};

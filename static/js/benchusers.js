@@ -144,7 +144,7 @@ async function makeWorld(d, name) {
 }
 // Waves reach a user in a car through its windows: transmission is switched on, with every pane there is.
 function letIntoCars(d) {
-  if (!d.has('refraction')) d.turn('refraction', true); else setAt(d.settings, 'pass3.transmit_entries', [...d.fields.get('pass3.transmit_entries').choices]);
+  d.openCars();
   glassOn = true;
 }
 

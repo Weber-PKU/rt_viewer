@@ -40,6 +40,8 @@ export class Draft {
     this.settings.world.id = id;
     this.users = new Set(this.world.users);
     this.window = [0, Math.min(this.world.duration_ms || 1000, 1000)];
+    if ((this.world.inside || []).length) this.openBuildings(true);         // who is inside or in a car gets no paths unless waves are let in
+    if ((this.world.in_cars || []).length) this.openCars();
   }
   get window() { return [this.settings.window.start_ms, this.settings.window.stop_ms]; }
   // The stretch nearest to the one asked for that the launches fit: a preview is made at its start, and it holds whole launches.
@@ -94,6 +96,8 @@ export class Draft {
   get open() { return !!this.settings.buildings; }                          // whether waves enter the buildings
   // A user inside needs the buildings open.
   openBuildings(on) { if (!on) delete this.settings.buildings; else this.settings.buildings ??= { high_loss_share: this.recommended('buildings.high_loss_share') }; }
+  // A user in a car needs transmission, through every pane there is.
+  openCars() { if (!this.has('refraction')) this.turn('refraction', true); else setAt(this.settings, 'pass3.transmit_entries', [...this.fields.get('pass3.transmit_entries').choices]); }
   // The buildings of the site as this job has them; walls, the kind of each, is the engine's last answer (told.buildings).
   buildings(told) {
     const kinds = new Map(((told && told.buildings) || []).map(b => [b.name, b.walls])), storey_m = this.open ? this.value('buildings.storey_m') : null;

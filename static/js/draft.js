@@ -69,7 +69,10 @@ export class Draft {
   flag(pass, way, on) {
     const put = name => { this.settings[pass][name] = on && this.recommended(`${pass}.${name}`); };
     put(way);
-    if (pass === 'pass2' && way === 'specular_reflection') put('specular_suffixes');       // they go on over mirrors
+    if (pass !== 'pass2' || way !== 'specular_reflection') return;
+    put('specular_suffixes');                                                              // they go on over mirrors
+    // A wall that cannot reflect scatters every ray, so the same rays find over ten times as many paths: take the fewest that are not risky.
+    this.settings.pass2.samples_per_src = on ? this.recommended('pass2.samples_per_src') : this.fields.get('pass2.samples_per_src').risky_below;
   }
   recommended(path) { return clone(getAt(this.options[this.kind], path) ?? this.fields.get(path)?.default ?? null); }
   // All settings of a pass; one that new jobs do not make has them in the table only, and takes every pane there is.

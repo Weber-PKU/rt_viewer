@@ -372,6 +372,8 @@ def test_what_is_switched_off_is_nowhere_in_the_run(offered, kind):
     for flag in ways[:3]:
         assert not any(p[flag] for p in passes(jobs[f"no_{flag}"])) and len(passes(jobs[f"no_{flag}"])) == 3
     assert not any(p["specular_reflection"] or p.get("specular_suffixes") for name in ("no_specular_reflection", "later", "only_diffuse_reflection") for p in passes(jobs[name]))
+    rays = {name: j["pass2"]["samples_per_src"] for name, j in jobs.items() if j.get("pass2")}
+    assert {rays[n] for n in ("no_specular_reflection", "later", "only_diffuse_reflection")} == {1_000_000} and rays["plain"] == rays["again"] == rays["no_los"] == 4_000_000
     assert "pass2" not in jobs["no_diffuse_reflection"] and "pass3" not in jobs["no_refraction"] and "pass1" not in jobs["only_diffuse_reflection"]
     assert jobs["no_los"]["pass3"]["transmit_entries"] == ["glass_shelter", "vehicle_glass"] and jobs["no_los"]["pass1"]["diffraction"]
     assert {k: v for k, v in jobs["again"].items() if k != "name"} == {k: v for k, v in jobs["plain"].items() if k != "name"}
@@ -405,11 +407,12 @@ def test_a_step_can_be_set_back_alone(offered):
         const fresh = new M.Draft(given.options, 'tracked', {}), d = new M.Draft(given.options, 'tracked', {name: 'mine', note: 'n'}), state = () => Object.keys(given.plan).filter(s => d.differs(s, given.plan[s], fresh)), seen = [state()];
         d.station('B').position = [60, 1, 10]; d.addStation([1, 2, 3]); seen.push(state()); d.users.delete(3); d.window = [500, 900]; seen.push(state());
         d.turn('diffuse_reflection', false); d.turn('refraction', true); d.settings.foliage = {model: 'crowns', season: 'leaf'}; d.settings.system.panel = {polarization: 'V'}; seen.push(state());
-        d.settings.discovery_ms = 5; d.settings.scene.clutter = false; seen.push(state()); const all = state(); for (const s of ['ways', 'stations', 'cost', 'users', 'scene']) { d.setBack(s, given.plan[s], fresh); seen.push(state()); }
-        const a = d.job(), b = new M.Draft(given.options, 'tracked', {name: 'mine', note: 'n'}).job(); delete a.system.panel; return {seen, same: JSON.stringify(a) === JSON.stringify(b), a, b};""",
+        d.settings.discovery_ms = 5; d.settings.scene.clutter = false; seen.push(state()); let alone; for (const s of ['cost', 'ways', 'stations', 'users', 'scene']) { d.setBack(s, given.plan[s], fresh); seen.push(state()); if (s === 'cost') alone = [d.has('diffuse_reflection'), d.has('refraction')]; }
+        const a = d.job(), b = new M.Draft(given.options, 'tracked', {name: 'mine', note: 'n'}).job(); delete a.system.panel; return {seen, alone, same: JSON.stringify(a) === JSON.stringify(b), a, b};""",
                  {"options": offered, "plan": run_js("jobfields.js", "return Object.fromEntries(Object.keys(M.BY_HAND).filter(s => s !== 'run').map(s => [s, M.fieldsOf(s)]))")})
-    assert out["seen"] == [[], ["stations"], ["stations", "users"], ["stations", "users", "ways"], ["scene", "stations", "users", "ways", "cost"], ["scene", "stations", "users", "cost"], ["scene", "users", "cost"],
+    assert out["seen"] == [[], ["stations"], ["stations", "users"], ["stations", "users", "ways"], ["scene", "stations", "users", "ways", "cost"], ["scene", "stations", "users", "ways"], ["scene", "stations", "users"],
                            ["scene", "users"], ["scene"], []]                     # without diffuse paths their rays do not count as changed, and a step brings back only its own
+    assert out["alone"] == [False, True]                                         # accuracy set back leaves the mechanisms as they are
     assert out["a"] == out["b"] and out["a"]["name"] == "mine"
 
 

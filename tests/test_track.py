@@ -1,5 +1,5 @@
-"""Tracked world runs (campus_rt.rt_run/4): listing, frames, previews, power over time. Uses the pilot test run of the
-test project and is skipped when it is absent."""
+"""Tracked world runs (campus_rt.rt_run/4): listing, frames, previews, power over time. Uses the project
+pilot_8s and is skipped when it is absent."""
 from __future__ import annotations
 
 import base64
@@ -13,16 +13,16 @@ import engine
 import export
 import server
 import track
-from conftest import PROJECT
+from conftest import PROJECT, TRACKED
 
-RUN = "campus_rt:campus_pku/track_test/pilot_test"
-pytestmark = pytest.mark.skipif(not (PROJECT / "rt_runs/campus_pku/track_test/pilot_test/run.json").exists(),
+RUN = "pilot_8s:campus_pku/pilot_8s"
+pytestmark = pytest.mark.skipif(not (TRACKED / ".rtviewer").exists(),
                                 reason="no pilot track run")
 
 
 @pytest.fixture(scope="module")
 def svc():
-    store = engine.Store([PROJECT], 1.0)
+    store = engine.Store([PROJECT, TRACKED], 1.0)
     return track.service(store)
 
 
@@ -85,7 +85,7 @@ def test_series_total_and_path(svc):
     while j["status"] == "running" and time.time() - t0 < 60:
         time.sleep(0.1)
         j = svc.series(RUN, 0, "total")
-    assert j["status"] == "done" and j["done"] == j["total"] == 201
+    assert j["status"] == "done" and j["done"] == j["total"] == 8001
     tot = dec(j["series"]["total"])
     x = svc.run(RUN).trackrun().paths_at(0, 120)
     p = (np.abs(x["a"]) ** 2).sum((1, 2)) / 2
@@ -133,10 +133,10 @@ def test_export_equals_the_page(svc, tmp_path):
     """An export (rtflow's tool, rtlib.synth) gives the channel the page shows, for the same antennas and path selection."""
     settings = {"bs": {"polarization": "V"}, "ue": {"polarization": "VH"}}
     filters = {"classes": ["los", "specular", "diffuse"], "depths": None, "materials_off": ["brick_wall"]}
-    meta = finished(job := export.start(svc.store, {"run": RUN, "name": "t", "links": [3, 40], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
+    meta = finished(job := export.start(svc.store, {"run": RUN, "name": "t", "links": [3, 23], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
                                                     "diffuse": "preview", "settings": settings, "filters": filters, "device": "cpu"}, tmp_path))
     assert meta["shape"] == [3, 14, 2, 32] and meta["ticks"]["count"] == 3
-    for lid in (3, 40):
+    for lid in (3, 23):
         H = np.load(job.out / f"H_link{lid}.npy")
         for i, t in enumerate((0, 5, 10)):
             r = engine.compute_link(svc.store, RUN, lid, {**settings, "filters": {**filters, "prune_channel": False}}, tick=t)
@@ -169,7 +169,7 @@ def test_export_dataset_and_path_tables(svc, tmp_path):
     ({"diffuse": "preview", "settings": {"bs": {"polarization": "cross"}}}, "choose diffuse: full"),
     ({"user_ports": "all"}, "user_ports"),
     ({"filters": {"classes": []}}, "empty"), ({"layout": "dataset", "freq": "prb"}, "RBG"),
-    ({"layout": "dataset", "episode_ms": 5000}, "no whole episode"), ({"wrong": 1}, "unknown field")])
+    ({"layout": "dataset", "episode_ms": 9000}, "no whole episode"), ({"wrong": 1}, "unknown field")])
 def test_export_refuses_what_it_cannot_do(svc, spec, words):
     with pytest.raises(engine.BadRequest, match=words):
         export.plan(svc.store, {"run": RUN, **spec})

@@ -31,7 +31,7 @@ Current version: **v1.6.0** (2026-12-21). It opens two kinds of project: **track
 From this folder, with the `eiwmac` environment (numpy, torch with CUDA, mitsuba, sionna-rt):
 
 ```
-python -s server.py --projects-root ../rt_projects --project ../campus_rt --port 8765
+python -s server.py --projects-root ../rt_projects --port 8765
 ```
 
 Then open <http://localhost:8765/>. `--projects-root` opens every project in a folder, and those that arrive later when the page is reloaded; `start_viewer.cmd` starts it this way. Without either option the server reopens the projects of the last session (`~/.rtviewer/recent.json`). Further projects can be opened from the page (Project, +, then the folder path). Options: `--project` (repeatable), `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`, `--allow-remote-projects`.
@@ -178,7 +178,7 @@ The response of `/api/link`:
 `tests/test_track.py` checks the `/4` reader on the pilot run: the response of a link at a tick against `rtlib.trackrun`, the preview tick rule, the points from the preview, the pose rule and the power-over-time series.
 
 ```
-python -s -m pytest tests -q -s -p no:cacheprovider                          # dev/rf_test of ../campus_rt, about 15 s
+python -s -m pytest tests -q -s -p no:cacheprovider                          # static_32 and pilot_8s of ../rt_projects, about a minute
 VIEWER_TEST_RUNS=all python -s -m pytest tests -q -s -p no:cacheprovider     # every run of the project, about 5 min
 RTVIEWER_TEST_PROJECT=<folder> python -s -m pytest tests -q -s               # another project
 ```

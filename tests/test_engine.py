@@ -1,8 +1,8 @@
 """Checks of the viewer engine against the stored runs and rtlib.
 
 Run from rt_viewer:   python -s -m pytest tests -q -s
-Project: $RTVIEWER_TEST_PROJECT (a folder with a .rtviewer manifest), default ../campus_rt.
-Runs checked: $VIEWER_TEST_RUNS (comma-separated run paths of the project, or "all"), default campus_pku/dev/rf_test.
+Project: $RTVIEWER_TEST_PROJECT (a folder with a .rtviewer manifest), default the small static project of conftest.py.
+Runs checked: $VIEWER_TEST_RUNS (comma-separated run paths of the project, or "all"), default its one run.
 
 1. The engine equals rtlib.synth.synthesize on the same loaded paths within 3e-6 (its complex64 sum, used for the
    frames and views, within 2e-5), at the run's settings and at other
@@ -31,10 +31,11 @@ VIEWER = HERE.parent
 sys.path.insert(0, str(VIEWER))
 import engine as E  # noqa: E402
 
-PROJECT = Path(os.environ.get("RTVIEWER_TEST_PROJECT", VIEWER.parent / "campus_rt"))   # a folder with a .rtviewer
+import conftest  # noqa: E402
+PROJECT = Path(os.environ.get("RTVIEWER_TEST_PROJECT", conftest.PROJECT))   # a folder with a .rtviewer
 STORE = E.Store([PROJECT], cache_gb=float(os.environ.get("VIEWER_TEST_CACHE_GB", 4)))
 KEY = next(iter(STORE.projects))
-_env = os.environ.get("VIEWER_TEST_RUNS", "campus_pku/dev/rf_test")
+_env = os.environ.get("VIEWER_TEST_RUNS", conftest.BASE_RUN)
 RUNS = sorted(STORE.runs) if _env == "all" else [f"{KEY}:{r}" for r in _env.split(",") if r]
 T0 = {"time": {"span_ms": 0.0}}                    # one instant, t = 0
 
@@ -168,7 +169,7 @@ def test_diffuse_left_out_when_station_changes(run_id):
         pytest.skip("run without a diffuse pass")
     st = run.stations[run.link[lid]["bs"]]
     ort = np.degrees(st["orientation"]) + np.array([15.0, 0, 0])
-    for settings in ({"bs": {"orientation_deg": ort.tolist()}}, {"bs": {"polarization": "cross"}}):
+    for settings in ({"bs": {"orientation_deg": ort.tolist()}}, {"bs": {"polarization": "H"}}):
         r = E.compute_link(STORE, run.id, lid, {**T0, **settings}, want_h=False)
         assert r["diffuse_excluded"] and r["excluded_passes"] == [2], settings
         assert not r["shares"]["panel"]["defined"]

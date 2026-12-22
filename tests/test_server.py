@@ -180,4 +180,4 @@ def test_project_keys_are_stable():
     o = dict(allow_outside_lib=True)              # campus_rt's rtlib lives in sionna-rt-weber/rtflow (trusted via --project)
     a = P.open_project(PROJECT, set(), **o)
     b = P.open_project(PROJECT, {a.key}, **o)
-    assert a.key == "campus_rt" and b.key.startswith("campus_rt-") and b.key == P.open_project(PROJECT, {a.key}, **o).key
+    assert a.key == "base" and b.key.startswith("base-") and b.key == P.open_project(PROJECT, {a.key}, **o).key

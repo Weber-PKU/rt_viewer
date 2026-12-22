@@ -4,18 +4,20 @@ The viewer opens projects. A project is a folder that holds RT runs and a manife
 
 ## The manifest
 
-`.rtviewer` is a UTF-8 JSON object in the project folder. The campus_rt project uses:
+`.rtviewer` is a UTF-8 JSON object in the project folder. A standard project written by rtflow has:
 
 ```json
 {
  "rtviewer": 1,
- "name": "campus_rt",
- "description": "Sionna RT runs of the PKU campus: stage-3 probes and example runs",
- "maintainer": "campus_rt (coordinator of the simulation)",
- "runs": ["rt_runs"],
- "formats": {"campus_rt.rt_run/1": "RUN_FORMAT.md"},
+ "layout": 1,
+ "kind": "static",
+ "name": "static_32",
+ "description": "Eight user points, each traced to four stations",
+ "maintainer": "rtflow (sionna-rt-weber)",
+ "runs": ["runs"],
+ "formats": {"campus_rt.rt_run/1": "docs/RUN_FORMAT.md"},
  "library": {"rtlib": "."},
- "default_run": "campus_pku/v04_example/t12_dry"
+ "default_run": "campus_pku/static_32"
 }
 ```
 
@@ -43,7 +45,7 @@ A run folder holds a `run.json` whose `format` field names its format. The viewe
 | `campus_rt.rt_run/2` | [RUN_FORMAT_2.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/RUN_FORMAT_2.md) | as `/1`, plus the transmission pass `raw/<bs>_pass3.npz/.json` (V/H ports, read like the first pass) |
 | `campus_rt.rt_run/1` | [RUN_FORMAT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/RUN_FORMAT.md) | `run.json`, `stations.json`, `links.json`, `objects.json`, `scene/*.ply`, `raw/<bs>_pass<k>.npz/.json` (read through `rtlib.rawpaths.RawPaths.load`), and the optional caches `metrics.json` and `H.npy` |
 
-Inside the viewer a run is named `<project key>:<path below its runs folder>`, for example `campus_rt:campus_pku/v04_example/t12_dry`. The project key is the manifest `name` made safe for URLs; when a project of that name is already open, the key gets a suffix derived from the folder path, so it stays the same across sessions. Two runs folders of one project that hold the same relative run path cannot both be listed; the second is skipped with the reason.
+Inside the viewer a run is named `<project key>:<path below its runs folder>`, for example `static_32:campus_pku/static_32`. The project key is the manifest `name` made safe for URLs; when a project of that name is already open, the key gets a suffix derived from the folder path, so it stays the same across sessions. Two runs folders of one project that hold the same relative run path cannot both be listed; the second is skipped with the reason.
 
 What the viewer checks, and relies on, in a `campus_rt.rt_run/1` run:
 
@@ -84,6 +86,6 @@ Producers keep three rules.
 ## Working together
 
 - **Show new data.** Write the run folders under a runs folder of the project. The viewer rescans when the page reloads its run list (`/api/runs`); a run whose files changed is read again, and a removed run disappears. A new project is opened from the page (Project, +, then the folder path) or with `server.py --project <folder>`, and closed from the same menu.
-- **Point someone at a view.** Share the page address, which carries the run, the link and the reference run: `http://localhost:8765/?run=campus_rt:campus_pku/v04_example/t12_dry&link=101&ref=campus_rt:campus_pku/v04_example/t12_live`.
+- **Point someone at a view.** Share the page address, which carries the run, the link and the reference run: `http://localhost:8765/?run=pilot_8s:campus_pku/pilot_8s&link=23&tick=4500` (add `&view=export` or `&view=overview` for the other views).
 - **Use the numbers in a script.** Request `POST /api/link` (see README.md) and read the JSON, or export JSON or CSV from the page.
 - **Ask.** Questions about the data go to the project's `maintainer`, and questions about the viewer to this repository's README.

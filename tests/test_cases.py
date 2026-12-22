@@ -1,4 +1,4 @@
-"""Edge cases and consistency of one link response (fast: dev/rf_test and its synthetic copies).
+"""Edge cases and consistency of one link response (fast: the small run of conftest.py and its synthetic copies).
 
 Covers: zero-path passes, empty selection, prune_channel consistency, the per-slant panel power of dual-polarised
 settings, a selection without line of sight, the single-PRB SNR, ties of the strongest-N rule, the frame limit,

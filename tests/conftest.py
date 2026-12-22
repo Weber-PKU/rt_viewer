@@ -1,7 +1,12 @@
-"""Shared fixtures: the test project and a synthetic project built from a copy of its smallest run.
+"""Shared fixtures, made from the two standard projects next to this repository (RTVIEWER_TEST_PROJECTS, default
+../rt_projects): a small static run cut out of static_32, a synthetic project of changed copies of it, and the tracked
+run pilot_8s, which is only read.
+
+The small run (project "base", run campus_pku/small) keeps the first three links of stations J and S with the stored bytes
+of their paths, so what is tested is what the simulation wrote.
 
 The synthetic project lives outside both repositories ($RTVIEWER_TEST_TMP, default C:/tmp/rtv_test or /tmp/rtv_test)
-and is deleted after the session. Its runs are copies of campus_pku/dev/rf_test with one change each:
+and is deleted after the session. Its runs are copies of the small run with one change each:
     walk        the links of station J form a walk (traj, step)
     zero        the first link of station J has no path in either pass
     misaligned  two rows of J's first pass are swapped against links.json (receiver positions)
@@ -10,6 +15,7 @@ and is deleted after the session. Its runs are copies of campus_pku/dev/rf_test 
 """
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shutil
@@ -24,9 +30,59 @@ HERE = Path(__file__).resolve().parent
 VIEWER = HERE.parent
 sys.path.insert(0, str(VIEWER))
 
-PROJECT = Path(os.environ.get("RTVIEWER_TEST_PROJECT", VIEWER.parent / "campus_rt"))
-BASE_RUN = "campus_pku/dev/rf_test"
+PROJECTS = Path(os.environ.get("RTVIEWER_TEST_PROJECTS", VIEWER.parent / "rt_projects"))
+STATIC, TRACKED = PROJECTS / "static_32", PROJECTS / "pilot_8s"
+BASE_RUN = "campus_pku/small"
 TMP = Path(os.environ.get("RTVIEWER_TEST_TMP", "C:/tmp/rtv_test" if os.name == "nt" else Path(tempfile.gettempdir()) / "rtv_test"))
+TMP = TMP / str(os.getpid())                                         # test sessions may run side by side
+PROJECT = TMP / "base"
+
+
+def cut_static(src: Path, dst: Path, stations=("J", "S"), n=3):
+    """A static run with the first n links of some stations. Rows of raw/ follow links.json, so the first rows are kept;
+    a packed pass keeps its bytes (rtlib/pathpack.py: `offsets` gives each link's rows)."""
+    (dst / "raw").mkdir(parents=True)
+    rd = lambda f: json.loads((src / f).read_text(encoding="utf-8"))
+    wr = lambda f, x: (dst / f).write_text(json.dumps(x), encoding="utf-8")
+    links = rd("links.json")
+    keep = [l for s in stations for l in [x for x in links if x["bs"] == s][:n]]
+    ids = {l["id"] for l in keep}
+    wr("links.json", sorted(keep, key=lambda l: l["id"]))
+    wr("stations.json", [s for s in rd("stations.json") if s["name"] in stations])
+    wr("run.json", {**rd("run.json"), "name": "small", "stations": list(stations), "links": len(keep)})
+    wr("metrics.json", [m for m in rd("metrics.json") if m["id"] in ids])
+    np.save(dst / "H.npy", np.load(src / "H.npy")[[i for i, l in enumerate(sorted(links, key=lambda l: l["id"])) if l["id"] in ids]])
+    for f in ("objects.json", "meta.json"):
+        shutil.copy(src / f, dst / f)
+    shutil.copytree(src / "scene", dst / "scene")
+    for s in stations:
+        total = sum(l["bs"] == s for l in links)
+        for f in (src / "raw").glob(f"{s}_pass*.npz"):
+            z = dict(np.load(f))
+            rows = int(z["offsets"][n]) if "offsets" in z else None
+            size = int(z["offsets"][-1]) if "offsets" in z else None
+            out = {k: v[:n + 1] if k == "offsets" else v if k == "shape" or v.ndim == 0 else v[:n] if len(v) == total
+                   else v[:rows] if len(v) == size else v for k, v in z.items()}
+            if "shape" in out:
+                out["shape"] = np.r_[n, z["shape"][1:]].astype(z["shape"].dtype)
+            np.savez(dst / "raw" / f.name, **out)
+            m = json.loads(f.with_suffix(".json").read_text(encoding="utf-8"))
+            wr(f"raw/{f.stem}.json", {k: v[:n] if k.startswith("rx_") and isinstance(v, list) and len(v) == total else v for k, v in m.items()})
+
+
+def build_base():
+    shutil.rmtree(TMP, ignore_errors=True)
+    src = next((STATIC / "runs").rglob("run.json")).parent
+    cut_static(src, PROJECT / "rt_runs" / BASE_RUN)
+    (PROJECT / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "base", "runs": ["rt_runs"],
+                                                   "library": {"rtlib": str(STATIC.resolve())}}), encoding="utf-8")
+
+
+if (STATIC / ".rtviewer").exists():
+    build_base()                                                     # the test modules open it when they are imported
+    atexit.register(shutil.rmtree, TMP, ignore_errors=True)
+else:
+    collect_ignore = ["test_cases.py", "test_engine.py", "test_server.py", "test_track.py"]
 
 
 def _rewrite_npz(f: Path, change):
@@ -64,7 +120,12 @@ def build_synthetic(root: Path) -> Path:
     # zero: no path for J's first link (row 0) in both passes
     for k in (1, 2):
         def empty(z):
-            z["valid"][0] = False
+            if "offsets" in z:                                       # packed: link 0 gives up its rows
+                n, size = int(z["offsets"][1]), int(z["offsets"][-1])
+                z.update({k: v[n:] for k, v in z.items() if v.ndim and len(v) == size and k != "offsets"})
+                z["offsets"] = np.r_[0, z["offsets"][1:] - n]
+            else:
+                z["valid"][0] = False
             if "vtx_idx" in z:
                 z["vtx_idx"][0] = -1
         _rewrite_npz(runs / "zero" / "raw" / f"J_pass{k}.npz", empty)
@@ -90,4 +151,4 @@ def synth():
     key = next(iter(store.projects))
     yield store, key, proj
     store.close_project(key)
-    shutil.rmtree(TMP, ignore_errors=True)
+    shutil.rmtree(proj, ignore_errors=True)

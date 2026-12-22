@@ -57,6 +57,16 @@ For worker B to merge. Each entry says what, on what evidence, and what to do.
 - **Evidence.** The page showed "16 links, 13 min" beside one station and two users. With all but one station left out, the old page went on to say "16 links, 14 min" until the engine had answered, and then "4 links, 4 min". Nothing told the two states apart.
 - **Do.** Keep with every answer what it was asked about, and show it as current only while that is still what is chosen.
 
+## Asking whether a lock is free must not take it
+
+- **Evidence.** An export that had just been started was now and then held by nobody. The viewer asks every 50 ms who writes a folder, and the question took the lock for a moment. With two threads asking without pause, 157 of 500 writers found a free folder taken (engine 38ec6cb), and 0 of 500 since the question no longer locks and a writer waits briefly (19e275c). `tests/test_track.py` repeats this.
+- **Do.** Ask the system about a lock without taking it, and let whoever wants it try for a moment before giving up.
+
+## Two programs that append to one file lose lines on Windows
+
+- **Evidence.** Four stand-ins for ssh noted their calls in one file at the same moment, and one of the lines was missing.
+- **Do.** Give each its own file, or one writer.
+
 ## What is cut away in a shader has to be cut in every pass
 
 - **Evidence.** The upper floors of a house were left out by its materials. As long as the shadow map still held them, the open floor lay in their shadow, with a mean brightness of 113 instead of 164 of 255. The pass that shades corners draws all meshes with a material of its own as well. Both take the same code now, and the shadow map of what stands is drawn anew when a building is opened.

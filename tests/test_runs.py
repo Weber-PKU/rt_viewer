@@ -468,7 +468,8 @@ def test_a_viewer_that_others_reach_shows_only_what_it_was_started_for(ask, home
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_the_steps_in_a_browser(home, tmp_path, monkeypatch):
+@pytest.mark.parametrize("how, checks", [("", 10), ("--read-only", 1), ("--no-site", 2)], ids=["all", "read only", "no site"])
+def test_the_steps_in_a_browser(home, tmp_path, monkeypatch, how, checks):
     """What the page makes of all this (runs_check.mjs), with a run that looks as if it were at work: its lock is held here."""
     going, ready = put(home / "p", "going", "RUNNING", "running"), put(home / "p", "ready", "DONE SOUND", "done")
     put(home / "p", "rests", "PAUSED", "paused")
@@ -478,20 +479,27 @@ def test_the_steps_in_a_browser(home, tmp_path, monkeypatch):
     file = going / "runs/s/going/progress.json"
     file.write_text(json.dumps({**json.loads(file.read_text()), "updated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 610))}))
     computers.keep(computers.Computer.of(HOST)), computers.keep(computers.Computer.of({**HOST, "alias": "away"}))
+    (tmp_path / "sync_server.sh").write_text("echo begun; sleep 100")
+    monkeypatch.setattr(runs, "_script", lambda name: (tmp_path / name).as_posix())
+    if how == "--no-site":
+        monkeypatch.setenv("RTV_SITE", str(tmp_path / "no site"))
+    put(tmp_path / "mine", "halted", "STOPPED", "stopped")
     store = engine.Store((), 0.1)
     if not (STATIC / ".rtviewer").exists():
         pytest.skip("the page needs an open project")
     store.open_project(STATIC)
     store.roots = [tmp_path / "mine"]
     httpd = server.make_server(store, "127.0.0.1", 0)
+    if how == "--read-only":
+        httpd.RequestHandlerClass.bind_host = "0.0.0.0"
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     writing = reader.load().module("exportlock").writing
     try:
         with writing(going, "pipeline.lock", tidy=False), writing(going / "runs/s/going", "run.lock"):
-            r = subprocess.run([shutil.which("node"), str(FAKE.with_name("runs_check.mjs")), f"http://localhost:{httpd.server_address[1]}/"], capture_output=True, text=True, encoding="utf-8", timeout=170)
+            r = subprocess.run([shutil.which("node"), str(FAKE.with_name("runs_check.mjs")), f"http://localhost:{httpd.server_address[1]}/", *([how] if how else [])], capture_output=True, text=True, encoding="utf-8", timeout=170)
     finally:
         httpd.shutdown(), httpd.server_close()
     if r.returncode == 2:
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
-    assert r.returncode == 0 and len(found) == 9, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])
+    assert r.returncode == 0 and len(found) == checks, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])

@@ -150,7 +150,7 @@ Two times of a moving world are easily confused:
 
 ![Step 3: a user is placed on the plan of the third floor](../screenshots/users.png)
 
-Click a building on the map, or choose it by name. It opens down to the chosen floor, and a plan of that floor appears. Click the place on the plan or on the floor in the map, and a user stands there. A line then says where they are, for example "3rd floor of West / limestone wings, 6 m behind the wall, low-loss walls".
+Click a building on the map, or choose it by name. It opens down to the chosen floor, and a plan of that floor appears. Click the place on the plan or on the floor in the map, and a user stands there. A line then says where they are, for example "3rd floor of West / limestone wings, 6 m behind the wall, low-loss walls". The wall is the nearest one of that floor with air behind it, also where it looks out over the roof of a lower part.
 
 *Waves enter* is switched on with the first user inside, also when a world brings one. Below it you choose what the walls let through:
 
@@ -163,7 +163,7 @@ Click a building on the map, or choose it by name. It opens down to the chosen f
 
 **In a still scene** choose *Placed by hand* first. A file of users can also be drawn at random by the rule of 3GPP TR 38.901, with the share of them that is inside.
 
-**In a moving scene** floors and cars belong to the world. New people are collected in a list, with whether they stand or walk. For a user in a car, choose the type, the speed and the direction, then click its place on the map. The loss beside each type was measured with the engine. *Make this world* writes a new world with everybody of the old one and those in the list, and takes it for the job. If somebody would touch a wall or another body, the engine says so and nothing is made. Waves reach a user in a car through its windows, so transmission through glass is switched on with the first car.
+**In a moving scene** floors and cars belong to the world. New people are collected in a list, with whether they stand or walk. For a user in a car, choose the type, the speed and the direction, then click its place on the map. Cars drive at most 20 km/h. If you choose more, up to 60, this car gets a limit of its own, and the page says which setting to change for it. The loss beside each type was measured with the engine. *Make this world* writes a new world with everybody of the old one and those in the list, and takes it for the job. If somebody would touch a wall or another body, the engine says so and nothing is made. Waves reach a user in a car through its windows, so transmission through glass is switched on with the first car. One kind of car window is enough to open all windows of all cars.
 
 Every building with users needs launches of its own. *What it takes* says how much longer the run becomes. In a still scene one launch misses more of the power for users inside than for those outside. Four launches, `[7, 8, 9, 10]` under *Several launches* in the advanced settings of step 6, find most of it.
 
@@ -192,14 +192,16 @@ Each run shows its state, how much is done, the time left, its cards and its siz
 | Pause | The run saves its state after the step at hand and frees the card |
 | Resume | It goes on from there, on the same card or on another one |
 | Stop | Ends it now, after asking. It can be resumed from its last checkpoint |
-| Fetch | Copies a finished project from the server to this computer and checks every file. A project that is here already is never written over |
+| Fetch | Copies a finished project from the server to this computer and checks every file. The copy takes its place only after the doctor has looked at it. A project that is here already is never written over |
 | Open in Explore | Opens a finished project that is on this computer |
 
 No button deletes a project. *Hide* takes a server off the list, and its runs go on. *Another server* adds one whose runs were started in another way.
 
 The list asks every few seconds while it is open. A run itself writes down now and then how far it is, and *as of* tells when that was more than a minute ago. A server that does not answer is asked less and less often, and the page keeps showing what it said last.
 
-Starting and steering need the same right as saving: a viewer on this computer, or the access key. A read-only viewer lists the runs in its own folders and has no buttons for them.
+Starting and steering need the same right as saving: a viewer on this computer, or the access key. So does the doctor, who reads every file of a run. A read-only viewer lists the runs in the folders it was started with, without buttons and without the doctor.
+
+Without a site folder nothing can be simulated from here. The page then shows this list alone, and runs on servers can be followed, steered and fetched as usual.
 
 ## Export
 
@@ -207,8 +209,9 @@ The view starts with the link you were looking at and one second from the presen
 
 1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time. For chosen users who are inside a building or in a car, a line below the table says where.
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
-3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
-4. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
+3. **Interference.** *Power from every station* also writes how strongly each chosen user receives each station of the run, including those whose links you do not export. From this you compute the interference of the stations that serve others. It is on for a training dataset and off otherwise, until you choose. The links that are not exported have to be computed for it, and the page says how much longer that takes.
+4. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
+5. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
 
 The page runs a small piece first and shows the time and size of the whole. For *full*, which takes the GPU for about a minute, it waits for *Try now*.
 
@@ -218,7 +221,7 @@ The page runs a small piece first and shows the time and size of the whole. For 
 
 ## Opening projects
 
-`--projects-root <folder>` opens every project in a folder. Reload the page to see projects that arrived later. The + next to *Project* opens or closes single ones. Without options the viewer opens the projects of the last session.
+`--projects-root <folder>` opens every project in a folder. Reload the page to see projects that arrived later. The + next to *Project* opens or closes single ones. Without options the viewer opens the projects of the last session. A viewer that others can reach opens only what you name.
 
 | Option | Use |
 |---|---|
@@ -243,7 +246,7 @@ ssh <host> '~/rt_viewer/serve.sh <projects_root> 36'  # there: run it for 36 hou
 
 `serve.sh` makes an access key on its first start. Open `http://<server>:8765/?key=<key>` once and the browser keeps it. The connection is not encrypted, so use it inside a network you trust or through an SSH tunnel. From other machines, projects cannot be opened or closed in the page.
 
-Without a key the viewer listens on its own computer only. To show runs to anyone who reaches the address, start it with `--host <address> --read-only`. Every view works then, and nothing can be exported, tried, saved, started, stopped or deleted. No other computer is asked or named.
+Without a key the viewer listens on its own computer only. To show runs to anyone who reaches the address, start it with `--host <address> --read-only` and the projects they are to see, `--projects-root <folder>` or `--project <folder>`. Every view works then, and nothing can be exported, tried, saved, started, stopped or deleted. No other computer is asked or named, and no other project of yours. The Simulation view shows the site folder, so set `RTV_SITE` to an empty folder if that is not for everybody.
 
 After an update, a viewer that is still running says at the top of the page that it is older than its files. Restart it then.
 

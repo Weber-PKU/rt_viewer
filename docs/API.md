@@ -7,7 +7,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | Request | Returns |
 |---|---|
 | `GET /api/runs` | `viewer` (`version`, `read_only`: null, or why this viewer starts, saves and deletes nothing, and `problem`: null, or why it has no engine to read runs with), `projects` (key, name, kind, path, number of runs, skipped run folders with reasons) and `runs`: id (`<project key>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene, frequency_hz, and `track` for a moving scene, then with its `time` |
-| `GET /api/projects` | the open projects, the recently opened folders, and `can_open` (whether the page may open and close projects) |
+| `GET /api/projects` | the open projects, the recently opened folders (none where the page may not open any), and `can_open` (whether the page may open and close projects) |
 | `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open |
 | `POST /api/projects/close` | body `{key}` |
 | `GET /api/run?id=<run>[&station=<station>]` | `summary`, `info` (run.json), `meta` (meta.json without the job and materials), `project`, `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top and pack per pass), `siblings` (runs of the same group), `system`, `defaults`, `notes`. Starts loading the run's stations in the background, `station` first. For a tracked run the same fields, with the links at the start of the window, and `track` (time, agents, UEs, UE tracks, passes). A link whose user is not in the scene at a time has `present` false in `/api/link`, and no paths |
@@ -20,7 +20,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/about` | this viewer's version, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
 | `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, rows, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class, asset, and for a person inside `building` and `floor`, 1 for the ground floor) and `users` (id, row, mount). The rows of `state` are the agents, then the users who walk without a body |
 | `GET /api/visual/<run>/<name>` | a file of the realistic view, from `visual/` of the project (404 without one; `visual` in `/api/run` is then null, else `{attribution}`) |
-| `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings, `buildings` with their boxes and floors, `cars` with their size and loss, and `fields`, the table of every job field), `meshes` of the scene, `servers` (`last`: that of an open project, `names` that ssh knows, `here`: the folder for projects on this computer, `fetched_to`), and `trial`: `problem` (why this viewer cannot try an instant, or null), else its `computer` and `card` |
+| `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings, `buildings` with their boxes and floors, `cars` with their size and loss, and `fields`, the table of every job field), `meshes` of the scene, `servers` (`last`: that of an open project, `names` that ssh knows, `here`: the folder for projects on this computer, `fetched_to`), and `trial`: `problem` (why this viewer cannot try an instant, or null), else its `computer` and `card`. Without a site folder: only `problem`, `servers` and `trial` |
 | `GET /api/new/world?id=<world>` | the movement of a world of the site, as `/api/track/motion` |
 | `GET /api/new/mesh?folder=&file=`, `GET /api/new/crowns?folder=[&file=]` | a mesh of a scene that `options` or `describe` named, and the tree crowns that weaken paths in it |
 | `POST /api/new/describe` | body `{job, cards: [0]}`: the engine's `describe` (`problems`, `advice`, `estimate` for these graphics cards, `stations`, `users`, `links`, `buildings` with their `walls`, `wall_db`, `indoors`) and `meshes`, which are empty while there are problems. The files a job names must lie in the site folder, links followed, or be a scene of Sionna. This holds for `save` and `trial` too. A problem or advice is a sentence that ends with the fields it is about in square brackets |
@@ -32,7 +32,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...], tag}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings`. Closing the connection gives the trial up: the process that traces is ended |
 | `GET /api/new/trial?tag=<tag>` | `stage`: what the trial with this tag is doing, in words |
 | `GET /api/sim/runs` | the runs of every computer in use, at once, as they were heard of last. `computers`: `computer` (as below), `name`, `engine` (its commit), `age_s`, `asking`, `error`, and `projects`, null until the first answer: the records of the engine's `status --json`, each with `here` (its folder on this computer, or null), `open` (the key it is open as) and `fetch` (whether it can be fetched). `tasks`: what is being copied or started |
-| `POST /api/sim/doctor` | body `{computer, folder}`: the report of the engine's `doctor --json` on one of these runs |
+| `POST /api/sim/doctor` | body `{computer, folder}`: the report of the engine's `doctor --json` on one of these runs. It reads every file, so it needs the right to write and one of the 8 places for costly requests |
 | `POST /api/sim/cards` | body `{computer}`: `cards` as the engine's `cards --json` gives them, `ready` (whether the engine there can be asked), `problem` (why this computer cannot simulate), and `age_s`, `asking`, `error` as above |
 | `POST /api/sim/start` | body `{job, computer, cards: [0], anyway}` with the `job` that `save` returned: starts it and returns a task |
 | `POST /api/sim/prepare` | body `{computer}`: only copies engine and site to a server; a task |
@@ -44,7 +44,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
 | `GET /api/status` | loaded stations, stations being loaded, cache use and budget |
 
-A `computer` is `{alias, projects, remote}`, a server by its name for ssh, the folder of its projects and the folder below its home that holds the engine and the site (empty: the home); or `{here: true, projects}`. Names and paths are checked, and a run can only be named by a folder that its computer has told of. All of `/api/sim/` except `runs` and `doctor` needs the right to write. A viewer that is read only lists its own folders.
+A `computer` is `{alias, projects, remote}`, a server by its name for ssh, the folder of its projects and the folder below its home that holds the engine and the site (empty: the home); or `{here: true, projects}`. Names and paths are checked, and a run can only be named by a folder that its computer has told of. All of `/api/sim/` except `runs` needs the right to write. A viewer that others reach names only the folders given with `--projects-root` on its own computer, unless it was started with `--allow-remote-projects`.
 
 `settings` overrides any part of the defaults (`defaults` in `/api/run`, `DEFAULTS` in `engine.py`). `null` means "as in the run". An invalid or unknown field is named in the 400 answer.
 
@@ -84,7 +84,7 @@ The body of the first four is `{spec}`: the run id (`run`), a `name` for the fol
 
 | Request | Returns |
 |---|---|
-| `POST /api/export/plan` | shape, axes, frequency and antenna facts, size and time of the export, how the time is known (`test`, `earlier`, `typical`), and `blocked` when this computer cannot do it. A request that cannot be carried out is answered with 400 and the reason |
+| `POST /api/export/plan` | shape, axes, frequency and antenna facts, `station_gain` and `links_computed` (more than `links` when the power of every station is asked for), size and time of the export, how the time is known (`test`, `earlier`, `typical`), and `blocked` when this computer cannot do it. A request that cannot be carried out is answered with 400 and the reason |
 | `POST /api/export/test` | tries a small piece in the background. `plan` then uses the result |
 | `POST /api/export/start` | starts the export and returns its state |
 | `POST /api/export/server` | `text`: the same export as commands for the server that made the run |

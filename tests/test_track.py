@@ -6,7 +6,10 @@ import os
 import subprocess
 import base64
 import json
+import shutil
+import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -347,6 +350,43 @@ def test_a_started_export_is_seen_by_everybody_at_once(svc, exports, tmp_path):
     while job.status == "running":
         time.sleep(0.05)
     assert who["pid"] != os.getpid()
+
+
+def test_looking_at_an_export_does_not_keep_its_tool_out(tmp_path):
+    """Viewers ask again and again who writes a folder. A look that took the lock for a moment made the tool find it taken now and then, and an
+    export or a run that was just started ended at once (this is what failed above, once in a while)."""
+    lock, over, refused = reader.load().module("exportlock"), threading.Event(), 0
+
+    def look():
+        while not over.is_set():
+            lock.holder(tmp_path)
+    viewers = [threading.Thread(target=look) for _ in range(2)]
+    for v in viewers:
+        v.start()
+    try:
+        for _ in range(200):
+            try:
+                with lock.writing(tmp_path):
+                    pass
+            except lock.Busy:
+                refused += 1
+    finally:
+        over.set()
+    assert refused == 0
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_power_of_every_station_is_offered_in_export():
+    httpd = server.make_server(engine.Store([TRACKED], 0.5), "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        r = subprocess.run([shutil.which("node"), str(Path(__file__).with_name("export_check.mjs")), f"http://localhost:{httpd.server_address[1]}/"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+    finally:
+        httpd.shutdown(), httpd.server_close()
+    if r.returncode == 2:
+        pytest.skip(r.stderr.strip()[-200:])
+    found = [json.loads(line) for line in r.stdout.splitlines()]
+    assert r.returncode == 0 and len(found) == 4, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])
 
 
 def test_a_trial_that_ends_while_the_plan_is_made_is_not_half_told(svc, monkeypatch):

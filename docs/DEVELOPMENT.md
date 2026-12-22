@@ -43,7 +43,7 @@ v.setLevel('medium'); await v.measure()      // median and 95th percentile of th
 
 A user inside is hidden by the building, so it is opened (`house.js`). The scene has one mesh for each material, shared by all buildings, and cutting meshes for every choice of a floor would be slow. The cut is therefore made where pixels are drawn: a material leaves out what lies above the ceiling of the chosen floor and within the boxes of the building, 1 m further than the engine's outline to take the eaves along. Everything else keeps the height of *Clip*. In a run, the engine has made the buildings that hold users objects of their own, named `…-house<k>`, and then exactly these are cut.
 
-The floors come from the engine's boxes and storey height, and `indoors.js` holds the geometry: which walls are outer walls when boxes touch or overlap, and how far a place is from the nearest. The engine counts boxes that touch as one room, and `test_bench.py` compares.
+The floors come from the engine's boxes and storey height, and `indoors.js` holds the geometry: which walls are outer walls when boxes touch or overlap, and how far a place is from the nearest. The engine counts boxes that touch as one room. A box takes part on a floor if it has that storey, so a wall above the roof of a lower box is an outer one. `test_bench.py` compares both on every floor.
 
 In the realistic view three more things have to know of the cut: the shadow map of what stands, which is drawn anew, the shade in corners, which has a material of its own for all meshes, and the search for a free place for the camera. The inner sides of the walls are drawn only while a building is open.
 
@@ -53,9 +53,9 @@ In the realistic view three more things have to know of the cut: the shadow map 
 
 **No shell line holds anything from the page.** The line that ssh carries is always the same. It starts Python on the server, which reads one line of JSON and runs the program in it, `there.py`. Names and paths travel as data in that JSON. Only the engine's two scripts for copying put a host and folders into a line of their own, so `Computer.of` accepts nothing but letters, digits and a few signs there.
 
-**A slow server holds nobody up.** What the page asks again and again is answered from the last answer (`Watch`), while a thread asks for the next one. There is never more than one question at a time to a computer, and one that fails is asked less often, up to once a minute.
+**A slow server holds nobody up.** What the page asks again and again is answered from the last answer (`Watch`), while a thread asks for the next one. There is never more than one question at a time to a computer, and one that fails is asked less often, up to once a minute. Answers can overtake each other, for example when somebody pauses a run during a look. The one that was asked for last counts.
 
-**Copying is a task** with steps, in the memory of the viewer. If the viewer ends in between, the start is not made and can be made again. A project that is fetched is first copied beside its place and moved there once the doctor has checked it. `processtree.py` ends a script together with its ssh and tar.
+**Copying is a task** with steps, in the memory of the viewer. If the viewer ends in between, the start is not made and can be made again. A project that is fetched is first copied beside its place and moved there once the doctor has checked it. Its word and the exit code of the script have to agree, because a script that breaks off prints something too. `processtree.py` ends a script together with its ssh and tar.
 
 A run that really starts needs a graphics card, so the tests stop where the doctor refuses. Before a release, start a job of 100 ms on a server from the page, pause it, restart the viewer, resume, fetch and open it. Name folders of your own under *Folders*, so that nothing else on that server is touched.
 
@@ -92,7 +92,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 |---|---|
 | `test_engine.py` | the channel equals the engine's `synthesize` within 3e-6 for other panels, polarisations, orientations, speeds and grids, and equals the stored `H.npy` at the run's settings; a changed station polarisation or orientation leaves the diffuse pass out |
 | `test_cases.py` | single answers: empty selections, links without paths, pruning, slant pairs, the SNR against a singular value decomposition, refused settings, runs with damaged files |
-| `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
+| `test_track.py`, `export_check.mjs` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
 | `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
 | `test_bench.py` | Simulation: floors and depth against the engine's buildings, a user on a floor as a job that the engine takes, worlds with more people, what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled |

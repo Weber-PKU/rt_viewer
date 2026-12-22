@@ -165,4 +165,4 @@ def test_users_inside_buildings(address, site):
     if r.returncode == 2:
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
-    assert r.returncode == 0 and len(found) == 16, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])
+    assert r.returncode == 0 and len(found) == 17, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])

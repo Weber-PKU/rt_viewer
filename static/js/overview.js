@@ -54,7 +54,7 @@ function setUp(det) {
     ['Carrier', `${hz(det.summary.frequency_hz)}, ${sy.num_prb} PRB at ${sy.scs_hz / 1e3} kHz (${hz(sy.num_prb * 12 * sy.scs_hz)}), RBG ${sy.rbg_size}`],
     ['Station', `${antennaText(st.panel || sy.panel)}; ${fmt((st.position || [])[2], 0)} m high, ${fmt(st.downtilt_deg, 1)}° down`],
     ['User', antennaText({ num_rows: 1, num_cols: 1, ...sy.ue }) + (tr ? (tr.orientation_policy === 'heading' ? ', turned along its way' : ', one random orientation each') : ', one random orientation each')],
-    ['Main paths', pass(i.pass1)], ['Diffuse paths', i.pass2 ? pass(i.pass2) : 'not traced'], i.pass3 && ['Transmission', pass(i.pass3)], holds(i) && ['Buildings', holds(i), 'Rooms are not modelled: each path is weakened by the wall and by its way inside'],
+    ['Main paths', pass(i.pass1)], ['Diffuse paths', i.pass2 ? pass(i.pass2) : 'not traced'], i.pass3 && ['Transmission', pass(i.pass3)], holds(i) && ['Buildings', holds(i), 'Rooms are not modelled: the paths are weakened by the wall and by how deep inside the user is'],
     tr && ['Tracking', `rays look for new paths every ${i.time.discovery_ms} ms; every known path is solved every ${tr.time.step_ms || 1} ms${i.blockage === 'knife_edge' ? ', shaded by the bodies near it' : ''}; diffuse paths are kept as a preview every ${tr.time.preview_ms} ms`]];
 }
 

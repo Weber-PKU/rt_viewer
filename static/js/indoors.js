@@ -15,31 +15,32 @@ export const isInside = (boxes, x, y) => boxes.some(b => within(b, x, y));
 export const buildingAt = (buildings, x, y) => buildings.find(b => isInside(b.boxes, x, y)) || null;
 
 // The outer walls of boxes that touch or overlap, as seen from above: [[xa, ya, xb, yb], ...]. A side, or a part of one, that has another box
-// beyond it is not a wall: the engine counts such boxes as one room.
+// half a metre beyond it is not a wall: the engine counts such boxes as one room (House.outer_walls there).
 export function outerWalls(boxes) {
   const out = [];
   for (const b of boxes) for (const [axis, side] of [[0, 0], [0, 1], [2, 2], [2, 3]]) {
     const at = b[side], low = side % 2 === 0, [from, to] = axis ? [b[0], b[1]] : [b[2], b[3]], along = axis ? [0, 1] : [2, 3];
-    let left = [[from, to]];
+    const beyond = at + (low ? -0.5 : 0.5); let left = [[from, to]];
     for (const c of boxes) {
-      if (c === b || !(low ? c[axis] < at && c[axis + 1] >= at : c[axis + 1] > at && c[axis] <= at)) continue;
-      left = left.flatMap(([p, q]) => [[p, Math.min(q, c[along[0]])], [Math.max(p, c[along[1]]), q]].filter(([u, v]) => v > u));
+      if (c === b || !(c[axis] < beyond && beyond < c[axis + 1])) continue;
+      left = left.flatMap(([p, q]) => [[p, Math.min(q, c[along[0]])], [Math.max(p, c[along[1]]), q]].filter(([u, v]) => v - u > 1e-6));
     }
     for (const [p, q] of left) out.push(axis ? [p, at, q, at] : [at, p, at, q]);
   }
   return out;
 }
-// How far a place inside is from the nearest outer wall, in metres.
+// How far a place inside is from the nearest outer wall of the building, in metres. This is the depth by which the engine weakens the paths of a
+// user, so all parts of the building count, whether they have the user's floor or not.
 export function depthOf(boxes, x, y) {
   return Math.min(...outerWalls(boxes).map(([xa, ya, xb, yb]) => Math.hypot(x - Math.max(xa, Math.min(xb, x)), y - Math.max(ya, Math.min(yb, y)))));
 }
 
 // "3rd floor of North / teaching, 6 m behind the wall, high-loss walls"; without a place the depth is left out, and without a kind the walls.
 export function placeWords(b, floor, at = null) {
-  const depth = at && isInside(wingsOn(b, floor), at[0], at[1]) ? depthOf(wingsOn(b, floor), at[0], at[1]) : null;
+  const depth = at && isInside(wingsOn(b, floor), at[0], at[1]) ? depthOf(b.boxes, at[0], at[1]) : null;
   return [`${nth(floor)} of ${b.name}`, depth === null ? '' : `${depth < 1 ? 'less than 1' : Math.round(depth)} m behind the wall`, b.walls ? `${kindName(b.walls).replace(' ', '-')} walls` : ''].filter(Boolean).join(', ');
 }
-export const ROOMS = 'Rooms are not modelled. The paths come from the street as if the building were not there, and each is weakened by the wall and by its way inside.';
+export const ROOMS = 'Rooms are not modelled. The paths come from the street as if the building were not there, and are weakened by the wall and by how deep inside the user is.';
 
 // ------------------------------------------------------------------------------------------- cars
 const CAPITALS = { suv: 'SUV' };

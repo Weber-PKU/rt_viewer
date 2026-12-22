@@ -3,12 +3,14 @@ stands (jobfields.js), the draft and its job file (draft.js), the movement betwe
 (trial.py, with fake_trial.py in place of the GPU). Starting and following runs is in test_runs.py."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -430,19 +432,19 @@ def test_the_page_counts_floors_and_walls_as_the_engine_does(offered):
     """Storeys, what is inside, and the depth behind the nearest outer wall, for buildings whose parts touch and overlap."""
     houses = json.loads(tools.ask("options"))["buildings"]
     assert [b["name"] for b in houses] == ["Hall / west", "Hall / east"] == [b["name"] for b in offered["buildings"]] and houses[0]["floors_of"] == [4, 2]
-    boxes = [[0, 30, 0, 10, 12], [30, 40, -5, 25, 12], [10, 20, 8, 30, 6], [38, 60, 20, 24, 12]]
-    x0, x1, y0, y1, _ = np.array(boxes, float).T
-    inside = lambda x, y, eps=0.0: ((x[:, None] > x0 - eps) & (x[:, None] < x1 + eps) & (y[:, None] > y0 - eps) & (y[:, None] < y1 + eps)).any(1)
-    points = np.random.default_rng(1).uniform([0, -5], [60, 30], (400, 2)).round(3)
-    points = points[inside(*points.T)].tolist()
-    found = run_js("indoors.js", """return {floors: given.houses.map(b => b.boxes.map(x => M.floorsOf(x[4], b.storey_m))), top: given.houses.map(b => M.floorsIn(b)),
-        depth: given.points.map(p => M.depthOf(given.boxes, ...p)), upstairs: M.wingsOn({boxes: given.boxes, storey_m: 3}, 3).length, words: [1, 2, 3, 11, 22].map(M.nth)};""", {"houses": houses, "boxes": boxes, "points": points})
+    boxes = [[0, 30, 0, 10, 12], [30, 40, -5, 25, 12], [10, 20, 8, 30, 6], [38, 60, 20, 24, 12], [60.3, 70, 18, 30, 9]]             # they touch, overlap, and leave a gap of 30 cm
+    spec = importlib.util.spec_from_file_location("houses_of_the_engine", reader.SIM / "world/houses.py")
+    theirs = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(theirs)
+    house = theirs.House("h", "low_loss", np.array(boxes, float))
+    points = np.random.default_rng(1).uniform([0, -5, 1], [70, 30, 1], (600, 3)).round(3)
+    points = points[house.inside(points)]
+    found = run_js("indoors.js", """return {floors: given.houses.map(b => b.boxes.map(x => M.floorsOf(x[4], b.storey_m))), top: given.houses.map(b => M.floorsIn(b)), inside: given.points.every(p => M.isInside(given.boxes, p[0], p[1])),
+        walls: M.outerWalls(given.boxes), depth: given.points.map(p => M.depthOf(given.boxes, p[0], p[1])), upstairs: M.wingsOn({boxes: given.boxes, storey_m: 3}, 4).length, words: [1, 2, 3, 11, 22].map(M.nth)};""", {"houses": houses, "boxes": boxes, "points": points.tolist()})
     assert found["floors"] == [b["floors_of"] for b in houses] and found["top"] == [b["floors"] for b in houses]
     assert found["upstairs"] == 3 and found["words"] == ["ground floor", "2nd floor", "3rd floor", "11th floor", "22nd floor"]
-    way = np.linspace(0, 2 * np.pi, 3600, endpoint=False)
-    for (x, y), depth in zip(points, found["depth"]):            # so far one is inside whichever way one goes, and a little further one is out
-        ring = lambda r: inside(x + r * np.cos(way), y + r * np.sin(way), 1e-6)
-        assert ring(depth - 1e-3).all() and not ring(depth * 1.0001 + 0.01).all()
+    assert sorted(found["walls"]) == sorted(house.outer_walls[:, :4].tolist()) and len(points) > 200 and found["inside"]
+    assert np.allclose(found["depth"], house.depth(points), atol=1e-9)
 
 
 def test_how_a_place_is_told(offered):

@@ -20,7 +20,7 @@ export function floorPlan({ b, floor, users, pick }) {
   const say = svg('text', { x: W - EDGE, y: H - 7, class: 'fp-say end' }), dot = svg('circle', { r: 4, class: 'fp-here', visibility: 'hidden' }); s.append(say, dot);
   const at = e => { const r = s.getBoundingClientRect(), f = W / r.width; return [+(x0 + ((e.clientX - r.left) * f - EDGE) / k).toFixed(1), +(y1 - ((e.clientY - r.top) * f - EDGE) / k).toFixed(1)]; };
   if (pick) {
-    s.onpointermove = e => { const p = at(e), ok = isInside(wings, ...p); dot.setAttribute('visibility', ok ? 'visible' : 'hidden'); dot.setAttribute('cx', X(p[0])); dot.setAttribute('cy', Y(p[1])); say.textContent = ok ? `${depthOf(wings, ...p).toFixed(1)} m behind the wall` : ''; };
+    s.onpointermove = e => { const p = at(e), ok = isInside(wings, ...p); dot.setAttribute('visibility', ok ? 'visible' : 'hidden'); dot.setAttribute('cx', X(p[0])); dot.setAttribute('cy', Y(p[1])); say.textContent = ok ? `${depthOf(all, ...p).toFixed(1)} m behind the wall` : ''; };
     s.onpointerleave = () => { dot.setAttribute('visibility', 'hidden'); say.textContent = ''; };
     s.onclick = e => { const p = at(e); if (isInside(wings, ...p)) pick(p); };
   }

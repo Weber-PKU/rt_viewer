@@ -75,11 +75,11 @@ A diffuse path was traced for one station polarisation and orientation. After yo
 
 ![Explore: the building of a user is opened, and the paths come through its wall](../screenshots/indoors.png)
 
-When the user of a link is on a floor of a building or sits in a car, the *User* card says so. For somebody inside it names the building, the floor and the distance to the nearest outer wall. It also gives the kind of wall with its loss, and what every metre inside takes.
+When the user of a link is on a floor of a building or sits in a car, the *User* card says so. For somebody inside it names the building and the floor. It also gives the kind of wall and the distance to the nearest outer wall, each with its loss, and how much the loss differs from room to room.
 
 The building of such a user is opened: everything above the floor is taken off, in *Rays*, *Plan* and *Realistic* alike. The house button in the corner of the scene closes it and opens it again. The line round the floor has the colour of the kind of wall, blue for low loss and red for high loss.
 
-Rooms are not modelled. The engine takes the building away while it looks for the paths of a user inside, and then weakens each path by the wall it crosses and by its way inside. So the rays are drawn straight through the wall, and *Line of sight* means a straight path through it.
+Rooms are not modelled. The engine takes the building away while it looks for the paths of a user inside, and then weakens them by the wall and by how deep inside the user is. So the rays are drawn straight through the wall, and *Line of sight* means a straight path through it.
 
 ### Comparing
 
@@ -165,7 +165,7 @@ Click a building on the map, or choose it by name. It opens down to the chosen f
 
 **In a moving scene** floors and cars belong to the world. New people are collected in a list, with whether they stand or walk. For a user in a car, choose the type, the speed and the direction, then click its place on the map. The loss beside each type was measured with the engine. *Make this world* writes a new world with everybody of the old one and those in the list, and takes it for the job. If somebody would touch a wall or another body, the engine says so and nothing is made. Waves reach a user in a car through its windows, so transmission through glass is switched on with the first car.
 
-Every building with users needs launches of its own. *What it takes* says how much longer the run becomes.
+Every building with users needs launches of its own. *What it takes* says how much longer the run becomes. In a still scene one launch misses more of the power for users inside than for those outside. Four launches, `[7, 8, 9, 10]` under *Several launches* in the advanced settings of step 6, find most of it.
 
 ### Running a job
 

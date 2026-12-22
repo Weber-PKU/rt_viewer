@@ -20,7 +20,7 @@ const HAZE = new THREE.Color(0.60, 0.70, 0.80), SUN = new THREE.Color(1.0, 0.93,
 const EYE = 1.6, MOVING_AREA = 70;                                // eye height; half the width of the area in which moving bodies cast shadows
 const NEAR = 0.3;                                                 // nearest distance that is drawn, on the ground
 const POLE = 0.09;                                                // radius of a station's pole, metres
-const NEAR_USER = 14, OVER_USER = 2.6;                            // metres to the user the camera goes along with, and above their head when it comes from afar
+const NEAR_USER = 14, OVER_USER = 2.6;                            // metres from the user the camera goes along with, and above the point it looks at, when it comes from afar
 
 // The shade in corners is found from the surfaces alone: both sides of them, without glass and without leaves, whose pictures
 // are mostly empty.

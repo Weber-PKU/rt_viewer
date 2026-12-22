@@ -178,6 +178,18 @@ def test_exports_are_listed_from_the_project(svc, tmp_path, monkeypatch):
     assert x["id"].endswith("_a_b") and x["status"] == "done" and x["links"] == 1 and x["request"]["links"] == [1]
 
 
+def test_cancel_leaves_a_record_and_no_data(svc, tmp_path):
+    job = export.start(svc.store, {"run": RUN, "links": "all", "device": "cpu"}, tmp_path)
+    t0 = time.time()
+    while not list(job.out.glob("H_*.npy")) and time.time() - t0 < 60:
+        time.sleep(0.1)
+    export.cancel(job.id)
+    while job.status == "running" and time.time() - t0 < 90:
+        time.sleep(0.1)
+    assert job.status == json.loads((job.out / "export.json").read_text())["status"] == "cancelled"
+    assert not list(job.out.glob("*.npy"))
+
+
 def test_projects_root_opens_what_arrives(tmp_path):
     import shutil
     store = engine.Store((), 0.5)

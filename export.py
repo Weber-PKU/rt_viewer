@@ -155,6 +155,8 @@ def _run_tool(job: Job, run, request: dict, info: dict):
             while p.poll() is None:
                 if job.cancel:
                     p.kill(); p.wait()
+                    for f in [*job.out.glob("*.np[yz]"), *job.out.glob("*.pt")]:       # half-written data; the record stays
+                        f.unlink(missing_ok=True)
                     _mark(job.out, status="cancelled", finished=time.strftime("%Y-%m-%d %H:%M:%S %z"))
                     return job.finish("cancelled")
                 try:

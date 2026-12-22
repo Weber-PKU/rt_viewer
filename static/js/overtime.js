@@ -1,6 +1,6 @@
 // The chart Over time of a tracking run: curves stored with the run, and those computed on request.
-import { CLASS_NAME, decode, h } from './util.js';
-import { CLASS_COLOR, paint } from './theme.js';
+import { $, CLASS_NAME, decode, h } from './util.js';
+import { CLASS_COLOR, isDark, paint } from './theme.js';
 import { empty as emptyChart, lines } from './charts.js';
 import { clamp, forLink, frameCount, isTrack, postJson, S, stepMs, TR } from './state.js';
 import { canvasesFor, chartEls, drawChart, drawModal } from './channelviews.js';
@@ -48,9 +48,25 @@ export function drawPot() {
   if (!isTrack() || potRaf) return;
   potRaf = requestAnimationFrame(() => { potRaf = 0; drawChart('pot', chartEls.pot.plot, chartEls.pot.sub); if (S.modal && S.modal.id === 'pot') drawModal(); });
 }
-
+// The present time is a line of its own over the chart: moving it does not draw the thousands of samples again.
+export function moveCursor(plots = [chartEls.pot.plot, $('modalPlot')]) {
+  const T = TR().time, x = (S.tick - T.start_ms) / Math.max(1, T.stop_ms - T.start_ms);
+  for (const plot of plots) {
+    const box = plot.parentElement, line = box.querySelector('.pot-now') || box.appendChild(h('i', { class: 'pot-now' }));
+    line.hidden = plot !== chartEls.pot.plot && !(S.modal && S.modal.id === 'pot'); if (line.hidden) continue;
+    Object.assign(line.style, { left: `${plot.offsetLeft + POT_ML + x * (plot.clientWidth - POT_ML - POT_MR)}px`, top: `${plot.offsetTop + 8}px`, height: `${plot.clientHeight - 34}px` });
+  }
+}
+// The curves are drawn when something about them changed: what is shown, how much of it has arrived, the size, the theme.
+const drawn = new WeakMap();
 export function drawPotChart(plot, sub) {
   if (!isTrack()) return;
+  moveCursor([plot]);
+  const A = S.resp.A, p = S.pinned && S.pinned.ray, key = [S.runA, S.linkId, S.view.pot, isDark(), plot.clientWidth, plot.clientHeight, A && A.track && A.track.preview_tick, p && p.chain, S.view.pot === 'snr' && JSON.stringify(S.settings), [...S.series.values()].map(s => `${s.key}${s.status}${s.done}${s.names.length}`)].join('|');
+  if (drawn.get(plot) === key && plot.querySelector('canvas')) return;
+  drawPotCurves(plot, sub); drawn.set(plot, key);
+}
+function drawPotCurves(plot, sub) {
   const T = TR().time, [cv] = canvasesFor(plot, 1);
   const tot = ensureSeries('total', null);
   if (!tot.names.length) { sub.textContent = ''; return emptyChart(cv, tot.error ? tot.error : 'reading the blocks of this link …'); }
@@ -60,12 +76,11 @@ export function drawPotChart(plot, sub) {
   if (S.view.pot === 'snr') {                                  // the Metrics card's SNR, exact, every 10 ms, with the current Parameters
     const set = forLink(S.settings, S.det.A, S.linkId);
     const sn = ensureSeries('snr', JSON.stringify(set), set);
-    const vl = [{ x: S.tick, color: 'accent', dash: [] }];
     if (!sn.names.length) { sub.textContent = ''; return emptyChart(cv, sn.error ? sn.error : 'computing the SNR …'); }
     sub.textContent = (sn.status === 'running' ? `computing ${Math.round(sn.done / sn.n * 100)}% · ` : '') + (sn.error ? sn.error + ' · ' : '')
       + `link ${S.linkId} · SNR of the Metrics card (panel, current Parameters), every ${sn.step} ms · click to move the time`;
     return lines(cv, [{ y: sn.arrays.snr, x0: sn.t0 - sn.step / 2, dx: sn.step, color: 'ink', width: 2, name: 'SNR' }],
-      { x: [T.start_ms, T.stop_ms], vlines: vl, pad: 4, xlabel: 'tick (ms)', ylabel: 'SNR (dB)', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
+      { x: [T.start_ms, T.stop_ms], pad: 4, xlabel: 'tick (ms)', ylabel: 'SNR (dB)', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
   }
   if (CURVES[S.view.pot]) {                                     // stored with the run
     const c = CURVES[S.view.pot], cu = ensureSeries('curves', null), what = `link ${S.linkId} · ${c.note}`;
@@ -73,7 +88,7 @@ export function drawPotChart(plot, sub) {
     c.lines.forEach(([nm, color, name, k]) => add(cu, nm, { y: k ? cu.arrays[nm].map(v => v * k) : cu.arrays[nm], color, width: 1.6, name }));
     const all = ser.flatMap(s => [...s.y]).filter(isFinite), lo = Math.min(0, ...[Math.min(...sample(all))]), hi = Math.max(...sample(all));
     sub.replaceChildren(what, ...(c.lines.length > 1 ? c.lines.flatMap(([, color, name]) => [' · ', h('span', { style: { color: paint(color), fontWeight: 600 } }, name)]) : []), ' · click to move the time');
-    return lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: [{ x: S.tick, color: 'accent', dash: [] }], ylim: all.length ? [c.signed ? lo - 2 : 0, hi * 1.08 + 1e-6] : [0, 1], xlabel: 'time (ms)', ylabel: c.unit, xname: 't', xunit: 'ms', xdigits: stepMs() < 1 ? 3 : 0, ml: POT_ML });
+    return lines(cv, ser, { x: [T.start_ms, T.stop_ms], ylim: all.length ? [c.signed ? lo - 2 : 0, hi * 1.08 + 1e-6] : [0, 1], xlabel: 'time (ms)', ylabel: c.unit, xname: 't', xunit: 'ms', xdigits: stepMs() < 1 ? 3 : 0, ml: POT_ML });
   }
   if (S.view.pot === 'cls') {
     ['los', 'specular', 'diffraction', 'transmission'].forEach(c => add(tot, c, { color: { los: CLASS_COLOR.los, specular: CLASS_COLOR.specular, diffraction: CLASS_COLOR.diffraction, transmission: CLASS_COLOR.transmission }[c], width: 1.2, name: c === 'transmission' ? 'Transmission' : CLASS_NAME[c] }));
@@ -87,7 +102,7 @@ export function drawPotChart(plot, sub) {
   add(tot, 'total', { color: 'ink', width: 2, name: 'total' });
   const p = S.pinned && S.pinned.ray && S.pinned.ray.chain != null ? S.pinned.ray : null;
   if (p) { const ss = ensureSeries('paths', [[p.pass, p.chain]]); if (ss.names.length) add(ss, ss.names[0], { color: 'accent', width: 2.4, name: 'pinned path' }); }
-  const vl = [{ x: S.tick, color: 'accent', dash: [] }];
+  const vl = [];
   const pt = S.resp.A && S.resp.A.track && S.resp.A.track.preview_tick;
   if (pt != null) vl.push({ x: pt, color: 'axis', dash: [2, 3] });
   sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · path gain, without diffuse · click to move the time${note}`;

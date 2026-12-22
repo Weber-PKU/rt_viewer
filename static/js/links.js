@@ -10,6 +10,7 @@ import { refresh } from './request.js';
 import { applyTracks, colourCarrier, fetchWorld } from './world.js';
 import { drawPot } from './overtime.js';
 import { polarNow } from './polarview.js';
+import { selectInReal } from './shape.js';
 
 export function buildLinkFilters(d) {
   const tk = !!d.track;
@@ -107,7 +108,7 @@ export function selectLink(id, reframe = false, keepCamera = false) {
   if (!keepCamera) scene.frameLink();
   if (isTrack()) { colourCarrier(); applyTracks(); fetchWorld(S.tick); }
   scene.setStations('A', S.det.A.stations, l.bs, null);
-  selectPath(null);
+  selectPath(null); selectInReal();
   updateUrl();
   const w = (S.det.A.walks || []).find(w => w.links.includes(id)) || null;
   if (!w) S.walk = null;

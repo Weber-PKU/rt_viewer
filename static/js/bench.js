@@ -34,10 +34,15 @@ export async function showBench(page) {
   B.fields = new Fields(B.options.fields);
   if (!B.draft) {
     const kept = Draft.restore(B.options);
-    B.draft = kept ? kept.draft : new Draft(B.options, 'tracked'); B.server = { gpu: 0, ...B.options.server, ...(kept && kept.server) };
+    B.draft = kept ? kept.draft : newDraft('tracked'); B.server = { gpu: 0, ...B.options.server, ...(kept && kept.server) };
   }
   if (!ui) build(page);
   openStep(B.step); loadWorld(); changed();
+}
+// A fresh draft; it begins with the world of the run that is open.
+export function newDraft(kind, words = {}) {
+  const run = B.ctx.getRun(), w = run && run.det.info && run.det.info.world;
+  return new Draft(B.options, kind, { ...words, world: w && w.spec && w.spec.id });
 }
 export function hideBench() { stopProgress(); play(false); }
 

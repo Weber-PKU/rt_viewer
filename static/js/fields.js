@@ -28,13 +28,13 @@ export function rate(f, v) {
 
 // Large numbers are shown in millions, a carrier in GHz: {k: factor, text: unit}.
 export function unitOf(f) {
-  if (f.unit === 'Hz' && (f.max || f.default) >= 1e9) return { k: 1e9, text: 'GHz' };
-  if (f.unit === 'Hz') return { k: 1e3, text: 'kHz' };
-  if (!f.unit && (f.max || 0) >= 1e6) return { k: 1e6, text: 'million' };
+  const usual = typeof f.default === 'number' ? f.default : (f.choices || [])[0] || f.max || 0;
+  if (f.unit === 'Hz') return usual >= 1e9 ? { k: 1e9, text: 'GHz' } : { k: 1e3, text: 'kHz' };
+  if (usual >= 1e6) return { k: 1e6, text: `million${f.unit ? ' ' + f.unit : ''}` };
   return { k: 1, text: f.unit || '' };
 }
 const short = v => +v.toPrecision(4);
-const range = f => { const u = unitOf(f); return `${short(f.good[0] / u.k)}–${short(f.good[1] / u.k)}${u.text ? ' ' + u.text : ''}`; };
+const range = f => { const u = unitOf(f), [a, b] = f.good.map(v => short(v / u.k)); return `${a === b ? a : `${a}–${b}`}${u.text ? ' ' + u.text : ''}`; };
 
 // What to say about the value next to its control: the recommendation, or the risk.
 export function remark(f, v) {
@@ -84,7 +84,7 @@ export function band(f, value, set) {
   const to = v => Math.max(0, Math.min(1, log ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo))), from = x => log ? lo * (hi / lo) ** x : lo + x * (hi - lo);
   const round = v => f.kind === 'integer' ? Math.round(+v.toPrecision(2)) || 1 : +v.toPrecision(2), pc = x => `${fmt(x * 100, 2)}%`;
   const knob = h('i', { class: 'fd-knob', style: { left: pc(to(value ?? lo)) } });
-  const box = h('div', { class: 'fd-band', title: `recommended ${range(f)}` }, h('i', { class: 'fd-good', style: { left: pc(to(f.good[0])), width: pc(to(f.good[1]) - to(f.good[0])) } }),
+  const box = h('div', { class: 'fd-band', title: `recommended ${range(f)}` }, h('i', { class: 'fd-good', style: { left: pc(to(f.good[0])), width: pc(Math.max(0.03, to(f.good[1]) - to(f.good[0]))) } }),
     f.risky_above !== null ? h('i', { class: 'fd-risky', style: { left: pc(to(f.risky_above)), right: 0 } }) : null, f.risky_below !== null ? h('i', { class: 'fd-risky', style: { left: 0, width: pc(to(f.risky_below)) } }) : null, knob);
   const drag = e => { const r = box.getBoundingClientRect(), v = round(from(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)))); knob.style.left = pc(to(v)); set(v); };
   box.onpointerdown = e => { box.setPointerCapture(e.pointerId); drag(e); box.onpointermove = drag; };

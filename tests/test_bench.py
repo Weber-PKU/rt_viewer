@@ -113,7 +113,7 @@ def test_a_job_is_described_saved_and_refused(site, offered):
 @needs_node
 def test_the_job_names_only_what_differs(offered):
     out = run_js("draft.js", """
-        const d = new M.Draft(given, 'tracked', ' run_1 ', ''), jobs = {plain: d.job()};
+        const d = new M.Draft(given, 'tracked', {name: ' run_1 '}), jobs = {plain: d.job()};
         d.station('B').position = [60, 1, 10]; jobs.moved = d.job();
         d.station('B').azimuth_deg = 45; d.station('A').on = false; jobs.turned = d.job();
         const x = d.addStation([5, 6, 12]); jobs.added = d.job(); d.resetStation(d.station('B')); d.removeStation('B'); d.removeStation(x.name); d.station('A').on = true; jobs.back = d.job();
@@ -133,7 +133,7 @@ def test_the_job_names_only_what_differs(offered):
 @needs_node
 def test_a_still_scene_takes_a_file_or_placed_users(offered):
     out = run_js("draft.js", """
-        const d = new M.Draft(given, 'static', 's'), jobs = {file: d.job()};
+        const d = new M.Draft(given, 'static', {name: 's'}), jobs = {file: d.job()};
         d.every = 2; jobs.half = d.job(); d.points = []; jobs.none = d.missing(); d.points.push([1, 2, 1.5], [3, 4, 1.5]); jobs.placed = d.job(); return jobs;""", offered)
     assert out["file"]["probes"] == "channels/s/links_v1.json" and "part" not in out["file"] and out["half"]["part"] == [0, 2]
     assert out["placed"]["points"] == [[1, 2, 1.5], [3, 4, 1.5]] and "probes" not in out["placed"] and "part" not in out["placed"] and "Place" in out["none"]
@@ -144,7 +144,7 @@ def test_a_still_scene_takes_a_file_or_placed_users(offered):
 @needs_node
 def test_a_draft_survives_a_reload_of_its_own_site_only(offered):
     out = run_js("draft.js", """
-        const d = new M.Draft(given, 'tracked', 'kept'); d.users.delete(0); d.station('A').on = false; d.settings.discovery_ms = 5; d.keep({alias: 'h'});
+        const d = new M.Draft(given, 'tracked', {name: 'kept'}); d.users.delete(0); d.station('A').on = false; d.settings.discovery_ms = 5; d.keep({alias: 'h'});
         const k = M.Draft.restore(given); return [k.draft.job(), d.job(), k.server, M.Draft.restore({...given, site: 'other'})];""", offered)
     assert out[0] == out[1] and out[2] == {"alias": "h"} and out[3] is None
 

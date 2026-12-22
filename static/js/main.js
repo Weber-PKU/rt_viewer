@@ -22,6 +22,7 @@ import { exportCharts, exportCsv, exportJson, exportScene } from './saveview.js'
 import { renderTrackTimeline, setRatePills, setTick, setupSceneResize, setupScrub, togglePlay, trackReadout } from './timeline.js';
 import { applyTracks, buildAgents, buildTracks, clearWorld, colourCarrier, fetchWorld, initWorld, setTrackMode, trackGroup } from './world.js';
 import { onTheme, toggleTheme } from './theme.js';
+import { leaveShape, locateInReal, realOn, restoreShape } from './shape.js';
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
@@ -37,11 +38,10 @@ async function init() {
   attachHover($('charts'), $('chartTip')); attachHover($('exBelow'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
   $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
-  pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], '3d', v => scene.setView(v));
   pills($('pickMode'), [['link', 'Link'], ['path', 'Path']], 'link', v => scene.setOpts({ pick: v }));
   setBasisPills();
   buildDrawControls();
-  $('frameBtn').onclick = () => S.mode === 'export' ? frameRun() : scene.frameLink();
+  $('frameBtn').onclick = () => S.mode === 'export' ? frameRun() : realOn() ? locateInReal() : scene.frameLink();
   $('layersBtn').onclick = () => { $('layers').hidden = !$('layers').hidden; $('layersBtn').classList.toggle('on', !$('layers').hidden); };
   buildLayers();
   const clip = $('clipZ'), op = $('opac');
@@ -144,14 +144,14 @@ export function setMode(m) {
   if (S.playing && m !== was) togglePlay();
   if (was === 'export' && m !== 'export') {
     hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
-    pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], S.shape || '3d', v => scene.setView(v)); scene.setView(S.shape || '3d');
+    restoreShape();
     if (S.linkId !== null) selectLink(S.linkId);
     requestAnimationFrame(() => { scene.resize(); applyCompare(); });  // the comparison comes back; what was drawn while hidden had no size
   }
   if (m === 'export') {
-    if (was !== 'export') S.shape = scene.mode;
+    leaveShape();
     scene.setCompare('off'); for (const id of ['tagA', 'tagB', 'splitHandle']) $(id).hidden = true; scene.setOpts({ link: false }); scene.setStations('A', S.det.A.stations, '*', null);
-    pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], 'plan', v => scene.setView(v)); scene.setView('plan');
+    pills($('viewMode'), [['3d', 'Oblique'], ['plan', 'Plan']], 'plan', v => scene.setView(v)); scene.setView('plan');
     requestAnimationFrame(() => { scene.resize(); frameRun(); });
     if (isTrack()) { colourCarrier(); renderTrackTimeline(); }
     showExport().then(() => { if (isTrack()) fetchWorld(S.tick); else drawWorld(); });
@@ -214,7 +214,7 @@ export async function loadRun(id, keepLink, tick = null) {
   buildParams();
   renderLinkList();
   selectLink(S.linkId, true);
-  if (S.mode !== 'explore') setMode(S.mode);
+  if (S.mode === 'explore') restoreShape(); else setMode(S.mode);
 }
 
 export function updateUrl() {

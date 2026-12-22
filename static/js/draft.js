@@ -8,15 +8,15 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 const KEY = 'rtv.draft';
 
 export class Draft {
-  // options: the engine's answer to `options`; kind: 'tracked' (a moving world) or 'static' (a still scene)
-  constructor(options, kind, name = '', note = '') {
+  // options: the engine's answer to `options`; kind: 'tracked' (a moving world) or 'static' (a still scene); world: the one to
+  // begin with, if the site has it
+  constructor(options, kind, { name = '', note = '', world = null } = {}) {
     this.options = options; this.kind = kind; this.name = name; this.note = note;
     this.settings = clone(options[kind]);                                  // every production setting, as a job holds it
     this.stations = options.station_list.map(s => ({ name: s.name, on: true, home: place(s), ...place(s) }));
     this.points = null;                                                     // still scene: users placed by hand, or null for a file
     this.every = 1;                                                         // still scene: one in so many users of the file
-    const usual = (options.fields.find(f => f.path === 'world.id') || {}).default;
-    if (kind === 'tracked') this.setWorld((options.worlds.find(w => w.id === usual) || options.worlds[0] || {}).id);
+    if (kind === 'tracked') this.setWorld((options.worlds.find(w => w.id === world) || options.worlds[0] || {}).id);
     else this.setFile((options.users_files[0] || {}).file || '');
   }
 
@@ -86,7 +86,7 @@ export class Draft {
     try {
       const k = JSON.parse(sessionStorage.getItem(KEY));
       if (!k || k.site !== options.site) return null;
-      const d = new Draft(options, k.kind, k.name, k.note);
+      const d = new Draft(options, k.kind, k);
       Object.assign(d, { settings: k.settings, stations: k.stations, points: k.points, every: k.every, users: k.users && new Set(k.users) });
       return { draft: d, server: k.server };
     } catch { return null; }

@@ -6,12 +6,13 @@ import { renderMetrics } from './cards.js';
 import { renderCharts, renderFrameViews } from './channelviews.js';
 import { selectLink } from './links.js';
 import { updateUrl } from './main.js';
-import { drawPot } from './overtime.js';
+import { moveCursor } from './overtime.js';
 import { refreshTick } from './request.js';
 import { fetchWorld, worldBusy } from './world.js';
+import { realOn, realStep, realStopped, realTime } from './shape.js';
 
 export function setRatePills() {
-  const mode = isTrack() ? 'track' : S.walk ? 'walk' : 'frames';
+  const mode = isTrack() && S.shape === 'real' && S.mode === 'explore' ? 'real' : isTrack() ? 'track' : S.walk ? 'walk' : 'frames';
   if (S._rateMode === mode) return;
   S._rateMode = mode;
   const unit = S.walk ? 'steps/s' : 'ms/s';                       // the units ride in the dropdowns' text
@@ -19,10 +20,11 @@ export function setRatePills() {
     el.innerHTML = ''; el.append(selectEl(vals.map(v => [v, label(v)]), value, v => set(+v)));
   };
   const k = v => `${v >= 1000 ? `${v / 1000}k` : v} ${unit}`;
-  if (isTrack()) drop($('rate'), [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000], S.trackRate, v => { S.trackRate = v; }, k);
+  if (mode === 'real') drop($('rate'), [100, 250, 500, 1000, 2000], S.realRate, v => { S.realRate = v; }, v => `${v / 1000}×`);
+  else if (isTrack()) drop($('rate'), [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000], S.trackRate, v => { S.trackRate = v; }, k);
   else if (S.walk) drop($('rate'), [0.5, 1, 2, 3, 5, 10], S.walkRate, v => { S.walkRate = v; }, k);
   else drop($('rate'), [5, 10, 20, 50, 100, 200, 500, 1000], S.rate, v => { S.rate = v; }, k);
-  $('fps').hidden = !!S.walk;
+  $('fps').hidden = !!S.walk || mode === 'real';
   drop($('fps'), [1, 2, 3, 5, 10, 15, 20, 30, 60], S.fps, v => { S.fps = v; }, v => `${v} fps`);
 }
 
@@ -59,7 +61,7 @@ export function setTick(t) {
   t = snap(+t);
   if (t === S.tick && S.resp.A && S.resp.A.track && S.resp.A.track.tick === t) return;
   if (S.mode === 'export') { S.tick = t; trackReadout(); fetchWorld(t); updateUrl(); return; }
-  S.tick = t; trackReadout(); if (!S.playing) fetchWorld(t); drawPot(); updateUrl(); refreshTick();   // playing: the response brings the world
+  S.tick = t; realTime(t); trackReadout(); if (!S.playing) fetchWorld(t); moveCursor(); updateUrl(); refreshTick();   // playing: the response brings the world
 
 }
 
@@ -164,11 +166,12 @@ export function togglePlay() {
   if (!S.playing && frameCount() <= 1) return;
   S.playing = !S.playing;
   $('playIcon').innerHTML = S.playing ? '<path d="M4.5 3.5h2.5v9H4.5zM9 3.5h2.5v9H9z" fill="currentColor"/>' : '<path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/>';
-  if (!S.playing) { cancelAnimationFrame(playT); return; }
+  if (!S.playing) { cancelAnimationFrame(playT); if (realOn()) realStopped(); return; }
   let last = performance.now(), acc = 0, shown = 0;
   const tick = now => {
     if (!S.playing || !S.resp.A) return;
     const due = now - shown >= 1000 / (S.fps || 5);          // at most S.fps frames per second (default 5)
+    if (realOn()) { realStep((now - last) / 1000 * S.realRate); last = now; playT = requestAnimationFrame(tick); return; }
     if (isTrack()) {                                        // the next tick once the last response has arrived
       acc += (now - last) / 1000 * S.trackRate; last = now;
       if (!(S.mode === 'export' ? worldBusy : S.pending) && due && acc >= stepMs()) { shown = now; const T = TR().time, adv = Math.floor(acc / stepMs()) * stepMs(); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }

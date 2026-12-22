@@ -237,3 +237,18 @@ def test_a_static_export_is_checked_before_it_starts(srv):
         st, out = ask(**spec)
         assert st == 400 and words in out["error"], (spec, out)
     assert ask(settings={"bs": {"polarization": "V"}}, diffuse="none")[0] == 200
+
+
+def test_jobs_and_trials_only_for_who_may_use_this_computer(monkeypatch):
+    """On localhost or with the access key; a server that others reach without one shows the page but writes no job and uses no GPU."""
+    import trial
+    monkeypatch.setattr(trial, "problem", lambda: None)
+    h = type("H", (server.Handler,), {"__init__": lambda self: None})()
+    for host, key, allowed in (("127.0.0.1", None, True), ("0.0.0.0", None, False), ("0.0.0.0", "k" * 20, True)):
+        h.bind_host, h.key = host, key
+        assert (h._trial_problem() is None) is allowed
+        if not allowed:
+            for what in ("save", "trial"):
+                with pytest.raises(server.HttpError) as e:
+                    h._new_post(what, {"job": {}, "rays": 1e6, "links": [["N", 0]]})
+                assert e.value.code == 403 and "key" in str(e.value)

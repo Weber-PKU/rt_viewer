@@ -457,8 +457,9 @@ export class SceneView {
     cam.updateProjectionMatrix();
   }
 
+  hide(on) { this.hidden = on; this.renderer.domElement.hidden = on; for (const l of Object.values(this.labels).flat()) l.el.style.visibility = on ? 'hidden' : ''; if (!on) this.resize(); }
   render() {
-    if (this._raf) return;
+    if (this._raf || this.hidden) return;
     this._raf = requestAnimationFrame(() => { this._raf = null; this._render(); });
   }
 

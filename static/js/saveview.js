@@ -2,11 +2,12 @@
 import { CLASSES, download } from './util.js';
 import { color } from './theme.js';
 import { runs, S, scene, seqText } from './state.js';
+import { realOn, realView } from './shape.js';
 
 // Names and contents follow the responses on screen, not the selection that may already have moved on.
 const base = id => (id || 'run').split('/').pop();
 export const stem = () => { const A = S.resp.A; return A ? `${base(A.run)}_link${A.link.id}${A.track ? '_t' + A.track.tick : ''}${S.resp.B ? '_vs_ref_' + base(S.resp.B.run) : ''}` : 'rt_viewer'; };
-export function exportScene() { download(stem() + '_scene.png', scene.screenshot()); }
+export function exportScene() { download(stem() + '_scene.png', realOn() ? realView().screenshot() : scene.screenshot()); }
 export function exportCharts() {
   const cards = [...document.querySelectorAll('#charts .chart:not([hidden])')];
   if (!cards.length) return;

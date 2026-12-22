@@ -46,6 +46,7 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("application/octet-stream", ".ply")
+mimetypes.add_type("model/gltf-binary", ".glb")
 
 
 class HttpError(Exception):
@@ -299,13 +300,21 @@ class Handler(BaseHTTPRequestHandler):
             if not part.endswith(".ply"):
                 part += ".ply"
             return self._file(run.path / "scene" / "agents" / part, root=run.path / "scene" / "agents", cache=True)
+        if u.path == "/api/track/motion":                    # the movement of the world over the run's window, for smooth drawing
+            run = track.service(self.store).run(self._need(q, "run"))
+            return self._json(run.poses().motion(run.t0, run.t1))
+        if u.path == "/api/visual":                          # a file of the realistic view (visual/ of the project)
+            root = visual_folder(self.store.run(self._need(q, "run")))
+            if root is None:
+                raise HttpError(404, "this project has no realistic view")
+            return self._file(root / self._need(q, "file"), root=root, cache=True)
         if u.path == "/api/run":
             rid = self._need(q, "id")
             run = self.store.run(rid)
-            if getattr(run, "kind", None) == "track":
-                return self._json(run.details())
-            self.store.preload(run, q.get("bs"))
-            return self._json(run_details(self.store, rid))
+            tracked = getattr(run, "kind", None) == "track"
+            if not tracked:
+                self.store.preload(run, q.get("bs"))
+            return self._json({**(run.details() if tracked else run_details(self.store, rid)), "visual": visual_folder(run) is not None})
         if u.path == "/api/scene":
             run = self.store.run(self._need(q, "run"))
             name = Path(self._need(q, "file")).name
@@ -442,6 +451,12 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(404, "no such file")
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self._send(200, path.read_bytes(), ctype, cache=cache)
+
+
+def visual_folder(run) -> Path | None:
+    """The folder of the realistic view of a run's project, or None if it brings none."""
+    d = Path(run.project.path) / "visual"
+    return d if (d / "scene.json").is_file() else None
 
 
 def run_health(run) -> dict:

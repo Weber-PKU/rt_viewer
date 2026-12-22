@@ -6,8 +6,8 @@
 import { copyText, fmt, fmtInt, h, more, POL_TEXT, PATTERN_TEXT, slants } from './util.js';
 import { numInput, pillsEl, selectEl } from './controls.js';
 import { fieldRow, getAt, setAt } from './fields.js';
-import { Draft, inWords } from './draft.js';
-import { B, changed, drawScene, hours, loadWorld, openStep, panelOf, redraw, size, startAdding } from './bench.js';
+import { inWords } from './draft.js';
+import { B, changed, newDraft, drawScene, hours, loadWorld, openStep, panelOf, redraw, size, startAdding } from './bench.js';
 import { tryBody, trySum } from './trialview.js';
 import { followBody } from './progressview.js';
 
@@ -19,12 +19,12 @@ const note = (...t) => h('div', { class: 'note' }, ...t);
 // Fields shown by hand, with their short names. The rest go under "More settings".
 const LABEL = {
   'scene.detail': 'Detail', 'scene.clutter': 'Street furniture', 'system.carrier_hz': 'Carrier', 'system.num_prb': 'Width in PRB', 'system.scs_hz': 'Subcarriers',
-  'foliage.model': 'Trees', 'foliage.season': 'Season', 'world.ue_orientation': 'Holding', blockage: 'Bodies', discovery_ms: 'Find paths', launch_max: 'Repeat up to', solve_ms: 'CSI step',
+  'foliage.model': 'Trees', 'foliage.season': 'Season', 'world.ue_orientation': 'Holding', blockage: 'Bodies', discovery_ms: 'Find paths', launch_max: 'Launches, up to', solve_ms: 'CSI step',
   'pass1.samples_per_src': 'Main rays', 'pass1.max_depth': 'Main depth', 'pass2.samples_per_src': 'Diffuse rays', 'pass2.max_depth': 'Diffuse depth',
 };
 const WORDS = { cut: 'cut a path', knife_edge: 'shade it gradually', random: 'any way', heading: 'facing ahead' };
-const BY_HAND = new Set(['name', 'note', 'site', 'stations', 'bs', 'ues', 'world.id', 'world.kind', 'window.start_ms', 'window.stop_ms', 'probes', 'points', 'part', 'server_alias', 'scene.version', 'scene.rt_dir', 'system.panel', 'system.ue', 'sionna_rt', ...Object.keys(LABEL)]);
-const stepOf = path => /^(scene|library_version|foliage|material)/.test(path) ? 'scene' : /^(system|stations)/.test(path) ? 'stations' : /^(world|window|ues|blockage|probes|points|part|max_probes|traj)/.test(path) ? 'users' : 'cost';
+const BY_HAND = new Set(['name', 'note', 'site', 'stations', 'bs', 'ues', 'world.id', 'world.kind', 'window.start_ms', 'window.stop_ms', 'probes', 'points', 'part', 'server_alias', 'scene.version', 'scene.rt_dir', 'system.panel', 'system.ue', ...['num_rows', 'num_cols', 'pattern', 'polarization'].map(k => `system.panel.${k}`), 'system.ue.pattern', 'system.ue.polarization', 'sionna_rt', ...Object.keys(LABEL)]);
+const stepOf = path => /^(scene|library_version|foliage|material_)/.test(path) ? 'scene' : /^(system|stations)/.test(path) ? 'stations' : /^(world|window|ues|blockage|probes|points|part|max_probes|traj)/.test(path) ? 'users' : 'cost';
 
 // Rows for these fields, as far as the engine knows them and they fit the kind of simulation.
 function fieldRows(...paths) {
@@ -34,10 +34,13 @@ function fieldRows(...paths) {
     return fieldRow(f, B.fields.value(d.settings, p), v => { setAt(d.settings, p, v ?? undefined); changed(); if (p.startsWith('foliage') || p.startsWith('scene')) redraw(); }, LABEL[p] || p, WORDS);
   });
 }
+const GROUP = { pass1: 'Main paths', pass2: 'Diffuse paths', pass3: 'Transmission through panes', guard: 'Buffers', material_overrides: 'Materials' };
 function moreSettings(step) {
   const rest = B.fields.of(B.draft.kind).filter(f => !BY_HAND.has(f.path) && stepOf(f.path) === step).map(f => f.path);
   const set = rest.filter(p => getAt(B.draft.settings, p) !== undefined && JSON.stringify(getAt(B.draft.settings, p)) !== JSON.stringify(getAt(B.options[B.draft.kind], p))).length;
-  return rest.length ? [more(`bench-${step}`, `More settings (${rest.length})${set ? `, ${set} changed` : ''}`, ...fieldRows(...rest))] : [];
+  const groups = new Map();                                                 // fields of one part of the job stay together, under its name
+  for (const p of rest) { const g = p.includes('.') && GROUP[p.split('.')[0]] || ''; groups.set(g, [...(groups.get(g) || []), p]); }
+  return rest.length ? [more(`bench-${step}`, `More settings (${rest.length})${set ? `, ${set} changed` : ''}`, ...[...groups].flatMap(([g, paths]) => [g ? h('div', { class: 'label fd-group' }, g) : null, ...fieldRows(...paths)]).filter(Boolean))] : [];
 }
 
 // ------------------------------------------------------------------------------------------- 1 scene
@@ -45,7 +48,7 @@ const scene = {
   id: 'scene', title: '1  Scene',
   sum: ({ draft: d }) => `${d.kind === 'tracked' ? 'moving world' : 'still scene'}, ${d.settings.scene.version} ${d.settings.scene.detail || ''}`,
   body: ({ draft: d }) => [
-    row('Kind', pillsEl([['tracked', 'Moving world', 'People and vehicles move, and every path is followed over time'], ['static', 'Still scene', 'Users at fixed positions, one instant']], d.kind, k => { B.draft = new Draft(B.options, k, d.name, d.note); B.picked = null; B.trial = null; loadWorld(); changed(); redraw(); })),
+    row('Kind', pillsEl([['tracked', 'Moving world', 'People and vehicles move, and every path is followed over time'], ['static', 'Still scene', 'Users at fixed positions, one instant']], d.kind, k => { B.draft = newDraft(k, { name: d.name, note: d.note }); B.picked = null; B.trial = null; loadWorld(); changed(); redraw(); })),
     ...fieldRows('scene.detail', 'scene.clutter'), ...trees(d), ...moreSettings('scene')],
 };
 // Leaves are one choice for the user: none, in leaf, or bare branches.

@@ -1,5 +1,5 @@
 // Opening a run: reading what it holds and handing it to every part of the page.
-import { clone, get, S, scene, snap } from './state.js';
+import { clone, get, postJson, S, scene, snap } from './state.js';
 import { buildAgents, buildTracks, clearWorld, setTrackMode } from './world.js';
 import { buildDrawControls, renderRunCard } from './cards.js';
 import { buildLinkFilters, renderLinkList, selectLink } from './links.js';
@@ -54,6 +54,13 @@ export async function loadRun(id, keepLink, tick = null) {
   if (S.mode === 'explore') restoreShape(); else setMode(S.mode);
 }
 
+// The same for a project by its folder, which is opened first if it is not yet.
+export async function openFolderIn(folder, view) {
+  await reloadRuns(); let p = S.projects.find(x => x.path === folder);
+  if (!p) { p = (await postJson('/api/projects/open', { path: folder })).project; await reloadRuns(); }
+  if (!S.runs.some(r => r.project === p.key)) throw new Error(p.skipped && p.skipped.length ? `It cannot be read: ${p.skipped[0].reason}` : 'It holds no run that this viewer reads.');
+  await openProjectIn(p.key, view); S.fillProjects();
+}
 // Open the default run of a project in one of the views, reading the list again if it is new.
 export async function openProjectIn(key, view) {
   if (!S.projects.some(p => p.key === key)) await reloadRuns();

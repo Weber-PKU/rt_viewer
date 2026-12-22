@@ -16,7 +16,8 @@ MANIFEST = ".rtviewer"
 MANIFEST_VERSION = 1
 HERE = Path(__file__).resolve().parent
 VERSION = (HERE / "VERSION").read_text(encoding="utf-8").strip()       # of the code this process runs
-RECENT = Path.home() / ".rtviewer" / "recent.json"
+SETTINGS = Path(os.environ.get("RTV_SETTINGS") or Path.home() / ".rtviewer")       # what this viewer remembers from one session to the next
+RECENT = SETTINGS / "recent.json"
 DEPENDENCIES = ("sionna-rt", "mitsuba", "drjit", "torch", "numpy")
 
 _LOCK = threading.RLock()                             # the recent-projects file

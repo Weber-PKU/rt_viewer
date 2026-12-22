@@ -54,10 +54,12 @@ REFUSALS = 16                     # told so at the same time; beyond that a conn
 WORKERS = 8                       # of the requests, how many may compute, load data or run the engine's tools at the same time
 TURN_S = 60                       # how long a request waits for one of these places
 COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
-          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/save", "/api/new/brief", "/api/new/doctor"}
-# What changes files, takes the GPU for work of its own, or runs code: only for someone at this computer, or with the access key.
+          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/save", "/api/new/brief"}
+# What changes files, takes a GPU for work of its own, runs code or reaches another computer: only for someone at this computer, or with the
+# access key.
 WRITES = {"/api/new/save", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
-          "/api/export/discard", "/api/projects/open", "/api/projects/close"}
+          "/api/export/discard", "/api/projects/open", "/api/projects/close", "/api/sim/cards", "/api/sim/start", "/api/sim/prepare", "/api/sim/task", "/api/sim/cancel",
+          "/api/sim/pause", "/api/sim/resume", "/api/sim/stop", "/api/sim/fetch", "/api/sim/keep"}
 READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 mimetypes.add_type("text/javascript", ".js")
@@ -396,6 +398,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"exports": export.listing(self.store, self._need(q, "run"))})
         if u.path.startswith("/api/new/"):
             return self._new_get(u.path.removeprefix("/api/new/"), q)
+        if u.path == "/api/sim/runs":                        # the runs of every computer in use, as they were heard of last
+            import runs
+            return self._json(runs.listing(self.store, self._trusted()))
+        if u.path == "/api/sim/task":
+            import runs
+            return self._json(runs.task(self._need(q, "id")).told())
         if u.path == "/api/run/overview":                    # power of every link over the window (tracked runs)
             return self._json(run_overview(self.store.run(self._need(q, "id"))))
         if u.path == "/api/run/health":                      # tracked runs: monitor summary, time per stage, sizes
@@ -408,7 +416,7 @@ class Handler(BaseHTTPRequestHandler):
                                "links_cached": len(self.store.link_cache)})
         raise HttpError(404, "not found")
 
-    # Simulation: prepare a job, try one instant of it, follow the runs under way
+    # Simulation: prepare a job, and try one instant of it
     def _new_get(self, what: str, q: dict):
         import newrun
         if what == "options":
@@ -422,12 +430,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(newrun.mesh(self._need(q, "folder"), self._need(q, "file")), cache=True)
         if what == "crowns":                                 # the tree crowns of a scene, for the map
             return self._json({"crowns": newrun.crowns(self._need(q, "folder"), q.get("file"))})
-        if what == "progress":
-            import progress
-            return self._json({"runs": progress.runs(self.store)})
-        if what == "doctor":                                 # how one of these runs stands
-            import progress
-            return self._json(progress.judge(self.store, self._need(q, "path")))
         raise HttpError(404, "not found")
 
     def _new_post(self, what: str, b: dict):
@@ -448,13 +450,51 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(trial.run(self.store, job, b.get("t_ms") or 0, self._need(b, "rays"), self._need(b, "links"), str(b.get("tag") or ""), self._client_gone))
         raise HttpError(404, "not found")
 
+    def _sim_post(self, what: str, b: dict):
+        """Runs: start, steer and fetch them. Everything but a look at the doctor is among WRITES."""
+        import computers
+        import newrun
+        import runs
+        if what == "cancel":
+            runs.task(self._need(b, "id")).cancel()
+            return self._json({"ok": True})
+        c = computers.Computer.of(self._need(b, "computer"))
+        self._may_use(c)
+        gpus = newrun.cards(b["cards"]) if b.get("cards") not in (None, []) else None
+        if what == "cards":
+            return self._json(runs.cards(c))
+        if what == "keep":
+            computers.keep(c, b.get("on") is not False)
+            return self._json({"ok": True})
+        if what == "prepare":
+            return self._json(runs.prepare(c).told())
+        if what == "start":
+            return self._json(runs.start(self._need(b, "job"), c, newrun.cards(gpus or []), b.get("anyway") is True).told())
+        folder = str(self._need(b, "folder"))
+        if what == "doctor":
+            return self._json(runs.doctor(c, folder))
+        if what == "fetch":
+            return self._json(runs.fetch(c, folder).told())
+        if what in ("pause", "resume", "stop"):
+            return self._json(runs.steer(c, folder, what, gpus, b.get("anyway") is True))
+        raise HttpError(404, "not found")
+
+    def _may_use(self, c) -> None:
+        """From another computer, a page may name no folder of this one that the viewer does not open anyway (--allow-remote-projects lifts it)."""
+        import runs
+        if c.here and not self._may_open() and c not in runs.here(self.store):
+            raise HttpError(403, "from another computer, runs are started and seen only in the folders that this viewer opens (start it with --allow-remote-projects for others)")
+        if not c.here and not self._trusted():
+            raise HttpError(403, READ_ONLY)
+
     def _options(self) -> dict:
         """What a new simulation can choose from. Names of computers are for those who may use them."""
+        import computers
         import newrun
         import trial
         out, why = newrun.options(self.store), self._trial_problem()
         if not self._trusted():
-            out["servers"] = {**out["servers"], "last": {"alias": "", "projects": newrun.SERVER_PROJECTS}, "names": []}
+            out["servers"] = {**out["servers"], "last": {"alias": "", "projects": computers.PROJECTS, "remote": ""}, "names": []}
         return {**out, "trial": {"problem": why, **({} if why else trial.where())}}
 
     def _trusted(self) -> bool:
@@ -488,6 +528,8 @@ class Handler(BaseHTTPRequestHandler):
                                                                b.get("settings")))
         if u.path.startswith("/api/new/"):
             return self._new_post(u.path.removeprefix("/api/new/"), b)
+        if u.path.startswith("/api/sim/"):
+            return self._sim_post(u.path.removeprefix("/api/sim/"), b)
         if u.path in ("/api/projects/open", "/api/projects/close") and not self._may_open():
             raise HttpError(403, "opening and closing projects is off for a server reachable from other hosts "
                                  "(start it with --allow-remote-projects)")

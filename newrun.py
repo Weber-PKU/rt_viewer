@@ -2,25 +2,23 @@
 
 Everything about a job (its fields, their limits, what is risky, hours and disk) is the engine's: this module runs its
 command line (tools.py) in the site folder and passes the answers on. What the page draws, it reads from the folders that
-the engine names: the meshes of the scene and the movement of a world. It never starts a simulation: that is a command for
-the machine with the GPU, which the page shows. One instant can be tried (trial.py).
+the engine names: the meshes of the scene and the movement of a world. A saved job is started by runs.py, or by hand with the
+commands from here. One instant can be tried (trial.py).
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 from pathlib import Path
 from urllib.parse import urlencode
 
+import computers
 import engine
 import reader
 import tools
 import track
 
-SERVER_PROJECTS = "~/rt_projects"                        # as the engine's doctor and brief have it
-SSH_NAME = re.compile(r"\w[\w.@-]*")                     # never an option of ssh
 _FOLDERS: set[Path] = set()                             # mesh folders of valid scenes that the engine has named: only those are served
 
 
@@ -133,15 +131,17 @@ def save(job) -> dict:
 
 def _servers(store) -> dict:
     """Where runs can be made: the server of the last project that is open, the names that ssh knows, and this computer."""
-    last = {"alias": "", "projects": SERVER_PROJECTS}
+    last = {"alias": "", "projects": computers.PROJECTS, "remote": ""}
     for p in store.snapshot()[0]:
         try:
             s = json.loads((Path(p.path) / "PROVENANCE.json").read_text(encoding="utf-8")).get("server") or {}
         except (OSError, ValueError):
             continue
         if s.get("alias") and str(s.get("project_dir") or "").startswith(("/", "~/")):              # else it was made on another kind of computer
-            last = {"alias": s["alias"], "projects": s["project_dir"].rsplit("/", 1)[0]}
-    return {"last": last, "names": _ssh_names(), "here": str(store.roots[0]) if store.roots else SERVER_PROJECTS, "fetched_to": str(_fetched_to()), "shell": "Git Bash" if os.name == "nt" else "a terminal"}
+            last = {"alias": s["alias"], "projects": s["project_dir"].rsplit("/", 1)[0], "remote": ""}
+    if used := [c for c in computers.kept() if not c.here]:
+        last = {k: used[-1].told()[k] for k in last}
+    return {"last": last, "names": _ssh_names(), "here": str(store.roots[0]) if store.roots else computers.PROJECTS, "fetched_to": str(fetched_to()), "shell": "Git Bash" if os.name == "nt" else "a terminal"}
 
 
 def _ssh_names() -> list[str]:
@@ -154,12 +154,12 @@ def _ssh_names() -> list[str]:
     return [n for n in dict.fromkeys(named) if not set(n) & set("*?!")]
 
 
-def _fetched_to() -> Path:
+def fetched_to() -> Path:
     """Where fetch_project.sh puts a project (its own rule)."""
     return Path(os.environ.get("RT_PROJECTS") or tools.site().parent / "rt_projects")
 
 
-def _job_of_site(rel) -> str:
+def saved_job(rel) -> str:
     """The place of a saved job in the site, as `save` told it."""
     if not isinstance(rel, str) or not rel.startswith("jobs/") or not (tools.site() / rel).is_file():
         raise engine.NotFound("this job is not saved in the site")
@@ -167,55 +167,41 @@ def _job_of_site(rel) -> str:
     return rel
 
 
-def _target(server) -> tuple[str | None, str, int]:
-    """(ssh name of the server or None for this computer, folder for projects, card) from what the page sends."""
-    server = server if isinstance(server, dict) else {}
-    alias, projects = str(server.get("alias") or "").strip(), str(server.get("projects") or "").strip()
-    if server.get("here"):
-        alias = None
-    elif not SSH_NAME.fullmatch(alias):
-        raise engine.BadRequest("Name the server as you do after ssh: letters, digits, and . _ - @ within the name.")
-    if not projects:
-        raise engine.BadRequest("Name the folder for the projects.")
-    return alias, projects, engine._num(server.get("gpu") or 0, "GPU", 0, 63, integer=True)
+def cards(told) -> list[int]:
+    """The graphics cards that a page chose, by the numbers of nvidia-smi."""
+    told = told if isinstance(told, list) else [told]
+    chosen = [engine._num(c, "the graphics card", 0, 63, integer=True) for c in told]
+    if not chosen or len(set(chosen)) < len(chosen):
+        raise engine.BadRequest("Choose at least one graphics card, and each only once.")
+    return chosen
 
 
 def commands(rel: str, server: dict) -> dict[str, str]:
-    """Shell lines that run a saved job, one block for each thing to do: {copy, start, look, fetch} for a server, {run} for this
-    computer. A block can be pasted as it is, from any folder."""
-    rel, (host, root, gpu) = _job_of_site(rel), _target(server)
-    scripts, name = (reader.SIM.parents[3] / "scripts").as_posix(), Path(rel).stem
-    q, site = shlex.quote, shlex.quote(tools.site().as_posix())
-    if host is None:
-        return {"run": _run_here(rel, name, root, gpu)}
-    where, there = _about_site().get("name", tools.site().name), _on_server(f"{root}/{name}")
-    # in braces, or ssh waits until the job is finished: "cd ... && ... &" puts the whole chain into the background
-    start = f"cd ~/{where} && {{ setsid nohup bash ~/sionna-rt-weber/scripts/pipeline.sh {q(rel)} {_on_server(root)} {gpu} > /dev/null 2>&1 < /dev/null & }}"
-    return {"copy": f"cd {site} && bash {q(scripts + '/sync_server.sh')} {q(host)} && scp {q(rel)} {q(f'{host}:{where}/{rel}')}",
-            "start": f"ssh {q(host)} {q(start)}",
-            "look": f"ssh {q(host)} {q(f'~/sionna-rt-weber/scripts/sim doctor {there}')}",
-            "fetch": f"cd {site} && bash {q(scripts + '/fetch_project.sh')} {q(host)} {q(f'{root}/{name}')}"}
+    """Shell lines that run a saved job, one block for each thing to do: {copy, start, look, fetch} for a server, {run, look} for this
+    computer. A block can be pasted as it is, from any folder. They are the steps of runs.py, written out."""
+    rel, at, gpu, q = saved_job(rel), computers.Computer.of(server), ",".join(map(str, cards(server.get("cards", 0)))), shlex.quote
+    scripts, name, enter = (reader.SIM.parents[3] / "scripts").as_posix(), Path(rel).stem, f"cd {q(tools.site().as_posix())} && "
+    if at.here:
+        sim = f"{q(tools.PYTHON.as_posix())} -s {q((reader.SIM / 'cli.py').as_posix())}"
+        root = _for_shell(at.projects if at.projects.startswith("~/") else Path(at.projects).as_posix())
+        return {"run": f"{enter}{sim} start {q(rel)} --gpu {gpu} --projects {root}", "look": f"{sim} doctor {root}/{q(name)}"}
+    below = f"~/{at.remote}/" if at.remote else "~/"
+    there, sim = f"{below}{tools.site_name()}", f"{below}sionna-rt-weber/scripts/sim"
+    start = f"cd {there} && {sim} start {q(rel)} --gpu {gpu} --projects {at.projects}"
+    remote = f"REMOTE={q(at.remote)} " if at.remote else ""
+    return {"copy": f"{enter}{remote}bash {q(scripts + '/sync_server.sh')} {q(at.alias)} && scp {q(rel)} {q(f'{at.alias}:{there[2:]}/{rel}')}",
+            "start": f"ssh {q(at.alias)} {q(start)}",
+            "look": f"ssh {q(at.alias)} {q(f'{sim} doctor {at.projects}/{q(name)}')}",
+            "fetch": f"{enter}bash {q(scripts + '/fetch_project.sh')} {q(at.alias)} {q(f'{at.projects}/{name}')}"}
 
 
-def _on_server(path: str) -> str:
-    """A path within a command for the server. A ~ at its beginning stands outside the quotes, for the server's shell to fill in."""
+def _for_shell(path: str) -> str:
+    """A path within a command. A ~ at its beginning stands outside the quotes, for the shell to fill in."""
     return "~/" + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
-
-
-def _run_here(rel: str, name: str, root: str, gpu: int) -> str:
-    """The run on this computer: the engine's pipeline on Linux; elsewhere its three commands, run, check and pack, one after the other."""
-    q, enter = shlex.quote, f"cd {shlex.quote(tools.site().as_posix())} && "
-    if os.name != "nt":
-        return f"{enter}PY={q(str(tools.PYTHON))} bash {q((reader.SIM.parents[3] / 'scripts/pipeline.sh').as_posix())} {q(rel)} {_on_server(root)} {gpu}"
-    project = Path(root).expanduser().as_posix() + f"/{name}"
-    run = f"{project}/runs/{_about_site()['site']}/{name}"
-    sim = f"{q(tools.PYTHON.as_posix())} -s {q((reader.SIM / 'cli.py').as_posix())}"
-    return f"{enter}export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES={gpu} && {sim} run {q(rel)} {q(run)} && {{ {sim} check {q(run)}; {sim} pack {q(project)} {q(rel)}; }}"
 
 
 def brief(rel: str, server: dict) -> str:
     """The engine's page for an AI agent that is to start a saved job, watch it and bring back the result."""
-    rel, (host, root, gpu) = _job_of_site(rel), _target(server)
-    if host is None and os.name == "nt":
-        raise engine.BadRequest("An agent can see a job through on a Linux computer only. Choose a server, or run the command under “For you” yourself.")
-    return tools.ask("brief", rel, *(["--here"] if host is None else ["--server", host]), "--gpu", str(gpu), "--projects", root)
+    rel, at = saved_job(rel), computers.Computer.of(server)
+    return tools.ask("brief", rel, *(["--here"] if at.here else ["--server", at.alias, *(["--remote", at.remote] if at.remote else [])]),
+                     "--gpu", ",".join(map(str, cards(server.get("cards", 0)))), "--projects", at.projects)

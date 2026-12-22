@@ -24,7 +24,7 @@ import { applyTracks, colourCarrier, initWorld } from './world.js';
 import { onTheme, toggleTheme } from './theme.js';
 import { locateInReal, realOn } from './shape.js';
 import { frameRun, setMode } from './tabs.js';
-import { loadRun, openProjectIn, runDetails } from './run.js';
+import { loadRun, openFolderIn, openProjectIn, runDetails } from './run.js';
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
@@ -35,7 +35,7 @@ async function init() {
   }));
   initWorld();
   const openAt = (link, tick) => { setMode('explore'); if (isTrack()) S.tick = snap(tick); selectLink(link, true); if (isTrack()) { trackReadout(); drawPot(); } };
-  const page = { open: openAt, getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene, openProject: openProjectIn };
+  const page = { open: openAt, getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene, openProject: openProjectIn, openFolder: openFolderIn };
   initOverview(page); initExportView(page); initBench(page);
   attachHover($('charts'), $('chartTip')); attachHover($('exBelow'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));

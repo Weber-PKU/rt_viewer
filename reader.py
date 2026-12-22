@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPOSITORY = "github.com/Weber-PKU/sionna-rt-weber"
 FOLDERS = ("sionna_rt_weber", "sionna-rt-weber")               # next to this folder: our name, and the name `git clone` gives
-NEEDS = 4                                                      # INTERFACE of sim/data/exportspec.py this viewer was written for
+NEEDS = 5                                                      # INTERFACE of sim/data/exportspec.py this viewer was written for
 _LOCK = threading.RLock()
 _LOADED: dict[Path, "Reader"] = {}
 

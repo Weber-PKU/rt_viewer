@@ -1,6 +1,6 @@
 """The Simulation page: what the site offers, what a job means and the commands that run it (newrun.py), where each field of a job
 stands (jobfields.js), the draft and its job file (draft.js), the movement between two sent moments (motion.js), one tried instant
-(trial.py, with fake_trial.py in place of the GPU) and the runs under way (progress.py)."""
+(trial.py, with fake_trial.py in place of the GPU). Starting and following runs is in test_runs.py."""
 from __future__ import annotations
 
 import json
@@ -18,7 +18,6 @@ import pytest
 
 import engine
 import newrun
-import progress
 import reader
 import tools
 import track
@@ -71,7 +70,7 @@ def offered(site):
 # ------------------------------------------------------------------------------------------- the site and a job
 def test_what_the_site_offers(site, offered):
     assert [w["id"] for w in offered["worlds"]] == ["w"] and len(offered["worlds"][0]["users"]) == 16
-    assert [s["name"] for s in offered["station_list"]] == ["A", "B"] and offered["interface"] >= 4
+    assert [s["name"] for s in offered["station_list"]] == ["A", "B"] and offered["interface"] >= 5
     assert {f["path"] for f in offered["fields"]} >= {"discovery_ms", "solve_ms", "pass1.max_depth", "foliage.model", "stations", "points"}
     assert all({"path", "kind", "for", "default", "what", "good", "expert"} <= set(f) for f in offered["fields"])
     m = offered["meshes"]
@@ -182,12 +181,18 @@ def saved(site):
 
 
 def test_the_commands_come_in_blocks_that_can_be_pasted_alone(site, saved):
-    b = newrun.commands(saved, {"alias": "me@host-1", "projects": "~/rt_projects", "gpu": 1})
+    b = newrun.commands(saved, {"alias": "me@host-1", "projects": "~/rt_projects", "cards": [1]})
     assert list(b) == ["copy", "start", "look", "fetch"] and all("\n" not in x and "SERVER" not in x for x in b.values())
     assert b["copy"].startswith("cd ") and "sync_server.sh me@host-1 && scp 'jobs/track/night run.json' 'me@host-1:mysite/jobs/track/night run.json'" in b["copy"]
     host, start = shlex.split(b["start"])[1:]
-    assert host == "me@host-1" and start == "cd ~/mysite && { setsid nohup bash ~/sionna-rt-weber/scripts/pipeline.sh 'jobs/track/night run.json' ~/rt_projects 1 > /dev/null 2>&1 < /dev/null & }"
-    assert shlex.split(b["look"])[2] == "~/sionna-rt-weber/scripts/sim doctor ~/'rt_projects/night run'"
+    assert host == "me@host-1" and start == "cd ~/mysite && ~/sionna-rt-weber/scripts/sim start 'jobs/track/night run.json' --gpu 1 --projects ~/rt_projects"
+    assert shlex.split(b["look"])[2] == "~/sionna-rt-weber/scripts/sim doctor ~/rt_projects/'night run'"
+
+
+def test_engine_and_site_may_lie_below_another_folder_of_the_server(site, saved):
+    b = newrun.commands(saved, {"alias": "host", "projects": "/data/p", "remote": "~/try/one/", "cards": [0, 1]})
+    assert "REMOTE=try/one bash " in b["copy"] and b["copy"].endswith("'host:try/one/mysite/jobs/track/night run.json'")
+    assert shlex.split(b["start"])[2] == "cd ~/try/one/mysite && ~/try/one/sionna-rt-weber/scripts/sim start 'jobs/track/night run.json' --gpu 0,1 --projects /data/p"
 
 
 def test_the_home_of_the_server_is_not_taken_for_the_one_here(site, saved):
@@ -197,7 +202,9 @@ def test_the_home_of_the_server_is_not_taken_for_the_one_here(site, saved):
 
 
 @pytest.mark.parametrize("server, says", [({}, "Name the server"), ({"alias": "-oProxyCommand=x"}, "Name the server"), ({"alias": "a b"}, "Name the server"),
-                                          ({"alias": "host", "projects": ""}, "folder for the projects"), ({"alias": "host", "projects": "/p", "gpu": -1}, "GPU")])
+                                          ({"alias": "host", "projects": ""}, "folder for the projects"), ({"alias": "host", "projects": "/p", "cards": [-1]}, "graphics card"),
+                                          ({"alias": "host", "projects": "/p", "cards": [1, 1]}, "each only once"), ({"alias": "host", "projects": "/p; rm x"}, "folder for the projects"), ({"alias": "host", "projects": "~/a/../../b"}, "folder for the projects"),
+                                          ({"alias": "host", "projects": "~/p", "remote": "/etc"}, "below the home"), ({"alias": "host", "projects": "~/p", "remote": "$(id)"}, "below the home")])
 def test_no_command_without_a_server(site, saved, server, says):
     for ask in (newrun.commands, newrun.brief):
         with pytest.raises(engine.BadRequest, match=says):
@@ -210,23 +217,17 @@ def test_only_saved_jobs_have_commands(site):
             newrun.commands(rel, {"alias": "host", "projects": "/p"})
 
 
-@pytest.mark.parametrize("system", ["posix", "nt"])
-def test_this_computer_needs_one_command(site, saved, monkeypatch, system):
-    monkeypatch.setattr(newrun, "os", type("os", (), {"name": system, "environ": os.environ}))
-    b = newrun.commands(saved, {"here": True, "alias": "ignored", "projects": "/data/p", "gpu": 2})
-    assert list(b) == ["run"] and "ssh" not in b["run"] and "\n" not in b["run"]
-    if system == "posix":
-        assert shlex.split(b["run"])[-4:] == [(reader.SIM.parents[3] / "scripts/pipeline.sh").as_posix(), "jobs/track/night run.json", "/data/p", "2"]
-    else:
-        with pytest.raises(engine.BadRequest, match="Linux computer only"):
-            newrun.brief(saved, {"here": True, "projects": "/data/p"})
-        assert "CUDA_VISIBLE_DEVICES=2" in b["run"] and [w for w in ("run", "check", "pack") if f"cli.py {w} " in b["run"]] == ["run", "check", "pack"]
+def test_this_computer_needs_no_copying(site, saved):
+    b = newrun.commands(saved, {"here": True, "alias": "ignored", "projects": "/data/my p", "cards": [2]})
+    assert list(b) == ["run", "look"] and not any("ssh" in x or "\n" in x for x in b.values())
+    assert shlex.split(b["run"])[-7:] == [(reader.SIM / "cli.py").as_posix(), "start", "jobs/track/night run.json", "--gpu", "2", "--projects", "/data/my p"]
+    assert shlex.split(b["look"])[-2:] == ["doctor", "/data/my p/night run"]
 
 
 def test_the_brief_is_the_engines(site, offered):
     job = {**offered["tracked"], "name": "briefed"}
     job["world"]["id"] = "w"
-    text = newrun.brief(newrun.save(job)["job"], {"alias": "host", "projects": "~/rt_projects", "gpu": 1})
+    text = newrun.brief(newrun.save(job)["job"], {"alias": "host", "projects": "~/rt_projects", "cards": [1]})
     assert text.startswith("# ") and "`briefed`" in text and "`host`, card 1" in text and "doctor" in text
 
 
@@ -540,37 +541,3 @@ def test_the_card_is_the_one_a_trial_gets(monkeypatch, visible, name):
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False) if visible is None else monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
     monkeypatch.setattr(trial.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "0, GPU-aaaa-1, Card A\n1, GPU-bbbb-2, Card B\n", ""))
     assert trial.card() == name and (name is not None or "no NVIDIA graphics card" in trial.problem())
-
-
-# ------------------------------------------------------------------------------------------- runs under way
-def test_how_a_run_stands_is_the_word_of_the_doctor(tmp_path, monkeypatch):
-    store, asked = engine.Store((), 0.1), []
-    store.roots = [tmp_path]
-
-    def put(name, status=None, packed=False):
-        d = tmp_path / name / "runs" / "s" / name
-        d.mkdir(parents=True)
-        (d / "progress.json").write_text(json.dumps({"state": "running", "done": 760, "total": 2000, "unit": "ms"}))
-        if status:
-            (tmp_path / name / "STATUS").write_text(status)
-        if packed:
-            (tmp_path / name / ".rtviewer").write_text("{}")
-    put("going", "RUNNING 2026-12-22"), put("alone"), put("ready", "DONE check pass"), put("here", packed=True), put("old", "DONE check pass")
-    (tmp_path / "no_run").mkdir()
-    os.utime(tmp_path / "old" / "STATUS", (time.time() - 80 * 3600,) * 2)
-    runs = {r["name"]: r for r in progress.runs(store)}
-    assert set(runs) == {"going", "alone", "ready", "here"}
-    said = progress.judge(store, runs["going"]["path"])                       # the engine itself: nobody writes this run
-    assert said["verdict"] == "FAILED" and said["next"] and {"what", "state", "says", "do"} <= set(said["points"][0])
-    monkeypatch.setattr(tools, "judge", lambda folder: asked.append(folder.name) or {"verdict": "SOUND"})
-    for _ in range(2):
-        for name in ("going", "ready", "here"):
-            progress.judge(store, runs[name]["path"])
-    assert sorted(asked) == ["going", "going", "here", "ready"]                 # what is done is judged once
-    with pytest.raises(engine.NotFound):
-        progress.judge(store, str(tmp_path / "old"))
-
-
-def test_a_folder_without_a_run_is_told_in_a_sentence(tmp_path):
-    with pytest.raises(engine.DataError, match="neither"):
-        tools.judge(tmp_path)

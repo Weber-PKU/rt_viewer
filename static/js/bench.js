@@ -1,6 +1,6 @@
 // Simulation as a workbench: one step after another, each showing its effect in the scene, with what the simulation
 // takes always beside it. Nothing about a job is decided here: its fields, limits, risks, hours and disk come from the
-// engine (/api/new/*). The page never starts a simulation; the last step gives the commands that do.
+// engine (/api/new/*). The two last steps run it: here, with commands or by an agent (runview.js), and show all runs (runsview.js).
 //
 // This file holds the frame: the steps, the scene, the time strip and the running estimate, and what sets a step or everything back.
 // What each step contains is in benchsteps.js, the draft and its job in draft.js, the scene in benchscene.js.
@@ -11,7 +11,6 @@ import { Motion } from './motion.js';
 import { BenchScene } from './benchscene.js';
 import { STEPS } from './benchsteps.js';
 import { pillsEl } from './controls.js';
-import { stopProgress } from './progressview.js';
 import { cancelTrial } from './trialview.js';
 
 export const hours = s => s >= 5400 ? `${fmt(s / 3600, 1)} h` : s >= 90 ? `${Math.round(s / 60)} min` : `${Math.max(1, Math.round(s))} s`;
@@ -43,7 +42,11 @@ export function newDraft(kind, words = {}) {
 }
 // What the draft would be with nothing changed.
 export const fresh = () => newDraft(B.draft.kind);
-export function hideBench() { stopProgress(); play(false); cancelTrial(); }
+export function hideBench() { closeStep(); play(false); cancelTrial(); }
+// What the open step does again and again, such as asking for the state of runs, ends when it is closed or drawn anew.
+const closers = [];
+export function whileOpen(stop) { closers.push(stop); }
+function closeStep() { while (closers.length) closers.pop()(); }
 
 // ------------------------------------------------------------------------------------------- the frame
 function build(page) {
@@ -81,7 +84,6 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && B.scene &&
 
 export function openStep(id, picked = null) {
   if (id !== B.step) { B.scene.setAdding(null); hint(''); }
-  if (id !== 'follow') stopProgress();
   if (id !== 'try') B.scene.setRays(null);
   B.step = id; if (picked) B.picked = picked;
   redraw();
@@ -91,6 +93,7 @@ export function openStep(id, picked = null) {
 // ------------------------------------------------------------------------------------------- drawing
 // Everything that depends on the draft, after a choice was made. While something is dragged, only the scene follows.
 export function redraw() {
+  closeStep();
   for (const s of STEPS) {
     const { row, body, sum } = ui.rows.get(s.id), on = s.id === B.step;
     row.classList.toggle('on', on); body.hidden = !on; sum.textContent = on ? '' : s.sum(B);

@@ -10,7 +10,7 @@ import { B, changed, newDraft, drawScene, hours, loadWorld, redraw, startAdding 
 import { ways } from './waysview.js';
 import { tryBody, trySum } from './trialview.js';
 import { saveStep } from './runview.js';
-import { followBody } from './progressview.js';
+import { runsBody, runsSum } from './runsview.js';
 
 // ------------------------------------------------------------------------------------------- 1 scene
 const scene = {
@@ -84,6 +84,6 @@ const cost = {
       { discovery_ms: { stops: () => d.launchTimes(), fit: () => { d.window = d.window; } }, launch_max: { label: 'Repeat a launch', between: repeat, says: 'With other rays, where the last launch still found much that is new. Up to 3 times misses a quarter less power than never, for 1.4 times the launching time.' }, solve_ms: { stops: () => d.timeSteps() } }), ...advancedSettings('cost')];
   },
 };
-const follow = { id: 'follow', title: '8  Follow, check, export', sum: () => '', body: followBody };
+const follow = { id: 'follow', title: '8  Runs', sum: runsSum, body: runsBody };
 
 export const STEPS = [scene, stations, users, ways, trial, cost, saveStep, follow];

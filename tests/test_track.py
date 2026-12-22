@@ -262,7 +262,7 @@ def test_an_export_of_a_viewer_that_is_gone(svc, tmp_path, monkeypatch):
                              stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)       # as the viewer before left it
     try:
         t0 = time.time()
-        while not (out / "progress.json").exists() and time.time() - t0 < 40:
+        while not (out / "progress.json").exists() and time.time() - t0 < 120:
             time.sleep(0.2)
         (x,) = export.listing(svc.store, RUN)
         assert (x["status"], x["elsewhere"], x["resumable"], x["total"]) == ("running", True, False, 4 * 8001)

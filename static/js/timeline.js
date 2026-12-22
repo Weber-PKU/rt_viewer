@@ -35,7 +35,7 @@ export function renderTrackTimeline() {
   if (!A) { trackReadout(); return; }                        // no link computed yet (the page opened on another view)
   const d = A.track.preview_distance_ms;
   $('tlNote').textContent = `rays: ${A.track.preview_tick} ms`;
-  $('tlNote').title = `The 3D rays come from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}): per-ms paths store no interaction points, so their geometry is drawn from the nearest preview. Power, metrics and channel are exact at this tick. Ticks on the scrubber mark the previews.`;
+  $('tlNote').title = `The 3D rays come from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}): the paths of an instant store no interaction points, so their geometry is drawn from the nearest preview. Power, metrics and channel are exact at this tick. Ticks on the scrubber mark the previews.`;
   trackReadout();
 }
 

@@ -64,7 +64,7 @@ function diffuseText(A) {
 }
 
 const diffuseTip = A => `Per-ms diffuse paths are not stored. These ${fmtInt(A.track.diffuse_kept)} are the strongest ones of the preview at ${A.track.preview_tick} ms`
-  + `${A.track.kept_share.pass2 != null ? `, ${pct(A.track.kept_share.pass2, 1)} of the diffuse power` : ''}. The metrics, contribution, channel and counts include only these diffuse paths; the other mechanisms are the complete per-ms paths.`;
+  + `${A.track.kept_share.pass2 != null ? `, ${pct(A.track.kept_share.pass2, 1)} of the diffuse power` : ''}. The metrics, contribution, channel and counts include only these diffuse paths; the other mechanisms are all the paths of this instant.`;
 export function renderMetrics() {
   const A = S.resp.A, B = S.resp.B, box = $('metrics');
   box.innerHTML = '';
@@ -118,7 +118,7 @@ export function renderContrib() {
     say.push(h('div', { class: 'note' }, `${fmtInt(p.n_drawn)} rays${p.n_points ? ` and ${fmtInt(p.n_points)} scatter points` : ''} drawn of ${fmtInt(p.n_drawable)} paths with stored points (${fmtInt(p.n_selected)} ${f.prune_channel ? 'in the channel' : 'selected'}); diffuse points are stored for the strongest paths of each link only.`));
     if (A.track) {
       const t = A.track, d = t.preview_distance_ms;
-      say.push(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of ${fmtInt(t.paths_per_ms)} per-ms paths have points; the rest are counted, not drawn.`));
+      say.push(h('div', { class: 'note' }, `Geometry from the preview at ${t.preview_tick} ms (${d === 0 ? 'this tick' : `${Math.abs(d)} ms ${d < 0 ? 'before' : 'after'} the tick`}): ${fmtInt(t.with_points)} of ${fmtInt(t.paths_per_ms)} paths of this instant have points; the rest are counted, not drawn.`));
     }
     if (p.basis_note) box.append(h('div', { class: 'note warn' }, 'Drawing ' + p.basis_note + '.'));
     box.append(more('drawn', `${fmtInt(p.n_drawn + p.n_points)} of ${fmtInt(p.n_selected)} paths drawn`, ...say));

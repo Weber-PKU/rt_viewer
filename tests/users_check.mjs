@@ -50,7 +50,7 @@ await judge('a car may be faster than usual, up to what the engine allows', `con
 await judge('a refusal of the engine is said', `press('Make this world'); await until(() => $('.bn-step.on .note.warn'), 30); const t = $('.bn-step.on .note.warn').innerText; return { ok: t.includes('description') && B.draft.more.length === 1, text: t };`);
 
 // ---- the cut, in the plain scene: a house of the engine's (house1), another one, and a wall of the rest of the scene, each 12 m high
-await judge('only the chosen house is cut', `(await M('tabs')).setMode('explore'); await until(() => S.resp.A && $('#busy').hidden, 40);
+await judge('only the chosen house is cut', `(await M('tabs')).setMode('explore'); await until(() => S.resp.A && $('#busy').hidden, 200);
   const box = (x, y) => { const p = [0, 1].flatMap(i => [0, 1].flatMap(j => [0, 1].map(k => [x + 20 * i, y + 20 * j, 12 * k].join(' ')))), f = [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [1, 5, 7], [1, 7, 3]];
     return URL.createObjectURL(new Blob(['ply\\nformat ascii 1.0\\nelement vertex 8\\nproperty float x\\nproperty float y\\nproperty float z\\nelement face ' + f.length + '\\nproperty list uchar int vertex_indices\\nend_header\\n' + p.join('\\n') + '\\n' + f.map(t => '3 ' + t.join(' ')).join('\\n') + '\\n'])); };
   scene.setOpts({ link: false }); scene.setOpacity(1); await scene.loadScene([{ url: box(1000, 0), key: 'brick_wall-house0' }, { url: box(1040, 0), key: 'brick_wall-house1' }, { url: box(1080, 0), key: 'brick_wall' }, { url: box(1040.5, 21), key: 'brick_wall-house0' }]);

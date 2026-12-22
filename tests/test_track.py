@@ -380,7 +380,7 @@ def test_the_power_of_every_station_is_offered_in_export():
     httpd = server.make_server(engine.Store([TRACKED], 0.5), "127.0.0.1", 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        r = subprocess.run([shutil.which("node"), str(Path(__file__).with_name("export_check.mjs")), f"http://localhost:{httpd.server_address[1]}/"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        r = subprocess.run([shutil.which("node"), str(Path(__file__).with_name("export_check.mjs")), f"http://localhost:{httpd.server_address[1]}/"], capture_output=True, text=True, encoding="utf-8", timeout=300)
     finally:
         httpd.shutdown(), httpd.server_close()
     if r.returncode == 2:

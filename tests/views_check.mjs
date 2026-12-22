@@ -32,7 +32,8 @@ const near = (x, y) => Math.abs(x - y) < 0.4 + 0.05 * Math.abs(y);
 try {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('rtv.realistic', 'low'); localStorage.setItem('rtv.speed', ${SPEED});` });
   await send('Page.navigate', { url }); await wait(1000);
-  await run(`await until(() => S.det.A && scene.meshes && document.getElementById('busy').hidden && [...document.querySelectorAll('button')].some(b => b.textContent === 'Realistic'));`);
+  // The first link takes seconds on a processor, and more than a minute while other tests run beside this one.
+  await run(`await until(() => S.det.A && scene.meshes && document.getElementById('busy').hidden && [...document.querySelectorAll('button')].some(b => b.textContent === 'Realistic'), 200);`);
 
   // ---- one place in three views
   const switched = await run(`const out = {}, was = place(scene), rays = seen(); await to('Realistic'); out.realistic = apart(rays, seen()); await to('Rays'); out.back = apart(rays, seen());

@@ -18,12 +18,16 @@ Every export is a folder <project>/exports/<time>_<name>/ with an export.json, s
 project and survives a restart of the viewer.
 
 A running export holds a lock on its folder (sim/data/exportlock.py), so an export started by another viewer, or by this one
-before it was restarted, is still seen as running; it can be watched and stopped, and is never started twice.
+before it was restarted, is still seen as running; it can be watched and stopped, and is never started twice. What an export
+came to is said by its folder alone: this module remembers only the ones it is running now. Starting, continuing and discarding
+take turns on a lock of the exports folder, and an export is renamed before it is deleted (discard).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import secrets
 import shlex
 import shutil
 import signal
@@ -44,6 +48,9 @@ import tools
 
 TIMES = projects.RECENT.parent / "export_times.json"          # speeds of earlier exports on this computer
 BUSY = 3                                                      # exit code of the tool: another process writes the folder
+UNFINISHED = ("stopped", "interrupted", "error")              # states of an export that can be continued or discarded
+ASIDE = ".discarded-"                                         # begins the name of a folder that is being deleted
+TURN_S = 20                                                   # how long starting, continuing and discarding wait for each other, and for a tool to take its folder
 TYPICAL = {"none": (5.0, 0.012), "preview": (5.0, 0.03), "full": (45.0, 0.6)}     # start (s), per link and tick (s), 128 ports
 TABLE_BYTES = {"none": 2.5e5, "preview": 5e5, "full": 6e6}                        # path tables per link and tick
 
@@ -209,24 +216,43 @@ def _measure(t: dict, run, request: dict, kind: dict):
 
 
 # ----------------------------------------------------------------------------------------------- jobs
-_JOBS: dict[str, "Job"] = {}
+_JOBS: dict[str, "Job"] = {}                                  # the exports this viewer is running now, by folder
 _LOCK = threading.Lock()
 
 
 class Job:
-    """One export run by this viewer; the record itself is the folder's export.json."""
+    """One export while this viewer runs it. What it came to is in the folder's export.json (`status`: the same, for whoever holds the job)."""
 
     def __init__(self, out: Path, total: int):
         self.id, self.out, self.total = out.name, out, total
         self.status, self.done, self.error, self.left_s = "running", 0, None, None
-        self.t0, self.t_end, self.stop = time.time(), None, False
+        self.t0, self.stop = time.time(), False
+        self.begun = threading.Event()                        # it holds the lock of its folder, or has ended
 
     def finish(self, status, error=None):
-        self.status, self.error, self.t_end = status, error, time.time()
+        self.status, self.error = status, error
+        with _LOCK:
+            _JOBS.pop(str(self.out), None)
+        self.begun.set()
 
     def summary(self) -> dict:
         return {"id": self.id, "status": self.status, "done": self.done, "total": self.total, "error": self.error,
-                "out": str(self.out), "left_s": self.left_s, "elapsed_s": round((self.t_end or time.time()) - self.t0, 1)}
+                "out": str(self.out), "left_s": self.left_s, "elapsed_s": round(time.time() - self.t0, 1)}
+
+
+@contextlib.contextmanager
+def _alone(root: Path):
+    """Nobody else starts, continues or discards an export in this exports folder while the block runs, in any viewer. The lock
+    lies beside the exports, because a folder that is deleted cannot hold it."""
+    until = time.monotonic() + TURN_S
+    while (lock := tools.data("exportlock").acquire(root)) is None:
+        if time.monotonic() > until:
+            raise engine.BadRequest("another viewer is starting or discarding an export of this project; try again")
+        time.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.close()
 
 
 def start(store, spec: dict, project_dir: Path) -> Job:
@@ -235,22 +261,26 @@ def start(store, spec: dict, project_dir: Path) -> Job:
     if info["blocked"]:
         raise engine.BadRequest(info["blocked"])
     root = Path(project_dir) / "exports"
-    base = f"{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
-    out, k = root / base, 2
-    while out.exists():
-        out, k = root / f"{base}-{k}", k + 1
-    out.mkdir(parents=True)
-    job = Job(out, info["links"] * info["ticks"])
-    if is_tracked(run):
-        (out / "request.json").write_text(json.dumps(_request(spec), indent=1))
-        return _launch(job, _run_tool, run, info["diffuse"], _kind(info))
-    return _launch(job, _run_static, store, run, spec, p)
+    root.mkdir(parents=True, exist_ok=True)
+    with _alone(root):
+        base = f"{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
+        out, k = root / base, 2
+        while out.exists():
+            out, k = root / f"{base}-{k}", k + 1
+        out.mkdir()
+        job = Job(out, info["links"] * info["ticks"])
+        if is_tracked(run):
+            (out / "request.json").write_text(json.dumps(_request(spec), indent=1))
+            return _launch(job, _run_tool, run, info["diffuse"], _kind(info))
+        return _launch(job, _run_static, store, run, spec, p)
 
 
 def _launch(job: Job, target, *args) -> Job:
+    """Run an export in the background; returns once it holds the lock of its folder, from where everybody can see it."""
     with _LOCK:
         _JOBS[str(job.out)] = job
     threading.Thread(target=target, args=(job, *args), daemon=True).start()
+    job.begun.wait(TURN_S)
     return job
 
 
@@ -259,22 +289,24 @@ def _folder(store, run_id: str, jid: str) -> tuple:
     run = store.run(run_id)
     root = (Path(run.project.path) / "exports").resolve()
     out = (root / str(jid)).resolve()
-    if out.parent != root or not (out / "request.json").exists() and not (out / "export.json").exists():
+    if out.parent != root or out.name.startswith(".") or not (out / "request.json").exists() and not (out / "export.json").exists():
         raise engine.NotFound(f"no export {jid}")
     return run, out
 
 
 def _state(out: Path) -> str:
-    """running, done, stopped, interrupted, error or unknown. Running is what holds the folder's lock, whoever started it."""
-    with _LOCK:
-        job = _JOBS.get(str(out))
-    if job is not None and job.status == "running" or _holder(out):
+    """running, done, stopped, interrupted, error or unknown. Running is what holds the folder's lock, whoever started it; for
+    the rest the folder's own record counts."""
+    if _holder(out):
         return "running"
-    if job is not None:
-        return job.status
     r = _record(out)
+    if r.get("status") == "done":
+        return "done"
+    with _LOCK:
+        if str(out) in _JOBS:                                 # on its way to the lock
+            return "running"
     if not r and (out / "request.json").exists():
-        return "interrupted"                                 # cut off before its first record
+        return "interrupted"                                  # cut off before its first record
     return {"running": "interrupted"}.get(r.get("status"), r.get("status")) or ("done" if r.get("finished") else "unknown")
 
 
@@ -283,10 +315,10 @@ def stop(store, run_id: str, jid: str) -> dict:
     _, out = _folder(store, run_id, jid)
     with _LOCK:
         job = _JOBS.get(str(out))
-    if job is not None and job.status == "running":
+    if job is not None:
         job.stop = True
         return job.summary()
-    who = _holder(out)                                       # started by another viewer, or by this one before a restart
+    who = _holder(out)                                        # started by another viewer, or by this one before a restart
     if who is None:
         raise engine.BadRequest("this export is not running")
     if who.get("host") != socket.gethostname() or not who.get("pid"):
@@ -294,34 +326,61 @@ def stop(store, run_id: str, jid: str) -> dict:
     os.kill(int(who["pid"]), signal.SIGTERM)
     for _ in range(50):
         if _holder(out) is None:
-            _mark(out, status="stopped", finished=time.strftime("%Y-%m-%d %H:%M:%S %z"))
-            return {"id": out.name, "status": "stopped"}
+            return {"id": out.name, "status": _close(out, status="stopped")}
         time.sleep(0.1)
     raise engine.BadRequest("the export did not stop; try again")
 
 
 def resume(store, run_id: str, jid: str) -> dict:
     run, out = _folder(store, run_id, jid)
-    if _state(out) == "running":
-        raise engine.BadRequest("this export is running")
-    if not is_tracked(run) or _state(out) not in ("stopped", "interrupted", "error") or not (out / "request.json").exists():
+    if not is_tracked(run) or not (out / "request.json").exists():
         raise engine.BadRequest("this export cannot be continued")
     info = plan(store, {**json.loads((out / "request.json").read_text()), "run": run_id})
     if info["blocked"]:
         raise engine.BadRequest(info["blocked"])
-    job = Job(out, info["links"] * info["ticks"])
-    return _launch(job, _run_tool, run, info["diffuse"], _kind(info)).summary()
+    with _alone(out.parent):
+        if (now := _state(out)) not in UNFINISHED:
+            raise engine.BadRequest("this export is running" if now == "running" else "this export cannot be continued")
+        return _launch(Job(out, info["links"] * info["ticks"]), _run_tool, run, info["diffuse"], _kind(info)).summary()
 
 
 def discard(store, run_id: str, jid: str) -> dict:
     """Delete an export that was not finished. A finished export is never deleted from the page."""
     _, out = _folder(store, run_id, jid)
-    if _state(out) not in ("stopped", "interrupted", "error"):
-        raise engine.BadRequest("only an unfinished export can be discarded here")
-    shutil.rmtree(out)
-    with _LOCK:
-        _JOBS.pop(str(out), None)
+    with _alone(out.parent):
+        if _state(out) not in UNFINISHED:
+            raise engine.BadRequest("only an unfinished export can be discarded here")
+        _set_aside(out)
+    for d in out.parent.glob(ASIDE + "*"):                    # also one whose deletion was cut off before
+        shutil.rmtree(d, ignore_errors=True)
     return {"ok": True}
+
+
+def _set_aside(out: Path) -> Path:
+    """Rename an unfinished export, so that nobody finds it any more, and make sure that nobody has begun to write it or has
+    finished it meanwhile: a tool started by hand takes no turns. Then it gets its name back."""
+    aside = out.parent / f"{ASIDE}{out.name}-{secrets.token_hex(4)}"
+    try:
+        _rename(out, aside)
+    except OSError:                                           # Windows: a file in it is open
+        raise engine.BadRequest("a file of this export is in use; try again") from None
+    lock = tools.data("exportlock").acquire(aside)
+    if lock is not None:
+        lock.close()
+    if lock is None or _record(aside).get("status") == "done":
+        _rename(aside, out)
+        raise engine.BadRequest("this export has been continued elsewhere meanwhile and was not discarded")
+    return aside
+
+
+def _rename(a: Path, b: Path):
+    """os.replace, with some patience: on Windows a reader may hold a file open for a moment."""
+    for _ in range(20):
+        try:
+            return os.replace(a, b)
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(a, b)
 
 
 def _record(out: Path) -> dict:
@@ -332,15 +391,25 @@ def _record(out: Path) -> dict:
 
 
 def _mark(out: Path, **kw):
-    """Update a folder's export.json (the tool writes it; the viewer adds what the tool cannot say: stopped, failed early)."""
+    """Update a folder's export.json (the tool writes it; the viewer adds what the tool cannot say: stopped, failed early).
+    Only for who holds the folder's lock."""
     tmp = out / "export.json.tmp"
     tmp.write_text(json.dumps({"format": "rtflow.export/2", **_record(out), **kw}, indent=1))
-    for k in range(20):                                       # Windows: a reader may hold the old file open
-        try:
-            return os.replace(tmp, out / "export.json")
-        except PermissionError:
-            time.sleep(0.05)
-    os.replace(tmp, out / "export.json")
+    _rename(tmp, out / "export.json")
+
+
+def _close(out: Path, **kw) -> str:
+    """Write how an export ended (`status`, `error`) once its process is gone; the state it is in then. Another process may have
+    gone on with it in between, or have finished it: then its word counts."""
+    lock = tools.data("exportlock").acquire(out)
+    if lock is None:
+        return "running"
+    try:
+        if _record(out).get("status") != "done":
+            _mark(out, finished=time.strftime("%Y-%m-%d %H:%M:%S %z"), **kw)
+        return _record(out)["status"]
+    finally:
+        lock.close()
 
 
 def _progress(out: Path) -> dict:
@@ -357,21 +426,19 @@ def _run_tool(job: Job, run, diffuse: str, kind: dict):
             while p.poll() is None:
                 if job.stop:
                     p.kill(); p.wait()
-                    _mark(job.out, status="stopped", finished=time.strftime("%Y-%m-%d %H:%M:%S %z"))
-                    return job.finish("stopped")
+                    return job.finish(_close(job.out, status="stopped"))
+                if not job.begun.is_set() and _holder(job.out):
+                    job.begun.set()
                 g = _progress(job.out)
                 job.done, job.left_s = g.get("done", job.done), g.get("left_s", job.left_s)
-                time.sleep(0.3)
+                time.sleep(0.3 if job.begun.is_set() else 0.05)
         if p.returncode == BUSY:                              # another process has the folder: its export goes on, untouched
-            with _LOCK:
-                _JOBS.pop(str(job.out), None)
-            return None
+            return job.finish("running")
         rec = _record(job.out)
         if p.returncode != 0 or rec.get("status") != "done":
             tail = (job.out / "export.log").read_text(errors="replace").strip().splitlines()[-1:]
             err = rec.get("error") or f"the export tool ended with code {p.returncode}: {' '.join(tail)}"
-            _mark(job.out, status="error", error=err)
-            return job.finish("error", err)
+            return job.finish(_close(job.out, status="error", error=err), err)
         job.done = job.total
         tm = rec.get("timing") or {}
         if tm.get("link_ticks", 0) >= 500:                    # a short export says little about a long one
@@ -381,7 +448,10 @@ def _run_tool(job: Job, run, diffuse: str, kind: dict):
         job.finish("done")
     except Exception as e:  # noqa: BLE001 -- reported in the page
         traceback.print_exc()
-        job.finish("error", f"{type(e).__name__}: {e}")
+        err = f"{type(e).__name__}: {e}"
+        with contextlib.suppress(OSError):                    # a full disk takes no record: the export then counts as interrupted
+            _close(job.out, status="error", error=err)
+        job.finish("error", err)
 
 
 def _size(f: Path) -> int:
@@ -396,7 +466,7 @@ def listing(store, run_id: str) -> list:
     run = store.run(run_id)
     root = Path(run.project.path) / "exports"
     out = []
-    for d in sorted((x for x in root.iterdir() if x.is_dir()), key=lambda x: x.name, reverse=True) if root.is_dir() else []:
+    for d in sorted((x for x in root.iterdir() if x.is_dir() and not x.name.startswith(".")), key=lambda x: x.name, reverse=True) if root.is_dir() else []:
         r = _record(d)
         d = d.resolve()
         with _LOCK:
@@ -414,12 +484,10 @@ def listing(store, run_id: str) -> list:
             item.update(done=st["done"], total=item["ticks"] * item["links"])
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        item["resumable"] = is_tracked(run) and item["status"] in ("stopped", "interrupted", "error") and (d / "request.json").exists()
+        item["resumable"] = is_tracked(run) and item["status"] in UNFINISHED and (d / "request.json").exists()
         if job is not None:
             s = job.summary()
-            item.update({k: s[k] for k in ("error", "elapsed_s", "left_s")})
-            if s["status"] == "running":
-                item.update(done=s["done"] or item.get("done", 0), total=s["total"])
+            item.update(elapsed_s=s["elapsed_s"], left_s=s["left_s"], done=s["done"] or item.get("done", 0), total=s["total"])
         elif item["status"] == "running":                     # another process writes it
             g = _progress(d)
             item.update(done=g.get("done", item.get("done", 0)), total=g.get("total", item.get("total")), left_s=g.get("left_s"), elsewhere=True)
@@ -494,39 +562,43 @@ def _static_plan(store, run, spec: dict) -> dict:
 
 
 def _run_static(job: Job, store, run, spec: dict, p: dict):
-    lock = tools.data("exportlock").acquire(job.out)
+    status, err, lock = "error", None, tools.data("exportlock").acquire(job.out)
+    job.begun.set()
     try:
-        s, files, rs = p["settings"], {}, None
-        _mark(job.out, status="running", request=_request(spec), links=[{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]], ticks={"count": 1})
-        for lid in p["ids"]:
-            if job.stop:
-                _mark(job.out, status="stopped", request=_request(spec))
-                return job.finish("stopped")
-            link = run.link[lid]
-            rs = engine.resolve(run, link, s)
-            lp = store.link_paths(run, lid)
-            with engine.GPU_LOCK:
-                A, excluded, notes = engine.coefficients(store, lp, rs)
-                if excluded and "diffuse" in s["filters"]["classes"]:
-                    raise engine.BadRequest(f"{notes[0]}; choose no diffuse paths or the antennas of the run")
-                sel = engine.selection(lp, run, s["filters"]) & np.isfinite(np.abs(A[:, 0, 0]))
-                freqs = rs.freqs_prb if spec.get("freq") == "prb" else rs.freqs_rbg
-                H = engine.channel_sums(lp, A, rs, sel, engine.device(), {"H": (freqs, [0.0], None, True)})["H"]
-            np.save(job.out / f"H_link{lid}.npy", H.cpu().numpy().astype(np.complex64).reshape(p["shape"]))
-            files[str(lid)] = f"H_link{lid}.npy"
-            job.done += 1
-        _mark(job.out, status="done", request=_request(spec), run={"name": run.info.get("name"), "path": str(run.path)},
-              layout="links", shape=p["shape"], axes=p["axes"], diffuse=p["diffuse"], warnings=[],
-              links=[{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]], ticks={"count": 1},
-              grid={"at": spec.get("freq", "rbg"), "freqs_hz": [float(x) for x in freqs]},
-              antennas={"station": rs.bs_array.to_dict(), "ue": rs.ue_elem.to_dict(), "tau_ref": s["tau_ref"],
-                        "port_order": tools.data().PORT_ORDER},
-              files={"H": files}, finished=time.strftime("%Y-%m-%d %H:%M:%S %z"), seconds=round(time.time() - job.t0, 1))
-        job.finish("done")
-    except Exception as e:  # noqa: BLE001 -- reported in the panel
+        status = _write_static(job, store, run, spec, p)
+    except Exception as e:  # noqa: BLE001 -- reported in the page
         err = str(e) if isinstance(e, engine.BadRequest) else f"{type(e).__name__}: {e}"
-        _mark(job.out, status="error", error=err, request=_request(spec))
-        job.finish("error", err)
+        with contextlib.suppress(OSError):                    # a full disk takes no record: the export then counts as interrupted
+            _mark(job.out, status="error", error=err, request=_request(spec))
     finally:
-        if lock is not None:
-            lock.close()
+        lock.close()
+        job.finish(status, err)
+
+
+def _write_static(job: Job, store, run, spec: dict, p: dict) -> str:
+    """Write the channels and the record of a static export into its folder: done, or stopped when the job was."""
+    s, files, rs = p["settings"], {}, None
+    links = [{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]]
+    _mark(job.out, status="running", request=_request(spec), links=links, ticks={"count": 1})
+    for lid in p["ids"]:
+        if job.stop:
+            _mark(job.out, status="stopped", request=_request(spec))
+            return "stopped"
+        rs = engine.resolve(run, run.link[lid], s)
+        lp = store.link_paths(run, lid)
+        with engine.GPU_LOCK:
+            A, excluded, notes = engine.coefficients(store, lp, rs)
+            if excluded and "diffuse" in s["filters"]["classes"]:
+                raise engine.BadRequest(f"{notes[0]}; choose no diffuse paths or the antennas of the run")
+            sel = engine.selection(lp, run, s["filters"]) & np.isfinite(np.abs(A[:, 0, 0]))
+            freqs = rs.freqs_prb if spec.get("freq") == "prb" else rs.freqs_rbg
+            H = engine.channel_sums(lp, A, rs, sel, engine.device(), {"H": (freqs, [0.0], None, True)})["H"]
+        np.save(job.out / f"H_link{lid}.npy", H.cpu().numpy().astype(np.complex64).reshape(p["shape"]))
+        files[str(lid)] = f"H_link{lid}.npy"
+        job.done += 1
+    _mark(job.out, status="done", request=_request(spec), run={"name": run.info.get("name"), "path": str(run.path)},
+          layout="links", shape=p["shape"], axes=p["axes"], diffuse=p["diffuse"], warnings=[], links=links, ticks={"count": 1},
+          grid={"at": spec.get("freq", "rbg"), "freqs_hz": [float(x) for x in freqs]},
+          antennas={"station": rs.bs_array.to_dict(), "ue": rs.ue_elem.to_dict(), "tau_ref": s["tau_ref"], "port_order": tools.data().PORT_ORDER},
+          files={"H": files}, finished=time.strftime("%Y-%m-%d %H:%M:%S %z"), seconds=round(time.time() - job.t0, 1))
+    return "done"

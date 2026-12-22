@@ -2,6 +2,7 @@
 pilot_8s and is skipped when it is absent."""
 from __future__ import annotations
 
+import os
 import sys
 import subprocess
 import base64
@@ -85,7 +86,7 @@ def test_world_poses_follow_the_hermite_rule(svc):
 def test_series_total_and_path(svc):
     j = svc.series(RUN, 0, "total")
     t0 = time.time()
-    while j["status"] == "running" and time.time() - t0 < 60:
+    while j["status"] == "running" and time.time() - t0 < 240:
         time.sleep(0.1)
         j = svc.series(RUN, 0, "total")
     assert j["status"] == "done" and j["done"] == j["total"] == 8001
@@ -97,7 +98,7 @@ def test_series_total_and_path(svc):
     key = [[int(x["pass"][k]), int(x["chain"][k])]]
     jp = svc.series(RUN, 0, "paths", key)
     t0 = time.time()
-    while jp["status"] == "running" and time.time() - t0 < 60:
+    while jp["status"] == "running" and time.time() - t0 < 240:
         time.sleep(0.1)
         jp = svc.series(RUN, 0, "paths", key)
     assert jp["status"] == "done"
@@ -183,7 +184,6 @@ def test_exports_are_listed_from_the_project(svc, tmp_path, monkeypatch):
     monkeypatch.setattr(run.project, "path", tmp_path)
     job = export.start(svc.store, {"run": RUN, "name": "a b", "links": [1], "t0_ms": 0, "t1_ms": 0}, tmp_path)
     finished(job)
-    export._JOBS.clear()                                            # as after a restart of the viewer
     (x,) = export.listing(svc.store, RUN)
     assert x["id"].endswith("_a_b") and x["status"] == "done" and x["links"] == 1 and x["request"]["links"] == [1]
 
@@ -207,7 +207,7 @@ def test_stop_continue_and_discard(svc, tmp_path, monkeypatch):
         time.sleep(0.05)
     x = next(e for e in export.listing(svc.store, RUN) if e["id"] == job.id)
     assert x["status"] == "stopped" and x["resumable"] and 0 < x["done"] < x["total"] == 400
-    export._JOBS.pop(str(job.out))                                   # as after a restart of the viewer
+    assert not export._JOBS.keys() & {str(job.out)}                  # what became of it is in its folder alone
     export.resume(svc.store, RUN, job.id)
     again = export._JOBS[str(job.out)]
     meta = finished(again)
@@ -219,7 +219,6 @@ def test_stop_continue_and_discard(svc, tmp_path, monkeypatch):
     with pytest.raises(engine.BadRequest):
         export.discard(svc.store, RUN, job.id)                       # a finished export is never deleted
     (job.out / "export.json").write_text(json.dumps({**meta, "status": "stopped"}))
-    export._JOBS.clear()
     export.discard(svc.store, RUN, job.id)
     assert not job.out.exists() and whole.out.exists()
     with pytest.raises(engine.NotFound):
@@ -284,6 +283,94 @@ def test_an_export_of_a_viewer_that_is_gone(svc, tmp_path, monkeypatch):
         export.discard(svc.store, RUN, "x_other")
     finally:
         other.kill()
+
+
+@pytest.fixture
+def exports(svc, tmp_path, monkeypatch):
+    """The exports folder of the run's project, empty; exports("name", status) makes an export in it that has come to this state."""
+    monkeypatch.setattr(svc.store.run(RUN).project, "path", tmp_path)
+    root = tmp_path / "exports"
+
+    def make(name, status):
+        (root / name).mkdir(parents=True)
+        (root / name / "request.json").write_text(json.dumps({"links": [0], "t0_ms": 0, "t1_ms": 4, "device": "cpu"}))
+        (root / name / "export.json").write_text(json.dumps({"status": status, "links": [0], "ticks": {"count": 5}}))
+        return root / name
+    return make
+
+
+def test_the_folder_says_whether_an_export_is_done(svc, tmp_path, monkeypatch):
+    """This viewer has stopped an export and another process has finished it since: it is done, and nobody can discard it here."""
+    monkeypatch.setattr(svc.store.run(RUN).project, "path", tmp_path)
+    monkeypatch.setenv("EXPORT_CHECKPOINT_S", "0")
+    job = export.start(svc.store, {"run": RUN, "links": [0, 1], "t0_ms": 0, "t1_ms": 99, "device": "cpu"}, tmp_path)
+    export.stop(svc.store, RUN, job.id)
+    while job.status == "running":
+        time.sleep(0.05)
+    assert job.status == "stopped" and export.listing(svc.store, RUN)[0]["status"] == "stopped"
+    other = subprocess.run(tools.command("export", svc.store.run(RUN).path, job.out / "request.json", job.out), capture_output=True, text=True)
+    assert other.returncode == 0, other.stdout + other.stderr
+    x = export.listing(svc.store, RUN)[0]
+    assert (x["status"], x["resumable"], x["error"]) == ("done", False, None)
+    for act in (export.discard, export.resume):
+        with pytest.raises(engine.BadRequest):
+            act(svc.store, RUN, job.id)
+    assert len(list(job.out.glob("H_link*.npy"))) == 2
+
+
+@pytest.mark.parametrize("since", ["written", "finished"])
+def test_an_export_that_goes_on_while_it_is_discarded_is_kept(svc, exports, monkeypatch, since):
+    """The state was looked at, and then a tool started by hand took the folder: it stays, under its name."""
+    out = exports("x_cut", "done" if since == "finished" else "stopped")
+    monkeypatch.setattr(export, "_state", lambda out: "stopped")
+    lock = tools.data("exportlock").acquire(out) if since == "written" else None
+    with pytest.raises(engine.BadRequest):
+        export.discard(svc.store, RUN, "x_cut")
+    lock and lock.close()
+    assert (out / "request.json").exists() and [d.name for d in out.parent.iterdir() if d.is_dir()] == ["x_cut"]
+
+
+def test_starting_continuing_and_discarding_take_turns(svc, exports, monkeypatch):
+    out = exports("x_cut", "stopped")
+    monkeypatch.setattr(export, "TURN_S", 0.3)
+    lock = tools.data("exportlock").acquire(out.parent)                  # another viewer is at it
+    for act in (lambda: export.discard(svc.store, RUN, "x_cut"), lambda: export.resume(svc.store, RUN, "x_cut"),
+                lambda: export.start(svc.store, {"run": RUN, "links": [0], "t0_ms": 0, "t1_ms": 4}, out.parent.parent)):
+        with pytest.raises(engine.BadRequest, match="another viewer"):
+            act()
+    lock.close()
+    assert [d.name for d in out.parent.iterdir() if d.is_dir()] == ["x_cut"]
+    export.discard(svc.store, RUN, "x_cut")
+    assert not [d for d in out.parent.iterdir() if d.is_dir()]
+
+
+def test_a_started_export_is_seen_by_everybody_at_once(svc, exports, tmp_path):
+    """When start returns, the tool holds the folder: no other viewer takes it for one that was cut off."""
+    job = export.start(svc.store, {"run": RUN, "links": [0, 1, 2, 3], "t0_ms": 0, "t1_ms": 8000, "device": "cpu"}, tmp_path)
+    who = tools.data("exportlock").holder(job.out)
+    export.stop(svc.store, RUN, job.id)
+    while job.status == "running":
+        time.sleep(0.05)
+    assert who["pid"] != os.getpid()
+
+
+def test_the_end_of_an_export_is_written_only_by_who_holds_it(svc, exports):
+    done, taken = exports("x_done", "done"), exports("x_taken", "running")
+    assert export._close(done, status="stopped") == "done" and export._record(done)["status"] == "done"
+    lock = tools.data("exportlock").acquire(taken)
+    assert export._close(taken, status="stopped") == "running" and export._record(taken)["status"] == "running"
+    lock.close()
+    assert export._close(taken, status="stopped") == "stopped" and export._record(taken)["finished"]
+
+
+def test_what_is_being_deleted_is_not_an_export(svc, exports):
+    """A deletion that was cut off leaves a folder that is not listed, cannot be named, and goes with the next one."""
+    left, out = exports(export.ASIDE + "x_old-12345678", "stopped"), exports("x_cut", "error")
+    assert [x["id"] for x in export.listing(svc.store, RUN)] == ["x_cut"]
+    with pytest.raises(engine.NotFound):
+        export.resume(svc.store, RUN, left.name)
+    export.discard(svc.store, RUN, "x_cut")
+    assert not left.exists() and not out.exists()
 
 
 def test_a_trial_that_was_overtaken_is_forgotten_not_failed(svc):

@@ -14,7 +14,7 @@ const WAYS = [['los', 'pass1.los', []], ['specular_reflection', 'pass1.specular_
 export const ways = {
   id: 'ways', title: '4  Mechanisms',
   sum: ({ draft: d }) => waysInWords(d),
-  body: ({ draft: d }) => [note('How waves may get from a station to a user. What is off is nowhere in the run.'),
+  body: ({ draft: d }) => [h('div', { 'data-path': 'pass1' }, note('How waves may get from a station to a user. What is off is nowhere in the run.'), h('div', { class: 'fd-wrong' })),
     ...WAYS.map(([way, path, more]) => wayRow(d, way, d.fields.get(path), more)), h('div', { class: 'label fd-group' }, 'In the way'), crownsRow(d), ...fieldRows(['blockage']),
     ...(d.kind === 'static' ? [note('A still scene has no people or cars.')] : []), ...advancedSettings('ways')],
 };
@@ -30,5 +30,5 @@ function crownsRow(d) {
   const model = d.fields.get('foliage.model'), season = d.fields.get('foliage.season'), now = d.settings.foliage ? d.value('foliage.season') : 'none';
   const set = v => { if (v === 'none') delete d.settings.foliage; else { setAt(d.settings, 'foliage.model', model.choices[0]); setAt(d.settings, 'foliage.season', v); } changed(); redraw(); };
   return h('div', { class: 'fd-row wide', 'data-path': 'foliage' }, h('span', { class: 'fd-l' }, model.label), h('div', { class: 'fd-c' }, pillsEl([['none', 'not counted'], ...season.choices.map((c, i) => [c, season.words[i]])], now, set)),
-    h('div', {}, h('div', { class: 'fd-say' }, `${model.what} ${now === 'none' ? model.risk : season.risk}`)), h('div', { class: 'fd-wrong' }));
+    h('div', {}, h('div', { class: 'fd-say' }, [model.what, now === 'none' ? model.risk : now === 'bare' ? season.risk : ''].filter(Boolean).join(' '))), h('div', { class: 'fd-wrong' }));
 }

@@ -10,7 +10,7 @@ import { mini, note, row } from './benchrows.js';
 import { message } from './jobfields.js';
 import { B, redraw } from './bench.js';
 
-const MAX_RAYS = 256e6, MAX_LINKS = 128, LOOK_MS = 700, TIMES = 'The first one takes about a minute, the next ones a few seconds.';
+const MAX_RAYS = 256e6, MAX_LINKS = 128, LOOK_MS = 700, TIMES = 'The first one takes about a minute, the next ones a few seconds. After a mechanism was switched, one takes longer again.';
 let busy = null, rays = 64e6, failed = '', picked = null;                       // busy: {since, stage, tag, stop: AbortController, timer} of the one under way
 
 export const trySum = ({ trial }) => busy ? 'tracing…' : trial ? `${trial.links.length} links at ${fmt(trial.t / 1000, 2)} s${stale() ? ' (the job has changed since)' : ''}` : 'optional';

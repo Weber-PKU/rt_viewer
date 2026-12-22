@@ -2,7 +2,7 @@
 // of the engine's doctor (progress.py), with its reasons and what to do. While the step is open, the runs are asked for again every
 // half minute.
 import { copyText, fmt, h } from './util.js';
-import { B, hours, size } from './bench.js';
+import { B, size } from './bench.js';
 
 const EVERY_MS = 30000, TONE = { READY: 'good', RUNNING: 'run', SOUND: 'good', ATTENTION: 'warn', FAILED: 'bad' };
 let timer = null, box = null;
@@ -34,11 +34,11 @@ function card(r, d) {
   const name = h('b', { class: 'mono' }, r.name);
   if (!d) return [h('div', { class: 'fo-head' }, name, h('span', { class: 'mini' }, 'the doctor is looking…'))];
   if (d.error) return [h('div', { class: 'fo-head' }, name), h('div', { class: 'note warn' }, d.error)];
-  const p = d.progress, facts = p ? [p.left_s != null ? `about ${hours(p.left_s)} left` : null, p.bytes ? size(p.bytes) : null].filter(Boolean).join(' · ') : '';
+  const p = d.progress, open = d.points.filter(x => x.state !== 'ok'), next = open.some(x => x.do === d.next) ? '' : d.next;
   return [h('div', { class: 'fo-head' }, name, h('span', { class: `fo-word ${TONE[d.verdict]}` }, d.verdict)), h('div', { class: 'mini' }, d.headline),
-    p ? h('div', { class: 'xp-bar' }, h('i', { style: { width: `${p.share * 100}%` } })) : null, facts ? h('div', { class: 'mini' }, facts) : null,
-    ...d.points.filter(x => x.state !== 'ok').map(x => h('div', { class: 'fo-point' }, h('b', {}, `${x.what}: `), x.says, x.do ? h('div', {}, `→ ${x.do}`) : null)),
-    d.next ? h('div', { class: 'note' }, d.next) : null, d.links && d.links.length ? linkTable(d.links) : null, h('div', { class: 'xp-tools' }, ...actions(r, d))].filter(Boolean);
+    p ? h('div', { class: 'xp-bar' }, h('i', { style: { width: `${p.share * 100}%` } })) : null, p && p.bytes ? h('div', { class: 'mini' }, `${size(p.bytes)} so far`) : null,
+    ...open.map(x => h('div', { class: 'fo-point' }, h('b', {}, `${x.what}: `), x.says, x.do ? h('div', {}, `→ ${x.do}`) : null)),
+    next ? h('div', { class: 'note' }, next) : null, d.links && d.links.length ? linkTable(d.links) : null, h('div', { class: 'xp-tools' }, ...actions(r, d))].filter(Boolean);
 }
 const linkTable = links => h('details', { class: 'more' }, h('summary', {}, `Links (${links.length})`), h('div', { class: 'fo-links mono' }, ...['link', 'has paths', 'in sight', 'path gain'].map(t => h('span', { class: 'dim' }, t)),
   ...links.flatMap(l => [`${l.station} → ${l.user}`, `${fmt(l.has_paths * 100, 0)} %`, `${fmt(l.line_of_sight * 100, 0)} %`, l.gain_db == null ? '—' : `${fmt(l.gain_db, 1)} dB`].map(t => h('span', {}, t)))));

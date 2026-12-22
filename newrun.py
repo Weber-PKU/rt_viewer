@@ -216,4 +216,6 @@ def _run_here(rel: str, name: str, root: str, gpu: int) -> str:
 def brief(rel: str, server: dict) -> str:
     """The engine's page for an AI agent that is to start a saved job, watch it and bring back the result."""
     rel, (host, root, gpu) = _job_of_site(rel), _target(server)
+    if host is None and os.name == "nt":
+        raise engine.BadRequest("An agent can see a job through on a Linux computer only. Choose a server, or run the command under “For you” yourself.")
     return tools.ask("brief", rel, *(["--here"] if host is None else ["--server", host]), "--gpu", str(gpu), "--projects", root)

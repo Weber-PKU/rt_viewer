@@ -69,9 +69,9 @@ class Server:
         self.now = ("", "")                               # who asked for the trial under way, and what is being done
 
     def stage(self, tag: str) -> str:
-        """What is being done for the page that calls itself `tag`."""
+        """What is being done for the page that calls itself `tag`; nothing to say while no trial is under way."""
         who, doing = self.now
-        return doing if who == tag else "waiting for another trial on this card"
+        return doing if who == tag or not doing else "waiting for another trial on this card"
 
     def _start(self):
         self.now = (self.now[0], "starting")

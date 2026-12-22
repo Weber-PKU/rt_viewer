@@ -36,7 +36,7 @@ A project can also bring its scene as it looks in daylight. *Realistic* shows it
 
 ![Realistic: the same place and moment in daylight](screenshots/realistic.png)
 
-**Simulation** prepares the next run step by step on a map: the scene, the stations, the users and their movement. The time, the disk space and the risks stand beside every choice. On a computer with a GPU you can try one instant before you decide. The last step gives the commands that run the simulation.
+**Simulation** prepares the next run step by step on a map: the scene, the stations, the users and their movement, and the mechanisms by which waves reach them. The time, the disk space and the risks stand beside every choice. On a computer with a GPU you can try one instant before you decide. At the end you get the commands that run it on a server or on this computer, or a page for an AI agent that does it for you.
 
 ![Simulation: a station is moved on the map, the estimate follows](screenshots/simulation.png)
 

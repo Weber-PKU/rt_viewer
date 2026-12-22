@@ -102,20 +102,27 @@ The button in the Run card opens a window about the run: what it holds, how it w
 
 Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says at once how long the run takes on one GPU, how much disk it needs, and what is wrong or risky. Nothing is started from this page.
 
-1. **Scene.** A *moving world* follows every path over time. A *still scene* is one instant. *Trees* says whether crowns weaken the paths that cross them.
-2. **Stations and antennas.** Tick the stations that take part. Drag one on the map to move it, pick it to turn it or to type its place, or add your own. The antennas can be changed again after the run, the carrier cannot.
+The page holds what shapes the paths. The panel, the bandwidth and the user's antenna do not. You choose them after the run, in *Explore* and *Export*.
+
+1. **Scene.** A *moving world* follows every path over time. A *still scene* is one instant.
+2. **Stations.** Tick the stations that take part. Drag one on the map to move it, pick it to turn it or to type its place, or add your own. The carrier is chosen here, because every surface reflects differently at another one.
 3. **Users and movement.** Choose a world and play it. Drag the violet range below the map to choose the time that is simulated, and click users to take them or leave them out. In a still scene, users come from a file or are placed by a click.
-4. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. This needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
-5. **Accuracy and cost.** The green part of a scale is the recommended range, the red part is risky, and the page says why.
-6. **Summary and commands.** Says in words what will be simulated, saves the job file into the site folder, and gives one block of commands that copy it to a server, start it, follow it and bring the project back.
-7. **Follow, check, export.** Lists the simulations under way in the folders this viewer opens, read again every 30 seconds.
+4. **Mechanisms.** Switches for the ways in which waves reach a user, each with what it adds and what it costs: line of sight, specular reflection, diffraction, diffuse scattering, and transmission through glass. What is off is nowhere in the run, and at least one way must stay on. Tree crowns, people and cars weaken or block the paths, and you choose how. Diffuse paths keep the polarisation and orientation of the panel they were traced with, so the polarisation is chosen here while they are on.
+5. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. The page says on which computer and graphics card this runs, and what is being done at the moment. The first trial takes about a minute and the next ones a few seconds, until a mechanism is switched and has to be compiled. *Cancel* ends it, and so does leaving the page. This step needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
+6. **Accuracy and cost.** How often rays look for new paths, how many there are, and how far each goes. The green part of a scale is the recommended range. A value beyond it that is risky turns the scale red, and the page says why.
+7. **Save and run.** Says in words what will be simulated and saves the job file into the site folder. Then it shows how to run it, as described below.
+8. **Follow, check, export.** Lists the simulations in the folders this viewer opens that are under way or ended in the last two days. The word beside each is that of the engine's doctor: RUNNING, SOUND, ATTENTION or FAILED, with the reasons and what to do.
 
-Two time steps of a moving world are easily confused:
+**Setting back.** *Back to the recommended settings* above the steps sets everything back and asks before it does. A step in which something differs has a button of its own for that step alone. Name, note and server stay.
 
-- **Find paths** is how often rays are sent out to discover paths that are not known yet. Beyond 20 ms, paths that are strong for a moment are missed or found late.
-- **CSI step** is how often every known path is computed for the positions of that moment. This is the time step of the channel, and it is exact at every step. Take the finest step you will need, because an export can use a coarser one but not a finer one.
+**Running a saved job.** Choose a server by the name you use after `ssh`, or *This computer* if it has a GPU. A server needs four blocks of commands, each with its own *Copy*. The first copies the engine, the site and the job. The second starts the run, which goes on when you close the window. The third says how it stands, as often as you ask. The fourth brings the finished project here. On this computer one command does it all. *For an AI agent* shows a page to give to an agent instead, which then starts the job, watches it and fetches the result. The browser remembers the server, the GPU and the folder for the next job.
 
-*More settings* holds every other field of a job. The reasons behind the recommended ranges are in [Parameters](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/parameters.md). The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`. It keeps the draft while the browser tab is open.
+Two times of a moving world are easily confused:
+
+- **Time between launches** is how often rays are sent out to discover paths that are not known yet. Beyond 20 ms, paths that are strong for a moment are missed or found late. The simulated time must hold a whole number of these intervals. The scale offers only intervals that suit, and for any other the page names the nearest that do.
+- **Time step** is how often every known path is computed for the positions of that moment. This is the time step of the channel, and it is exact at every step. Take the finest step you will need, because an export can use a coarser one but not a finer one.
+
+*Advanced settings* in a step hold the fields of a job that few need, each with a sentence. The reasons behind the recommended ranges are in [Parameters](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/parameters.md). The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`. It keeps the draft while the browser tab is open.
 
 ## Export
 

@@ -20,13 +20,17 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/about` | this viewer's version, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
 | `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, rows, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class) and `users` (id, row, mount). The rows of `state` are the agents, then the users who walk without a body |
 | `GET /api/visual/<run>/<name>` | a file of the realistic view, from `visual/` of the project (404 without one; `visual` in `/api/run` is then null, else `{attribution}`) |
-| `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings and `fields`, the table of every job field), `meshes` of the scene, the `server` of earlier runs, and `trial.problem` (why this viewer cannot try an instant, or null) |
+| `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings and `fields`, the table of every job field), `meshes` of the scene, `servers` (`last`: that of an open project, `names` that ssh knows, `here`: the folder for projects on this computer, `fetched_to`), and `trial`: `problem` (why this viewer cannot try an instant, or null), else its `computer` and `card` |
 | `GET /api/new/world?id=<world>` | the movement of a world of the site, as `/api/track/motion` |
 | `GET /api/new/mesh?folder=&file=`, `GET /api/new/crowns?folder=[&file=]` | a mesh of a scene that `options` or `describe` named, and the tree crowns that weaken paths in it |
-| `POST /api/new/describe` | body `{job}`: the engine's `describe` (`problems`, `advice`, `estimate`, `stations`, `users`, `links`) and `meshes`, which are empty while there are problems. The files a job names must lie in the site folder, links followed, or be a scene of Sionna. This holds for `save` and `trial` too |
-| `POST /api/new/save` | body `{job, server: {alias, projects, gpu}}`: writes the job file into the site and returns its `path` and the `commands` that run it |
-| `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...]}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings` |
-| `GET /api/new/progress` | the simulations under way in the opened folders: `state`, `done_ms`, `total_ms`, `left_s`, `warnings`, the last lines of `summary.log` |
+| `POST /api/new/describe` | body `{job}`: the engine's `describe` (`problems`, `advice`, `estimate`, `stations`, `users`, `links`) and `meshes`, which are empty while there are problems. The files a job names must lie in the site folder, links followed, or be a scene of Sionna. This holds for `save` and `trial` too. A problem or advice is a sentence that ends with the fields it is about in square brackets |
+| `POST /api/new/save` | body `{job}`: writes the job file into the site and returns its `path` and `job`, its place in the site |
+| `POST /api/new/commands` | body `{job, server: {alias, projects, gpu, here}}` with the `job` that `save` returned: `blocks` of shell commands, `copy`, `start`, `look` and `fetch` for a server, or `run` for this computer (`here`) |
+| `POST /api/new/brief` | the same body: `text`, the engine's page for an AI agent that sees the job through |
+| `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...], tag}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings`. Closing the connection gives the trial up: the process that traces is ended |
+| `GET /api/new/trial?tag=<tag>` | `stage`: what the trial with this tag is doing, in words |
+| `GET /api/new/progress` | `runs`: the simulations under way or lately done in the opened folders, each with `name`, `path` and the `project` it is open as |
+| `GET /api/new/doctor?path=<path>` | how one of them stands: the report of the engine's `doctor --json` |
 | `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run, as the page's path gain without the diffuse paths |
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
 | `GET /api/status` | loaded stations, stations being loaded, cache use and budget |

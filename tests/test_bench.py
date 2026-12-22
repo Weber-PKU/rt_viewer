@@ -218,6 +218,8 @@ def test_this_computer_needs_one_command(site, saved, monkeypatch, system):
     if system == "posix":
         assert shlex.split(b["run"])[-4:] == [(reader.SIM.parents[3] / "scripts/pipeline.sh").as_posix(), "jobs/track/night run.json", "/data/p", "2"]
     else:
+        with pytest.raises(engine.BadRequest, match="Linux computer only"):
+            newrun.brief(saved, {"here": True, "projects": "/data/p"})
         assert "CUDA_VISIBLE_DEVICES=2" in b["run"] and [w for w in ("run", "check", "pack") if f"cli.py {w} " in b["run"]] == ["run", "check", "pack"]
 
 
@@ -500,7 +502,7 @@ def test_a_trial_that_nobody_wants_any_more_ends_with_its_process(server):
     assert process.poll() is None and not told
     wanted.set()
     t.join(5)
-    assert told and process.poll() is not None and server.process is None
+    assert told and process.poll() is not None and server.process is None and server.stage("page-1") == server.stage("page-2") == ""
     assert trial.run(store, {"name": "x"}, 0, 1e7, [["J", 0]])["links"] and server.process.pid != process.pid
 
 

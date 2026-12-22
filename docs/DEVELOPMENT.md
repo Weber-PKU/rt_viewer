@@ -71,7 +71,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
 | `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
-| `test_bench.py` | Simulation: what the site offers, the job a draft stands for, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU, progress |
+| `test_bench.py` | Simulation: what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled, runs under way |
 | `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. Skipped without Chrome |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
@@ -88,7 +88,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `tools.py` | how the command line of the engine is called, and the site folder |
 | `newrun.py` | Simulation: passes the page's job to the engine, reads meshes and worlds for the map, writes the commands |
 | `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
-| `progress.py` | simulations under way in the opened folders |
+| `progress.py` | simulations under way in the opened folders, and the verdict of the engine's doctor on each |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
 | `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` and looks after its folder |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
@@ -101,7 +101,9 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
-| `static/js/draft.js`, `fields.js`, `trialview.js`, `progressview.js`, `bodies.js` | the draft and its job file, controls made from the engine's field table, one tried instant, runs under way, plain shapes of people and vehicles |
+| `static/js/waysview.js`, `trialview.js`, `runview.js`, `progressview.js` | the steps with a file of their own: mechanisms, one tried instant, saving and commands, runs under way |
+| `static/js/jobfields.js`, `fields.js`, `benchrows.js` | which step holds which field of a job and which are left out, controls made from the engine's field table, rows and *Advanced settings* |
+| `static/js/draft.js`, `bodies.js` | the draft and its job file, plain shapes of people and vehicles |
 | `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js`, `cutout.js` | Rays, Plan or Realistic, and the realistic view |
 | `static/js/motion.js`, `theme.js` | movement between two sent moments, light and dark and every colour |
 | `static/js/scene3d.js` | the 3D scene (three.js) |

@@ -464,6 +464,8 @@ def test_a_viewer_that_others_reach_shows_only_what_it_was_started_for(ask, home
         assert asked("/api/sim/runs") == (200, {"computers": [], "tasks": []}) and asked("/api/projects")[1]["recent"] == []
         status, said = asked("/api/sim/doctor", {"computer": usual.told(), "folder": str(folder)})
         assert status == 403 and ("--projects-root" if how else "read only") in said["error"]
+    offered_, own = (ask("/api/new/options", shared=shared, roots=[])[1] for shared in (True, False))        # no names of computers, folders and jobs for who may only look
+    assert offered_["names"] == offered_["servers"]["names"] == [] and offered_["servers"]["here"] == offered_["servers"]["fetched_to"] == "" and own["servers"]["fetched_to"]
     assert len(ask("/api/sim/runs", roots=[])[1]["computers"]) == 2 and ask("/api/projects", roots=[])[1]["recent"]         # on this computer nothing has changed
 
 

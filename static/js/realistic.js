@@ -20,6 +20,15 @@ const HAZE = new THREE.Color(0.60, 0.70, 0.80), SUN = new THREE.Color(1.0, 0.93,
 const EYE = 1.6, MOVING_AREA = 70;                                // eye height; half the width of the area in which moving bodies cast shadows
 const POLE = 0.09;                                                // radius of a station's pole, metres
 
+// The shade in corners is found from the surfaces alone: both sides of them, without glass and without leaves, whose pictures
+// are mostly empty.
+function solidOnly(ao) {
+  const hide = ao.overrideVisibility.bind(ao), back = ao.restoreVisibility.bind(ao); let hidden = [];
+  ao.normalMaterial.side = THREE.DoubleSide;
+  ao.overrideVisibility = () => { hide(); hidden = []; ao.scene.traverse(o => { if (o.isMesh && o.visible && (o.material.transparent || o.material.alphaTest > 0)) { o.visible = false; hidden.push(o); } }); };
+  ao.restoreVisibility = () => { back(); for (const o of hidden) o.visible = true; };
+}
+
 export class RealisticView {
   // on: {pickUser(id), progress(share)}
   constructor(el, on) {
@@ -42,13 +51,14 @@ export class RealisticView {
   async load(given) {
     const { scene, file, motion } = given, toScene = new THREE.Matrix4().setFromMatrix3(new THREE.Matrix3().set(...scene.axes.gltf_to_scene.flat()));
     this.given = given;
-    const total = 2 + scene.tree_models.length * scene.tree_lods + (motion ? new Set(motion.agents.map(a => a.class)).size : 0); let done = 0;
+    const models = Array.isArray(scene.tree_models) ? scene.tree_models : Object.keys(scene.tree_models);
+    const total = 2 + models.length * scene.tree_lods + (motion ? new Set(motion.agents.map(a => a.class)).size : 0); let done = 0;
     const one = () => this.on.progress(Math.min(1, ++done / total));
     this._light(new THREE.Vector3(...scene.sun_direction.towards_sun));
     this.trees = new Trees(scene.trees, file, toScene, this.clock);
     this.actors = motion ? new Actors(motion, file, toScene) : null;
     const [ground, buildings] = await Promise.all([...['ground.glb', 'buildings.glb'].map(async f => { const p = await readModel(file(f), toScene); one(); return p; }),
-      this.trees.load(scene.tree_models, scene.tree_lods, one), this.actors && this.actors.load(new Set(Object.keys(scene.files)), one)]);
+      this.trees.load(models, scene.tree_lods, one), this.actors && this.actors.load(new Set(Object.keys(scene.files)), one)]);
     for (const [parts, casts] of [[ground, false], [buildings, true]]) for (const p of merged(parts)) {
       const m = new THREE.Mesh(p.geometry, dress(p.material)); m.castShadow = casts; m.receiveShadow = true; m.matrixAutoUpdate = false; this.still.add(m);
     }
@@ -137,12 +147,13 @@ export class RealisticView {
     this.composer = q.samples || q.occlusion ? this._composer(q) : null;
     for (const [light, size] of [[this.sun, q.still], [this.moving, q.moving]]) { if (light.shadow.map) { light.shadow.map.dispose(); light.shadow.map = null; } light.shadow.mapSize.set(size, size); }
     this.moving.castShadow = q.moving > 0; this.trees.wind.uWind.value = 0;
+    this.scene.traverse(o => { const m = o.material; if (m && m.alphaTest > 0 && m.alphaToCoverage !== q.samples > 0) { m.alphaToCoverage = q.samples > 0; m.needsUpdate = true; } });       // leaves with soft edges
     this._size(); this._shadeOnce(); this.trees.last = null; this.draw();
   }
   _composer(q) {
     const c = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: q.samples }));
     c.addPass(new RenderPass(this.scene, this.camera));
-    if (q.occlusion) { const ao = new GTAOPass(this.scene, this.camera, 8, 8); ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1, samples: 12 }); ao.blendIntensity = 0.85; c.addPass(ao); }
+    if (q.occlusion) { const ao = new GTAOPass(this.scene, this.camera, 8, 8); ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1, samples: 12 }); ao.blendIntensity = 0.85; c.addPass(ao); solidOnly(ao); }
     c.addPass(new OutputPass()); return c;
   }
   // The shadows of everything that stands, over the whole scene, drawn into the sun's map and kept.

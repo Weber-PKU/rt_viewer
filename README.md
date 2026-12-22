@@ -58,4 +58,4 @@ A project can also bring its scene as it looks in daylight. *Realistic* shows it
 
 This is v2.0.0. The number is shown next to the name in the page. The viewer checks that the engine it finds fits it, and says what to update when it does not. What changed in each version is in the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
 
-License: Apache-2.0. Bundled third-party files are listed in [static/vendor/README.md](static/vendor/README.md).
+License: Apache-2.0. The building outlines in the pictures are © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Bundled third-party files are listed in [static/vendor/README.md](static/vendor/README.md).

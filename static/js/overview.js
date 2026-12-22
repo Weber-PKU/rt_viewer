@@ -36,7 +36,7 @@ function run(det, linked) {
     tr && ['Time', `${fmt((tr.time.stop_ms - tr.time.start_ms) / 1000, 1)} s (${tr.time.start_ms}–${tr.time.stop_ms} ms)${tr.complete ? '' : ', not complete: ticks beyond the last block have no paths'}`],
     ['Links', `${fmtInt(s.links)}: ${s.stations.length} stations (${s.stations.join(', ')}) × ${linked.size} users`],
     tr && ['World', `${(i.world && i.world.spec && i.world.spec.id) || (i.world && i.world.kind) || ''}: ${count(tr, 'pedestrian')} walking, ${count(tr, 'standing')} standing, ${count(tr, 'cyclist')} cyclists, ${count(tr, 'car')} cars; ${tr.ues.length} of them carry a user`],
-    ['Made', `${s.created || '—'} on ${i.host || '—'}`]];
+    ['Made', `${s.created || '—'} on ${i.host || '—'}`], det.visual && det.visual.attribution && ['Realistic view', det.visual.attribution]];
 }
 const count = (tr, c) => tr.agents.filter(a => a.class === c).length;
 

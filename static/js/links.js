@@ -2,9 +2,8 @@
 import { $, debounce, fmt, h } from './util.js';
 import { pills } from './controls.js';
 import { arcLength } from './dsp.js';
-import { currentLink, curStation, isTrack, refPairing, S, scene } from './state.js';
+import { currentLink, curStation, isTrack, refPairing, S, scene, updateUrl } from './state.js';
 import { renderDetail } from './cards.js';
-import { updateUrl } from './main.js';
 import { buildParams } from './params.js';
 import { refresh } from './request.js';
 import { applyTracks, colourCarrier, fetchWorld } from './world.js';

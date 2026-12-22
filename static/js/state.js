@@ -95,3 +95,8 @@ export const walkDist = i => S.walk.cum[Math.max(0, Math.min(S.walk.cum.length -
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export function runs() { return S.resp.B ? [['Ref', S.resp.B], ['Current', S.resp.A]] : [['Current', S.resp.A]]; }   // reference first (left)
 export const sideName = k => k === 'Ref' ? 'Reference' : 'Current';
+
+// The address of the page names what is shown, so that it can be sent to someone or kept.
+export function updateUrl() {
+  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}${S.mode === 'explore' ? '' : '&view=' + S.mode}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref && !isTrack() ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
+}

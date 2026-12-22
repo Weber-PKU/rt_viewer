@@ -1,9 +1,9 @@
 // Projects and runs in the header: choose, open and close.
 import { $, h } from './util.js';
 import { get, postJson, S } from './state.js';
-import { loadRun } from './main.js';
 import { clearRef } from './reference.js';
 import { showWarn } from './request.js';
+import { loadRun } from './run.js';
 
 export function setupProjects() {
   const sel = $('projSel');

@@ -1,12 +1,14 @@
 // Realistic view: people, cyclists and cars moving along the run's own trajectories. All bodies of a class are drawn
 // together. People walk without a skeleton: the vertex shader swings the legs about the hip and the arms about the shoulder,
 // in step with the way covered, so feet do not slide. Parts named wheel_* turn. Materials named tint_* get a colour for each
-// body; where a model has none, its first material does.
+// body.
 import * as THREE from 'three';
-import { dress, readModel, shadowOf } from './realparts.js';
+import { dress, merged, readModel, shadowOf } from './realparts.js';
 
 const STRIDE = 1.45;                                              // metres of two steps at walking speed
-const CLOTHES = ['#2f3b52', '#7a2e2e', '#3d5a45', '#c9c2b4', '#1f1f22', '#8a6d4b', '#4f6d8f', '#b7b9bd', '#5a4a6b', '#d9d3c7', '#33475b', '#93423c'], PAINT = ['#e9eaec', '#1c1d20', '#8d9196', '#4a5059', '#7b1f24', '#24406b', '#d5d6d8'];
+const JACKETS = ['#2f3b52', '#7a2e2e', '#3d5a45', '#c9c2b4', '#1f1f22', '#8a6d4b', '#4f6d8f', '#b7b9bd', '#5a4a6b', '#d9d3c7', '#33475b', '#93423c'], TROUSERS = ['#23262d', '#2c3e57', '#4b4a45', '#1b1b1d', '#6b6455', '#38424f'];
+const PAINT = ['#e9eaec', '#1c1d20', '#8d9196', '#4a5059', '#7b1f24', '#24406b', '#d5d6d8'], FRAMES = ['#2b6cb0', '#1f1f22', '#a33a2c', '#3f7a52', '#d8d9db'];
+const TINT = [[/^tint_jacket/, JACKETS, 7], [/^tint_trousers/, TROUSERS, 5], [/^tint_paint/, PAINT, 3], [/^tint_frame/, FRAMES, 3], [/^tint_/, JACKETS, 11]];     // material, colours, stride through them by agent
 
 // aWalk: phase of the step in radians, and how far limbs swing (0 standing, 1 walking). A limb is turned by `a` about a joint
 // at height z0 so that its lower end moves forward (+x) for a > 0; the knee of the leg that comes forward is bent.
@@ -31,16 +33,16 @@ export class Actors {
     const classes = [...new Set(this.motion.agents.map(a => a.class))];
     await Promise.all(classes.map(async cls => {
       const file = [cls, 'pedestrian'].map(c => `agents/${c}.glb`).find(f => available.has(f)); if (!file) return;
-      const parts = await readModel(this.file(file), this.toScene), rows = this.motion.agents.flatMap((a, k) => a.class === cls ? [k] : []), walks = cls === 'pedestrian', palette = cls === 'car' ? PAINT : CLOTHES; one();
-      const named = parts.some(p => /^tint_/.test(p.material.name)), step = new THREE.InstancedBufferAttribute(new Float32Array(rows.length * 2), 2).setUsage(THREE.DynamicDrawUsage);
-      parts.forEach((p, i) => {
-        const tint = named ? /^tint_/.test(p.material.name) : i === 0 && cls !== 'cyclist', more = walks ? { ...WALK, key: 'walk' } : {};
+      const rows = this.motion.agents.flatMap((a, k) => a.class === cls ? [k] : []), walks = cls === 'pedestrian', step = new THREE.InstancedBufferAttribute(new Float32Array(rows.length * 2), 2).setUsage(THREE.DynamicDrawUsage);
+      const read = await readModel(this.file(file), this.toScene); one();
+      for (const p of read) p.moves = [p.node, p.name].find(n => /^wheel/.test(n)) || '';                         // a wheel keeps a mesh of its own
+      merged(read, { alone: p => /^tint_/.test(p.material.name), steps: 2 }).forEach((p, i) => {
+        const tint = TINT.find(([name]) => name.test(p.material.name)), wheel = p.moves ? hub(p.geometry) : null;
         if (walks) p.geometry.setAttribute('aWalk', step);
-        if (tint) p.material.color.set(0xffffff);
-        const mesh = new THREE.InstancedMesh(p.geometry, dress(p.material, more), rows.length), wheel = /^wheel/.test(p.node || p.name) ? hub(p.geometry) : null;
+        const mesh = new THREE.InstancedMesh(p.geometry, dress(p.material, walks ? { ...WALK, key: 'walk' } : {}), rows.length);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.receiveShadow = true;
         if (walks) mesh.customDepthMaterial = shadowOf(p, { ...WALK, uniforms: {} });
-        if (tint) rows.forEach((k, n) => mesh.setColorAt(n, new THREE.Color(palette[(this.motion.agents[k].id * 7) % palette.length])));
+        if (tint) { p.material.color.set(0xffffff); rows.forEach((k, n) => mesh.setColorAt(n, new THREE.Color(tint[1][(this.motion.agents[k].id * tint[2]) % tint[1].length]))); }
         this.group.add(mesh); this.sets.push({ rows, mesh, wheel, step: walks && i === 0 ? step : null });
       });
     }));

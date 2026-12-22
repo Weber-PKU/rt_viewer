@@ -1,11 +1,10 @@
 // The timeline: scrubbing, stepping and playing, for frames, walks and tracking runs.
 import { $, debounce, fmt, h } from './util.js';
 import { selectEl } from './controls.js';
-import { curTime, frameCount, isTrack, S, scene, snap, stepMs, TR, walkDist } from './state.js';
+import { curTime, frameCount, isTrack, S, scene, snap, stepMs, TR, updateUrl, walkDist } from './state.js';
 import { renderMetrics } from './cards.js';
 import { renderCharts, renderFrameViews } from './channelviews.js';
 import { selectLink } from './links.js';
-import { updateUrl } from './main.js';
 import { moveCursor } from './overtime.js';
 import { refreshTick } from './request.js';
 import { fetchWorld, worldBusy } from './world.js';

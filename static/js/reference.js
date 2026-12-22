@@ -1,9 +1,8 @@
 // Comparing: the saved reference, its chip in the header, and the side-by-side scene.
 import { $ } from './util.js';
 import { pills } from './controls.js';
-import { clone, currentLink, effective, S, same, scene, SETTING_GROUPS } from './state.js';
+import { clone, currentLink, effective, S, same, scene, SETTING_GROUPS, updateUrl } from './state.js';
 import { renderLinkList } from './links.js';
-import { updateUrl } from './main.js';
 import { renderParamSummaries } from './params.js';
 import { refresh, renderAll } from './request.js';
 

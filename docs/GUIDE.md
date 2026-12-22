@@ -91,7 +91,7 @@ Most of *Over time* is stored with the run and appears at once. The strongest si
 
 ### Details and checks
 
-The button in the Run card opens a window about the run: what it holds, how it was made, and the results of the acceptance check that ran after the simulation. *Show it* goes to the moment with the largest power step. Versions, file locations and the raw records are folded away under *Records and versions*.
+The button in the Run card opens a window about the run: what it holds, how it was made, the results of the acceptance check that ran after the simulation, and whose data the realistic view shows. *Show it* goes to the moment with the largest power step. Versions, file locations and the raw records are folded away under *Records and versions*.
 
 ## Simulation
 

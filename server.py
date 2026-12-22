@@ -303,18 +303,19 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/track/motion":                    # the movement of the world over the run's window, for smooth drawing
             run = track.service(self.store).run(self._need(q, "run"))
             return self._json(run.poses().motion(run.t0, run.t1))
-        if u.path == "/api/visual":                          # a file of the realistic view (visual/ of the project)
-            root = visual_folder(self.store.run(self._need(q, "run")))
+        if u.path.startswith("/api/visual/"):                # /api/visual/<run>/<file>: visual/ of the project; models name others beside them
+            run, _, name = u.path.removeprefix("/api/visual/").partition("/")
+            root = visual_folder(self.store.run(unquote(run)))
             if root is None:
                 raise HttpError(404, "this project has no realistic view")
-            return self._file(root / self._need(q, "file"), root=root, cache=True)
+            return self._file(root / unquote(name), root=root, cache=True)
         if u.path == "/api/run":
             rid = self._need(q, "id")
             run = self.store.run(rid)
             tracked = getattr(run, "kind", None) == "track"
             if not tracked:
                 self.store.preload(run, q.get("bs"))
-            return self._json({**(run.details() if tracked else run_details(self.store, rid)), "visual": visual_folder(run) is not None})
+            return self._json({**(run.details() if tracked else run_details(self.store, rid)), "visual": visual_of(run)})
         if u.path == "/api/scene":
             run = self.store.run(self._need(q, "run"))
             name = Path(self._need(q, "file")).name
@@ -457,6 +458,12 @@ def visual_folder(run) -> Path | None:
     """The folder of the realistic view of a run's project, or None if it brings none."""
     d = Path(run.project.path) / "visual"
     return d if (d / "scene.json").is_file() else None
+
+
+def visual_of(run) -> dict | None:
+    """What the page needs to know about the realistic view before opening it: whose work it shows. None without the view."""
+    d = visual_folder(run)
+    return d and {"attribution": json.loads((d / "scene.json").read_text(encoding="utf-8")).get("attribution") or ""}
 
 
 def run_health(run) -> dict:

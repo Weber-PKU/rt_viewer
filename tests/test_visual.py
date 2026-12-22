@@ -20,7 +20,7 @@ from test_track import dec
 
 JS = Path(__file__).resolve().parents[1] / "static" / "js"
 NODE = shutil.which("node")
-RUN = "p:pilot_8s"
+RUN = "p%3Apilot_8s"
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +30,7 @@ def srv():
         pytest.skip("no pilot track run")
     d = TMP / "visual_project"
     (d / "visual" / "trees").mkdir(parents=True)
-    (d / "visual" / "scene.json").write_text('{"trees": []}')
+    (d / "visual" / "scene.json").write_text('{"trees": [], "attribution": "whose data"}')
     (d / "visual" / "trees" / "a_0.glb").write_bytes(b"glTF")
     (d / "secret.txt").write_text("no")
     (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "runs": [str(TRACKED / "runs" / "campus_pku")], "library": {"rtlib": str(TRACKED)}}))
@@ -50,20 +50,20 @@ def get(port, path):
 
 def test_the_view_is_offered_where_the_project_brings_it(srv):
     port, d = srv
-    assert json.loads(get(port, f"/api/run?id={RUN}")[2])["visual"] is True
-    st, kind, body = get(port, f"/api/visual?run={RUN}&file=trees%2Fa_0.glb&v=1234")
+    assert json.loads(get(port, f"/api/run?id={RUN}")[2])["visual"] == {"attribution": "whose data"}
+    st, kind, body = get(port, f"/api/visual/{RUN}/trees/a_0.glb?v=1234")
     assert (st, kind, body) == (200, "model/gltf-binary", b"glTF")
     (d / "visual" / "scene.json").rename(d / "visual" / "off.json")
     try:
-        assert json.loads(get(port, f"/api/run?id={RUN}")[2])["visual"] is False
-        assert get(port, f"/api/visual?run={RUN}&file=trees%2Fa_0.glb")[0] == 404
+        assert json.loads(get(port, f"/api/run?id={RUN}")[2])["visual"] is None
+        assert get(port, f"/api/visual/{RUN}/trees/a_0.glb")[0] == 404
     finally:
         (d / "visual" / "off.json").rename(d / "visual" / "scene.json")
 
 
 @pytest.mark.parametrize("name", ["../secret.txt", "..%2Fsecret.txt", "trees/../../secret.txt", "C:/Windows/win.ini", "none.glb", ""])
 def test_nothing_outside_the_folder_is_served(srv, name):
-    assert get(srv[0], f"/api/visual?run={RUN}&file={name}")[0] in (400, 403, 404)
+    assert get(srv[0], f"/api/visual/{RUN}/{name}")[0] in (400, 403, 404)
 
 
 def test_the_movement_of_a_run(srv):

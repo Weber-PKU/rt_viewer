@@ -36,14 +36,14 @@ async function open() {
     const say = share => { const l = $('realLoad'); l.hidden = share >= 1; l.textContent = `Loading the realistic scene, ${Math.round(share * 100)} %`; };
     say(0);
     try {
-      const at = `/api/visual?run=${encodeURIComponent(run)}&file=`, [{ RealisticView }, about, moves] = await Promise.all([import('./realistic.js'), get(at + 'scene.json'), d.track ? get(`/api/track/motion?run=${encodeURIComponent(run)}`) : null]);
+      const at = `/api/visual/${encodeURIComponent(run)}/`, [{ RealisticView }, about, moves] = await Promise.all([import('./realistic.js'), get(at + 'scene.json'), d.track ? get(`/api/track/motion?run=${encodeURIComponent(run)}`) : null]);
       if (me !== opening) return;
       if (real) real.dispose();
       real = new RealisticView($('scene'), { pickUser, progress: say }); realRun = null; time = S.tick;
       const next = real;
-      await next.load({ scene: about, file: name => `${at}${encodeURIComponent(name)}&v=${about.files[name].sha256.slice(0, 8)}`, motion: moves && new Motion(moves), stations: d.stations.map(s => ({ ...s, panel: s.panel || d.system.panel })), users: usersOf(d), wavelength: 299792458 / d.summary.frequency_hz });
+      await next.load({ scene: about, file: name => `${at}${name}?v=${about.files[name].sha256.slice(0, 8)}`, motion: moves && new Motion(moves), stations: d.stations.map(s => ({ ...s, panel: s.panel || d.system.panel })), users: usersOf(d), wavelength: 299792458 / d.summary.frequency_hz });
       if (real !== next) return;
-      realRun = run; $('realCredit').textContent = about.attribution || ''; next.lookFrom(scene.persp.position, scene.ctlP.target);
+      realRun = run; next.lookFrom(scene.persp.position, scene.ctlP.target);
     } catch (e) { say(1); console.error(e); showWarn([{ text: `The realistic view cannot be shown: ${e.message}` }]); return; }
     say(1); if (me !== opening) return;
   }

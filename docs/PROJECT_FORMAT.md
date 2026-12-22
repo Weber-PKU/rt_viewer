@@ -58,7 +58,7 @@ What the viewer checks, and relies on, in a `campus_rt.rt_run/1` run:
 
 ## The realistic view
 
-A project may hold a folder `visual/` beside its runs. The viewer then offers *Realistic*, and it reads only what `visual/scene.json` names: the rotation from the axes of the files to those of the run (`axes.gltf_to_scene`), the direction of the sun, the trees with their models and places, the list of files with their SHA-256, and the attribution, which the page shows. The files are glTF (`.glb`): `ground`, `buildings`, `trees/<model>_<lod>` and `agents/<class>`. A body model stands on its origin and faces +x. Materials named `tint_*` get a colour for each body, parts named `wheel_*` turn, and `agents/pedestrian.glb` stands in a neutral pose, because the viewer makes it walk.
+A project may hold a folder `visual/` beside its runs. The viewer then offers *Realistic*, and it reads only what `visual/scene.json` names: the rotation from the axes of the files to those of the run (`axes.gltf_to_scene`), the direction of the sun, the trees with their models and places, the list of files with their SHA-256, and the attribution, which *Details and checks* shows. The files are glTF (`.glb`): `ground`, `buildings`, `trees/<model>_<lod>` and `agents/<class>`. A body model stands on its origin and faces +x. Materials named `tint_*` get a colour for each body, parts named `wheel_*` turn, and `agents/pedestrian.glb` stands in a neutral pose, because the viewer makes it walk.
 
 ## The rtlib interface
 

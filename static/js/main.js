@@ -7,22 +7,24 @@ import { pills } from './controls.js';
 import { attachHover } from './charts.js';
 import { clone, get, getJson, isTrack, PARAM_KEYS, postJson, S, scene, setScene, snap, stepMs } from './state.js';
 import { SceneView } from './scene3d.js';
-import { buildDrawControls, buildLayers, renderRunCard, sceneHover, setBasisPills } from './cards.js';
+import { buildDrawControls, buildLayers, sceneHover, setBasisPills } from './cards.js';
 import { buildCharts, closeModal, drawModal, renderCharts } from './channelviews.js';
-import { drawWorld, hideExport, initExportView, showExport, toggleUser } from './exportview.js';
-import { buildLinkFilters, renderLinkList, selectLink, selectPath, stepLink } from './links.js';
-import { hideBench, initBench, showBench } from './bench.js';
+import { initExportView, toggleUser } from './exportview.js';
+import { renderLinkList, selectLink, selectPath, stepLink } from './links.js';
+import { initBench } from './bench.js';
 import { drawPot } from './overtime.js';
 import { closeOverview, initOverview, openOverview, overviewOpen } from './overview.js';
 import { buildParams } from './params.js';
-import { fillRunSelects, reloadRuns, setupProjects } from './projectmenu.js';
+import { fillRunSelects, setupProjects } from './projectmenu.js';
 import { applyCompare, clearRef, renderRefChip, saveRef, setupSplit } from './reference.js';
-import { busy, refresh, showWarn } from './request.js';
+import { refresh, showWarn } from './request.js';
 import { exportCharts, exportCsv, exportJson, exportScene } from './saveview.js';
-import { renderTrackTimeline, setRatePills, setTick, setupSceneResize, setupScrub, togglePlay, trackReadout } from './timeline.js';
-import { applyTracks, buildAgents, buildTracks, clearWorld, colourCarrier, fetchWorld, initWorld, setTrackMode, trackGroup } from './world.js';
+import { setRatePills, setTick, setupSceneResize, setupScrub, togglePlay, trackReadout } from './timeline.js';
+import { applyTracks, colourCarrier, initWorld } from './world.js';
 import { onTheme, toggleTheme } from './theme.js';
-import { leaveShape, locateInReal, realOn, restoreShape } from './shape.js';
+import { locateInReal, realOn } from './shape.js';
+import { frameRun, setMode } from './tabs.js';
+import { loadRun, openProjectIn, runDetails } from './run.js';
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
@@ -132,93 +134,6 @@ function checkVersion(v) {
   const page = document.querySelector('meta[name=rtv-version]').content, run = v && v.version;
   $('brandV').textContent = run ? 'v' + run : '';
   S.stale = page === run ? null : { kind: 'version', text: `The viewer on disk is newer (${page.startsWith('{') ? 'updated' : 'v' + page}) than the running one${run ? ` (v${run})` : ''}. Restart it: close its window and start it again.` };
-}
-
-// ------------------------------------------------------------------------------------------- views
-// Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Simulation: prepare the next run.
-export function setMode(m) {
-  const was = S.mode; S.mode = m;
-  pills($('pageMode'), [['explore', 'Explore'], ['simulation', 'Simulation'], ['export', 'Export']], m, setMode);
-  document.body.dataset.view = m;
-  $('app').hidden = m === 'simulation'; $('benchPage').hidden = m !== 'simulation'; closeOverview();
-  if (S.playing && m !== was) togglePlay();
-  if (was === 'export' && m !== 'export') {
-    hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
-    restoreShape();
-    if (S.linkId !== null) selectLink(S.linkId);
-    requestAnimationFrame(() => { scene.resize(); applyCompare(); });  // the comparison comes back; what was drawn while hidden had no size
-  }
-  if (m === 'export') {
-    leaveShape();
-    scene.setCompare('off'); for (const id of ['tagA', 'tagB', 'splitHandle']) $(id).hidden = true; scene.setOpts({ link: false }); scene.setStations('A', S.det.A.stations, '*', null);
-    pills($('viewMode'), [['3d', 'Oblique'], ['plan', 'Plan']], 'plan', v => scene.setView(v)); scene.setView('plan');
-    requestAnimationFrame(() => { scene.resize(); frameRun(); });
-    if (isTrack()) { colourCarrier(); renderTrackTimeline(); }
-    showExport().then(() => { if (isTrack()) fetchWorld(S.tick); else drawWorld(); });
-  }
-  if (m === 'simulation') showBench($('benchPage')); else if (was === 'simulation') hideBench();
-  updateUrl();
-}
-
-function frameRun() {
-  const d = S.det.A;
-  scene.frameAll([...d.stations.map(s => s.position), ...(d.track ? d.links.flatMap(l => d.track.ue_tracks[l.ue] || []) : d.links.map(l => l.position))]);
-}
-
-// ------------------------------------------------------------------------------------------- reference
-async function runDetails(id, fresh = false) {
-  if (fresh || !S.detCache[id]) S.detCache[id] = await get(`/api/run?id=${encodeURIComponent(id)}`);
-  return S.detCache[id];
-}
-
-// ------------------------------------------------------------------------------------------- runs
-// The material of a mesh file: that of the object it is named after.
-function materialOfFile(d, file) {
-  const stem = file.replace(/\.ply$/, ''), m = d.materials.find(m => m.objects.some(o => o.name.endsWith(stem)));
-  return m ? m.key : stem;
-}
-
-// Open the default run of a project in one of the views, reading the list again if it is new.
-async function openProjectIn(key, view) {
-  if (!S.projects.some(p => p.key === key)) await reloadRuns();
-  const p = S.projects.find(x => x.key === key), run = S.runs.find(r => r.project === key && r.path === (p && p.default_run)) || S.runs.find(r => r.project === key);
-  if (!run) return;
-  fillRunSelects(run.id); setMode(view === 'export' ? 'export' : 'explore'); await loadRun(run.id, null);
-  if (view === 'overview') openOverview();
-}
-
-// A newer call supersedes an older one: its result is dropped, and the scene keeps the newest buildings only.
-export async function loadRun(id, keepLink, tick = null) {
-  const gen = ++S.runGen;
-  busy(true, 'loading run');
-  let d;
-  try { d = await runDetails(id, true); } catch (e) {
-    if (gen === S.runGen) { busy(false); if (S.runA) $('runA').value = S.runA; showWarn([{ text: `Cannot open run ${id}: ${e.message}` }]); }
-    return;
-  }
-  if (gen !== S.runGen) return;
-  S.runA = id; S.det.A = d;
-  if (S.fillProjects) S.fillProjects();
-  if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
-  S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map(); S.walk = null;
-  if (d.track) { if (S.ref && S.ref.run !== id) clearRef(); S.tick = snap(tick ?? d.track.time.start_ms); }
-  setTrackMode(!!d.track);
-  if (d.track) trackReadout();
-  renderRunCard(d);
-  buildLinkFilters(d);
-  scene.loadScene(d.scene_files.map(f => ({ url: `/api/scene?run=${encodeURIComponent(id)}&file=${encodeURIComponent(f)}`, key: materialOfFile(d, f) })));
-  if (d.track) { buildTracks(d); buildAgents(d); scene.setUsers([]); } else { clearWorld(); scene.setUsers(d.links); }
-  const ids = d.links.map(l => l.id);
-  S.linkId = ids.includes(keepLink) ? keepLink : (S.linkId !== null && ids.includes(S.linkId) ? S.linkId : ids[0]);
-  buildDrawControls();
-  buildParams();
-  renderLinkList();
-  selectLink(S.linkId, true);
-  if (S.mode === 'explore') restoreShape(); else setMode(S.mode);
-}
-
-export function updateUrl() {
-  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}${S.mode === 'explore' ? '' : '&view=' + S.mode}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref && !isTrack() ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
 }
 
 init().catch(e => { console.error(e); showWarn([{ text: 'Start failed: ' + e.message }]); });

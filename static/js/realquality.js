@@ -5,9 +5,9 @@
 // tree is drawn in full and in middle detail; view: how far one sees before the haze takes over; occlusion: soft shade in
 // corners and under trees; wind: leaves sway while the world plays.
 export const LEVELS = {
-  low: { pixels: 0.85, samples: 0, still: 2048, moving: 0, near: 0, mid: 45, view: 450, occlusion: false, wind: false },
-  medium: { pixels: 1.25, samples: 4, still: 4096, moving: 1024, near: 30, mid: 120, view: 1100, occlusion: false, wind: true },
-  high: { pixels: 2, samples: 4, still: 8192, moving: 2048, near: 70, mid: 260, view: 2600, occlusion: true, wind: true },
+  low: { pixels: 0.85, samples: 0, still: 2048, moving: 0, near: 0, mid: 40, view: 450, occlusion: false, wind: false },
+  medium: { pixels: 1.25, samples: 4, still: 4096, moving: 1024, near: 32, mid: 110, view: 1100, occlusion: false, wind: true },
+  high: { pixels: 2, samples: 4, still: 8192, moving: 2048, near: 45, mid: 180, view: 2600, occlusion: true, wind: true },
 };
 const KEY = 'rtv.realistic';
 

@@ -19,7 +19,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
 | `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
 | `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, agents, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class) and `users` (id, agent, mount) |
-| `GET /api/visual?run=<run>&file=<name>` | a file of the realistic view, from `visual/` of the project (404 without one; `visual` in `/api/run` says so) |
+| `GET /api/visual/<run>/<name>` | a file of the realistic view, from `visual/` of the project (404 without one; `visual` in `/api/run` is then null, else `{attribution}`) |
 | `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings and `fields`, the table of every job field), `meshes` of the scene, the `server` of earlier runs, and `trial.problem` (why this viewer cannot try an instant, or null) |
 | `GET /api/new/world?id=<world>` | the movement of a world of the site, as `/api/track/motion` |
 | `GET /api/new/mesh?folder=&file=`, `GET /api/new/crowns?folder=[&file=]` | a mesh of a scene that `options` or `describe` named, and the tree crowns that weaken paths in it |

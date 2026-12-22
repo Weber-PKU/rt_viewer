@@ -1,10 +1,10 @@
 // The channel views below the scene: heatmaps, spectra, curves over frames, and the enlarged chart.
-import { $, CLASS_SHORT, CLASSES, db10, decode, fmt, h, pct } from './util.js';
+import { $, CLASS_SHORT, CLASSES, db10, fmt, h, pct } from './util.js';
 import { CLASS_COLOR } from './theme.js';
 import { pillsEl, selectEl } from './controls.js';
 import { empty as emptyChart, heatmap, lines } from './charts.js';
 import { antennaGrid, antFreq, beamDomain, binFreq, binRange, isEmpty, nearest } from './dsp.js';
-import { curTime, frameIdx, runs, S, sideName, walkDist } from './state.js';
+import { curTime, frameIdx, runs, S, sideName } from './state.js';
 import { CURVES, drawPot, drawPotChart, plotClick } from './overtime.js';
 
 export const CHARTS = [
@@ -61,7 +61,6 @@ const frameNote = d => `${fmt(d.tShown * 1e3, 1)} ms${d.exact ? '' : ' (nearest 
 const mhzOf = r => r.resolved.freqs_prb_hz.map(f => f / 1e6);
 // The heatmap of chart id for response r: {data, rows, cols, o (options), sub} or {empty}.
 function heatView(id, r, key) {
-  if (id === 'tf' && S.walk) return walkTimeFreq(key === 'Ref' ? S.det.B : S.det.A, key === 'Ref' ? S.ref.settings : S.settings);
   if (id === 'tf') {
     if (!r._tf) return { empty: 'no channel in this response' };
     if (r.no_power) return { empty: 'no power in the selection' };
@@ -94,18 +93,6 @@ function heatView(id, r, key) {
         hover: (rr, c, v) => `element ${rr + 1}, ${fmt(mhz[c], 2)} MHz: ${fmt(v, 1)} dB` } };
   }
   return { empty: '' };
-}
-
-// The stored channel of every step of the walk (H.npy: the run's RBG grid, t = 0) for one element; steps on x.
-function walkTimeFreq(det, settings) {
-  const w = det && det.walk_H; if (!w) return { empty: 'no stored channel (H.npy) for this walk' };
-  if (!w._H) w._H = decode(w.H);
-  const [, G, K] = w.H.shape, m = settings.port.m % K, n = S.walk.links.length, rbg = w.freqs_rbg_hz.map(f => f / 1e6);
-  const data = new Float32Array(n * G);
-  S.walk.links.forEach((id, t) => { const j = w.ids.indexOf(id); for (let g = 0; g < G; g++) { const b = ((j * G + g) * K + m) * 2; data[g * n + t] = j < 0 ? NaN : 10 * Math.log10(w._H[b] ** 2 + w._H[b + 1] ** 2 + 1e-300); } });
-  return { data, rows: G, cols: n, sub: `stored channel (run settings) · element ${m + 1} · ${n} steps × ${G} RBGs`,
-    o: { originLower: true, x: [-0.5, n - 0.5], y: [rbg[0], rbg[G - 1]], xlabel: 'step', ylabel: 'MHz', vline: S.frame,
-      hover: (rr, c, v) => `step ${c} (${fmt(walkDist(c), 2)} m), ${fmt(rbg[rr], 2)} MHz: ${fmt(v, 1)} dB` } };
 }
 
 function spectrumSeries(r, key) {
@@ -192,25 +179,6 @@ export function drawChart(id, plot, sub) {
         title: pair ? sideName(R[i][0]) : null,
         xname: id === 'pdp' ? 'τ' : id === 'dop' ? 'f' : 'angle', xunit: id === 'pdp' ? 'ns' : id === 'dop' ? 'Hz' : '°' });
     });
-  } else if (id === 'ser' && S.walk) {
-    const [cv] = canvasesFor(plot, 1);
-    const key = S.view.series, n = S.walk.links.length;
-    // stored metrics at the run's settings; the SNR with each side's noise model over its run's bandwidth
-    const val = (l, k, det, nz) => {
-      const m = l.stored || {};
-      if (k === 'snr_db') { const sy = det.system, bw = sy.num_prb * 12 * sy.scs_hz; return m.layer_gain_db == null ? NaN : nz.p_tot_dbm + m.layer_gain_db - (nz.noise_dbm_hz + nz.nf_db + nz.iot_db + 10 * Math.log10(bw)); }
-      return m[k] ?? NaN;
-    };
-    const xs = Array.from({ length: n }, (_, i) => walkDist(i));
-    const series = runs().map(([k]) => {
-      const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A, nz = (isRef ? S.ref.settings : S.settings).noise;
-      return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key, det, nz) : NaN; }), color: isRef ? 'ink' : 'accent', dash: isRef ? [4, 3] : null, width: 1.6, name: isRef ? 'reference' : 'current' };
-    });
-    let lo = Infinity, hi = -Infinity; for (const sr of series) for (const v of sr.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    const pad = Math.max(0.5, (hi - lo) * 0.15);
-    sub.textContent = `stored metrics along the walk (run settings${key === 'snr_db' ? '; SNR with each side\'s noise model' : ''})`;
-    if (isFinite(lo)) lines(cv, series, { x: [0, Math.max(xs[n - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'distance walked (m)', vlines: [{ x: walkDist(S.frame), dash: [], color: 'ink' }], xname: 'd', xunit: 'm', xdigits: 3 });
-    else emptyChart(cv, 'no stored metrics for this walk');
   } else if (id === 'ser') {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series;

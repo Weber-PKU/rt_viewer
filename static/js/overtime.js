@@ -2,7 +2,7 @@
 import { $, CLASS_NAME, decode, h } from './util.js';
 import { CLASS_COLOR, isDark, paint } from './theme.js';
 import { empty as emptyChart, lines } from './charts.js';
-import { clamp, forLink, frameCount, isTrack, postJson, S, stepMs, TR } from './state.js';
+import { clamp, frameCount, isTrack, postJson, S, stepMs, TR } from './state.js';
 import { canvasesFor, chartEls, drawChart, drawModal } from './channelviews.js';
 import { setTick } from './timeline.js';
 
@@ -74,7 +74,7 @@ function drawPotCurves(plot, sub) {
   const add = (st, nm, o) => ser.push({ y: st.arrays[nm], x0, dx: st.step, ...o });
   let note = '';
   if (S.view.pot === 'snr') {                                  // the Metrics card's SNR, exact, every 10 ms, with the current Parameters
-    const set = forLink(S.settings, S.det.A, S.linkId);
+    const set = S.settings;
     const sn = ensureSeries('snr', JSON.stringify(set), set);
     if (!sn.names.length) { sub.textContent = ''; return emptyChart(cv, sn.error ? sn.error : 'computing the SNR …'); }
     sub.textContent = (sn.status === 'running' ? `computing ${Math.round(sn.done / sn.n * 100)}% · ` : '') + (sn.error ? sn.error + ' · ' : '')

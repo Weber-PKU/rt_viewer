@@ -12,7 +12,7 @@ You need Python 3.11 or 3.12, an NVIDIA GPU and a project to open. Without the G
 
 ```bash
 git clone https://github.com/Weber-PKU/rt_viewer
-git clone https://github.com/Weber-PKU/sionna-rt-weber        # next to it: the engine, for simulations and exports
+git clone https://github.com/Weber-PKU/sionna-rt-weber        # next to it: the engine, which reads the runs, simulates and exports
 pip install -r rt_viewer/requirements.txt
 cd rt_viewer
 python -s server.py --projects-root <folder with projects> --open
@@ -20,7 +20,7 @@ python -s server.py --projects-root <folder with projects> --open
 
 On Windows, `start_viewer.cmd` does the last step for the projects in `../rt_projects`.
 
-A project is a folder with one run and everything needed to read it. The engine makes one from a job file ([first simulation](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/start.md)), and the Simulation page writes that file for you. Open only projects you trust, because a project brings its own reader code, which runs with your permissions.
+A project is a folder with one run and all that belongs to it. The engine makes one from a job file ([first simulation](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/start.md)), and the Simulation page writes that file for you. The viewer reads a project and runs nothing from it, so you can open one that somebody else made.
 
 ## Three views
 

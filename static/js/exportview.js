@@ -160,19 +160,18 @@ function build() {
 }
 
 // ---------------------------------------------------------------------------------------------- links
-const userOf = l => det.track ? l.ue : l.point;
 const power = l => ov.links[l.id] ? ov.links[l.id].mean_db : l.stored ? l.stored.path_gain_db : null;
 function setLinks(ids) { X.links = new Set(ids); drawLinks(); }
 function flip(ids) { const all = ids.every(i => X.links.has(i)); ids.forEach(i => all ? X.links.delete(i) : X.links.add(i)); drawLinks(); }
-export function toggleUser(l) { if (on) flip(det.links.filter(x => userOf(x) === userOf(l) && (userOf(l) !== undefined || x.id === l.id)).map(x => x.id)); }
+export function toggleUser(l) { if (on) flip(det.links.filter(x => x.ue === l.ue).map(x => x.id)); }
 function strongest() {
   const best = new Map();
-  for (const l of det.links) { const p = power(l), k = userOf(l) ?? l.id; if (p !== null && p !== undefined && (!best.has(k) || p > power(best.get(k)))) best.set(k, l); }
+  for (const l of det.links) { const p = power(l), k = l.ue; if (p !== null && p !== undefined && (!best.has(k) || p > power(best.get(k)))) best.set(k, l); }
   setLinks([...best.values()].map(l => l.id));
 }
 function drawLinks() {
-  const tr = det.track, names = det.stations.map(s => s.name), grouped = det.links.every(l => userOf(l) !== undefined && userOf(l) !== null);
-  const key = l => grouped ? userOf(l) : l.id, users = [...new Set(det.links.map(key))].sort((a, b) => a - b), at = new Map(det.links.map(l => [`${key(l)}|${l.bs}`, l]));
+  const tr = det.track, names = det.stations.map(s => s.name);
+  const users = [...new Set(det.links.map(l => l.ue))].sort((a, b) => a - b), at = new Map(det.links.map(l => [`${l.ue}|${l.station}`, l]));
   const kind = tr ? new Map(tr.ues.map(u => [u.id, (tr.agents.find(a => a.id === u.agent) || {}).class])) : new Map();
   const box = (ids, text, cl, tip) => {
     const n = ids.filter(i => X.links.has(i)).length, i = h('input', { type: 'checkbox', tabindex: cl === 'cell' ? -1 : 0 });
@@ -181,12 +180,12 @@ function drawLinks() {
   };
   const top = el.table.scrollTop, of = u => names.map(n => at.get(`${u}|${n}`)).filter(Boolean).map(l => l.id);
   el.table.replaceChildren(h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...names.map(n => h('th', {}, box(det.links.filter(l => l.bs === n).map(l => l.id), n, 'hd', `Every link of station ${n}`))))),
-    h('tbody', {}, ...users.map(u => h('tr', {}, h('th', { title: kind.get(u) || null }, box(of(u), grouped ? (tr ? `UE ${u}` : `Point ${u}`) : `Link ${u}`, 'hd', `Every station of this user${kind.get(u) ? ` (${kind.get(u)})` : ''}`)),
+    h('thead', {}, h('tr', {}, h('th', {}, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...names.map(n => h('th', {}, box(det.links.filter(l => l.station === n).map(l => l.id), n, 'hd', `Every link of station ${n}`))))),
+    h('tbody', {}, ...users.map(u => h('tr', {}, h('th', { title: kind.get(u) || null }, box(of(u), `UE ${u}`, 'hd', `Every station of this user${kind.get(u) ? ` (${kind.get(u)})` : ''}`)),
       ...names.map(n => { const l = at.get(`${u}|${n}`), p = l && power(l); return h('td', {}, l ? box([l.id], p === null || p === undefined ? `${l.id}` : p.toFixed(0).replace('-', '−'), 'cell', `Link ${l.id}${p === null || p === undefined ? '' : `: mean path gain ${p} dB`}`) : ''); }))))));
   el.table.scrollTop = top;
   el.count.textContent = `${X.links.size} of ${det.links.length} · path gain, dB`;
-  el.count.title = ov.basis === 'vv' ? 'Mean over the run, V to V, without diffuse' : det.track ? 'Mean over the run, V transmitter and both receive ports, without diffuse' : 'V transmitter and both receive ports';
+  el.count.title = det.track ? 'Mean over the run, V transmitter and both receive ports, without diffuse' : 'V transmitter and both receive ports';
   drawTime(); drawWorld(); changed();
 }
 
@@ -198,14 +197,14 @@ export function drawWorld(w = null) {
   if (w) drawWorld.w = w;
   w = drawWorld.w;
   const pos = new Map();
-  if (det.track) { if (!w || w.run !== det.summary.id) return; w.ues.id.forEach((id, i) => pos.set(id, w.ues.pos[i])); } else for (const l of det.links) pos.set(userOf(l) ?? l.id, l.position);
-  const key = l => userOf(l) ?? l.id, sel = new Set(chosen().map(key)), one = new Map(det.links.map(l => [key(l), l]));
+  if (det.track) { if (!w || w.run !== det.summary.id) return; w.ues.id.forEach((id, i) => pos.set(id, w.ues.pos[i])); } else for (const l of det.links) pos.set(l.ue, l.position);
+  const sel = new Set(chosen().map(l => l.ue)), one = new Map(det.links.map(l => [l.ue, l]));
   C.scene.setUsers([...one].filter(([k]) => pos.has(k)).map(([k, l]) => ({ ...l, position: pos.get(k), color: sel.has(k) ? color.accent : color['user-off'] })));
-  C.scene.setMarks([...one].filter(([k]) => pos.has(k)).map(([k]) => ({ id: k, text: det.track ? `UE ${k}` : `${k}`, pos: pos.get(k), dim: !sel.has(k) })));
+  C.scene.setMarks([...one].filter(([k]) => pos.has(k)).map(([k]) => ({ id: k, text: `UE ${k}`, pos: pos.get(k), dim: !sel.has(k) })));
   for (const c of [...marks.children]) { marks.remove(c); c.geometry.dispose(); c.material.dispose(); }
   const line = (pts, opacity, z = 0) => { const m = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], z || p[2]))), new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity, depthTest: false })); m.renderOrder = 6; marks.add(m); };
   const st = new Map(det.stations.map(s => [s.name, s.position])), n = X.links.size;
-  for (const l of chosen()) if (pos.has(key(l))) line([st.get(l.bs), pos.get(key(l))], n > 60 ? 0.2 : n > 16 ? 0.32 : 0.55);
+  for (const l of chosen()) if (pos.has(l.ue)) line([st.get(l.station), pos.get(l.ue)], n > 60 ? 0.2 : n > 16 ? 0.32 : 0.55);
   if (det.track) for (const u of sel) {                      // the way each chosen user goes during the chosen time
     const p = det.track.ue_tracks[u], s = (det.track.ue_track_start || {})[u] ?? det.track.time.start_ms;
     const part = p ? p.slice(Math.max(0, Math.floor((X.t0 - s) / 10)), Math.max(0, Math.ceil((X.t1 - s) / 10)) + 1) : [];

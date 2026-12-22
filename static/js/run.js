@@ -37,7 +37,7 @@ export async function loadRun(id, keepLink, tick = null) {
   S.runA = id; S.det.A = d;
   if (S.fillProjects) S.fillProjects();
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
-  S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map(); S.walk = null;
+  S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map();
   if (d.track) { if (S.ref && S.ref.run !== id) clearRef(); S.tick = snap(tick ?? d.track.time.start_ms); }
   setTrackMode(!!d.track);
   if (d.track) trackReadout();

@@ -1,17 +1,17 @@
 """RT viewer: a local web service that serves the page (static/) and computes link views from stored RT runs.
 
 Usage:  python -s server.py [--projects-root <folder>] [--project <folder> ...] [--port 8765] [--cache-gb 6] [--no-warmup]
-A project is a folder holding a .rtviewer manifest (PROJECT_FORMAT.md). --projects-root opens every project inside a
+A project is a folder holding a .rtviewer manifest (docs/PROJECT_FORMAT.md). --projects-root opens every project inside a
 folder, also those that arrive while the viewer runs (reload the page). Without either option the viewer reopens the
 projects of the last session (~/.rtviewer/recent.json).
-Then open http://localhost:8765/.  API: see README.md.
+Then open http://localhost:8765/.  API: docs/API.md.
 
 Requests are accepted from the page itself only: the Host header must name this server (a loopback name when it
 listens on loopback), a browser Origin must be the same, and every POST carries a JSON body. Without more the viewer
 listens on this computer only. Another --host needs --key-file, and then every request needs the key in that file: open the
 page once as http://<server>:<port>/?key=<key>, and the browser keeps it as a cookie. With --read-only in its place anyone who
-reaches the address can look at the runs, and nothing can be started, stopped, deleted or saved. Opening a project runs its
-rtlib, so from another computer the page opens and closes projects only with the key and --allow-remote-projects.
+reaches the address can look at the runs, and nothing can be started, stopped, deleted or saved. From another computer the page
+opens and closes projects only with the key and --allow-remote-projects. Nothing in a project is executed.
 """
 from __future__ import annotations
 
@@ -106,14 +106,6 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def layer_gain_db(run, link_id) -> float:
-    """engine.layer_gain of a link's stored channel (H.npy, the run's antennas) in dB."""
-    import torch
-    H = np.asarray(run.H_row(link_id))
-    q = 2 if run.system()["ue"]["polarization"] in ("VH", "cross") else 1
-    return float(engine.db(engine.layer_gain(torch.as_tensor(H.reshape(1, H.shape[0], q, -1)))[0].item(), 1e-300))
-
-
 def run_details(store: engine.Store, run_id: str) -> dict:
     run = store.run(run_id)
     links = []
@@ -121,8 +113,6 @@ def run_details(store: engine.Store, run_id: str) -> dict:
         m = run.metrics.get(l["id"], {})
         links.append({**l, "stored": {k: m.get(k) for k in ("path_gain_db", "panel_power_db", "et2_loss_db", "spatial_pr",
                                                            "ds_ns", "k_factor_db", "has_los", "n_paths")}})
-        if run.walks and run.H is not None:                  # the SNR along a walk: one layer over all ports, as the Metrics card
-            links[-1]["stored"]["layer_gain_db"] = layer_gain_db(run, l["id"])
     mats = {}
     for oid, o in sorted(run.objects.items()):
         key = engine.material_key(o["material"])
@@ -143,20 +133,11 @@ def run_details(store: engine.Store, run_id: str) -> dict:
     group = run.path.parent
     _, runs = store.snapshot()
     siblings = [r.id for r in runs if r.path.parent == group]
-    lib = run.lib.describe() if run.lib else None
     meta = {k: v for k, v in run.meta.items() if k not in ("materials", "job")}
-    sysd = run.system()
-    walk_h = None
-    if run.walks and run.H is not None:                  # the stored channel of every walk step (RBG centres, t = 0)
-        ids = [i for w in run.walks.values() for i in w]
-        walk_h = {"ids": ids, "H": engine.b64(np.stack([run.H_row(i) for i in ids])),
-                  "freqs_rbg_hz": engine.rbg_centres(int(sysd["num_prb"]), float(sysd["scs_hz"]),
-                                                     int(sysd["rbg_size"])).tolist()}
     return {"summary": run.summary(), "info": run.info, "meta": meta, "stations": list(run.stations.values()),
             "links": links, "materials": list(mats.values()), "scene_files": scene, "passes": passes,
-            "siblings": siblings, "walks": [{"bs": k[0], "traj": k[1], "links": v} for k, v in run.walks.items()],
-            "system": sysd, "defaults": engine.DEFAULTS, "walk_H": walk_h,
-            "project": run.project.summary(), "library": lib, "notes": run.notes}
+            "siblings": siblings, "system": run.system(), "defaults": engine.DEFAULTS,
+            "project": run.project.summary(), "notes": run.notes}
 
 
 class _Timed(io.RawIOBase):
@@ -375,15 +356,15 @@ class Handler(BaseHTTPRequestHandler):
             self.store.rescan()
             prs, runs = self.store.snapshot()
             return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs],
-                               "viewer": {"version": projects.VERSION, "read_only": None if self._trusted() else READ_ONLY}})
+                               "viewer": {"version": projects.VERSION, "read_only": None if self._trusted() else READ_ONLY, "problem": tools.problem()}})
         if u.path == "/api/about":                           # this viewer and the export tools it uses
-            return self._json({"version": projects.VERSION, "formats": sorted(projects.SUPPORTED_FORMATS), "tools": tools.info(),
-                               "environment": {d: v for d, v in projects.environment().items()}})
+            return self._json({"version": projects.VERSION, "tools": tools.info(),
+                               "environment": projects.environment()})
         if u.path == "/api/projects":
             prs, _ = self.store.snapshot()
             return self._json({"open": [p.summary() for p in prs], "recent": projects.recent(),
                                "can_open": self._may_open()})
-        if u.path == "/api/track/mesh":                      # one agent part of a /4 run (scene/agents/<part>.ply)
+        if u.path == "/api/track/mesh":                      # one part of a body (scene/agents/<part>.ply)
             run = track.service(self.store).run(self._need(q, "run"))
             part = Path(self._need(q, "part")).name
             if not part.endswith(".ply"):
@@ -391,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(run.path / "scene" / "agents" / part, root=run.path / "scene" / "agents", cache=True)
         if u.path == "/api/track/motion":                    # the movement of the world over the run's window, for smooth drawing
             run = track.service(self.store).run(self._need(q, "run"))
-            return self._json(run.poses().motion(run.t0, run.t1))
+            return self._json(run.world().motion(run.t0, run.t1))
         if u.path.startswith("/api/visual/"):                # /api/visual/<run>/<file>: visual/ of the project; models name others beside them
             run, _, name = u.path.removeprefix("/api/visual/").partition("/")
             root = visual_folder(self.store.run(unquote(run)))
@@ -401,10 +382,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/run":
             rid = self._need(q, "id")
             run = self.store.run(rid)
-            tracked = getattr(run, "kind", None) == "track"
-            if not tracked:
-                self.store.preload(run, q.get("bs"))
-            return self._json({**(run.details() if tracked else run_details(self.store, rid)), "visual": visual_of(run)})
+            if not run.moving:
+                self.store.preload(run, q.get("station"))
+            return self._json({**(run.details() if run.moving else run_details(self.store, rid)), "visual": visual_of(run)})
         if u.path == "/api/scene":
             run = self.store.run(self._need(q, "run"))
             name = Path(self._need(q, "file")).name
@@ -524,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
             run = self.store.run(spec["run"])
             return self._json(export.start(self.store, spec, run.project.path).summary())
         if u.path == "/api/preload":
-            self.store.preload(self.store.run(self._need(b, "run")), b.get("bs"))
+            self.store.preload(self.store.run(self._need(b, "run")), b.get("station"))
             return self._json({"ok": True})
         raise HttpError(404, "not found")
 
@@ -588,19 +568,18 @@ def run_health(run) -> dict:
 
 
 def run_overview(run, bins: int = 240) -> dict:
-    """Mean path gain of every link (first and third pass) and its course over the window in `bins` steps, from the run's
-    check record (check/series.npz); {"links": {}} for a run without it. `basis`: "v" the page's path gain (V transmitter,
-    both receive ports), "vv" the V-V port, which records before 2026-12-22 hold (tools/track_check.py --series adds the other)."""
+    """Mean path gain of every link (first and third pass; V transmitter, both receive ports, as the page's path gain) and its
+    course over the window in `bins` steps, from the run's check record (check/series.npz); {"links": {}} for a run without it."""
     f = Path(run.path) / "check" / "series.npz"
-    if getattr(run, "kind", None) != "track" or not f.exists():
+    if not run.moving or not f.exists():
         return {"links": {}}
     with np.load(f) as z:
-        basis = "v" if "power_v" in z else "vv"
-        P, ids = z[f"power_{basis}"].astype(np.float64), z["link"]
+        P, ids = z["power_v"].astype(np.float64), z["link"]
     edges = np.unique(np.linspace(0, P.shape[1], min(bins, P.shape[1]) + 1).astype(int))
     m = np.add.reduceat(P, edges[:-1], axis=1) / np.diff(edges)
     db = lambda x: np.where(x > 0, 10 * np.log10(np.maximum(x, 1e-300)), np.nan)
-    return {"basis": basis, "t_ms": (run.t0 + (edges[:-1] + edges[1:] - 1) / 2).tolist(),
+    step_ms = run.us / 1000
+    return {"t_ms": (run.t0 + (edges[:-1] + edges[1:] - 1) / 2 * step_ms).tolist(),
             "links": {str(int(i)): {"mean_db": round(float(db(P[k].mean())), 1), "db": np.round(db(m[k]), 1).tolist()}
                       for k, i in enumerate(ids)}}
 
@@ -609,7 +588,7 @@ def warmup(store: engine.Store):
     """Compile the antenna-pattern kernels and initialise CUDA on the smallest run, so the first link is fast."""
     try:
         _, runs = store.snapshot()
-        runs = [r for r in runs if getattr(r, "kind", None) != "track"]
+        runs = [r for r in runs if not r.moving]
         runs = sorted(runs, key=lambda r: sum(f.stat().st_size for f in (r.path / "raw").glob("*.npz")))
         if runs:
             r = runs[0]
@@ -677,7 +656,7 @@ def main():
     ap.add_argument("--no-warmup", action="store_true")
     ap.add_argument("--open", action="store_true", help="open the page in the browser once the server listens")
     ap.add_argument("--allow-remote-projects", action="store_true",
-                    help="with a non-loopback --host and a key: let the page open and close projects (runs their rtlib)")
+                    help="with a non-loopback --host and a key: let the page open and close projects, in any folder of this computer")
     who = ap.add_mutually_exclusive_group()
     who.add_argument("--key-file", help="file holding an access key every request must carry (for a non-loopback --host)")
     who.add_argument("--read-only", action="store_true", help="with a non-loopback --host: no key; whoever reaches the address can look at "
@@ -696,11 +675,9 @@ def main():
     folders = a.project or ([] if a.projects_root else projects.recent())
     for f in folders:
         try:
-            pr = store.open_project(f, allow_outside_lib=bool(a.project))   # the command line is a trust decision
+            pr = store.open_project(f)
             opened.append(pr.path)
-            lib = pr.lib.describe()
-            print(f"project {pr.key} ({pr.path}): {len(pr.runs)} runs, {len(pr.skipped)} skipped, rtlib {lib['path']} "
-                  f"{lib['version'] or ''} {lib['commit'] or ''}", flush=True)
+            print(f"project {pr.key} ({pr.path}): {len(pr.runs)} runs, {len(pr.skipped)} skipped", flush=True)
         except (projects.ProjectError, OSError) as e:
             print(f"cannot open project {f}: {e}", flush=True)
     if opened:

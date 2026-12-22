@@ -6,13 +6,13 @@ import { decode } from './util.js';
 export class Motion {
   constructor(sent) {
     this.start = sent.start_ms; this.stop = sent.stop_ms; this.step = sent.step_ms; this.steps = sent.steps;
-    this.agents = sent.agents; this.users = sent.users; this.n = sent.agents.length;
-    this.state = decode(sent.state); this.present = decode(sent.present);                     // [steps][agents][8], [steps][agents]
-    this.pose = this.agents.map(() => ({ x: 0, y: 0, z: 0, yaw: 0, speed: 0, on: false }));   // reused by at()
+    this.agents = sent.agents; this.users = sent.users;                                       // rows: the agents, then the users without a body
+    this.state = decode(sent.state); this.present = decode(sent.present); this.n = sent.present.shape[1];       // [steps][rows][8], [steps][rows]
+    this.pose = Array.from({ length: this.n }, () => ({ x: 0, y: 0, z: 0, yaw: 0, speed: 0, on: false }));     // reused by at()
   }
   clamp(t) { return Math.max(this.start, Math.min(this.stop, t)); }
 
-  // The pose of every agent at time t in ms: [{x, y, z, yaw, speed, on}], in the order of `agents`; the same objects each call.
+  // The pose of every row at time t in ms: [{x, y, z, yaw, speed, on}]; the same objects each call.
   at(t) {
     const s = (this.clamp(t) - this.start) / this.step, i = Math.min(Math.floor(s), this.steps - 2), u = s - i, dt = this.step / 1000, X = this.state;
     const cubic = (a, b, q) => {                                                   // value q (0 to 3) between rows a and b; its rate is at q + 4
@@ -29,17 +29,17 @@ export class Motion {
     return this.pose;
   }
 
-  // The users at the poses last computed: [{id, agent, position, yaw, on}].
+  // The users at the poses last computed: [{id, row, position, yaw, on}].
   usersNow() {
-    return this.users.map(({ id, agent, mount }) => {
-      const p = this.pose[agent], c = Math.cos(p.yaw), s = Math.sin(p.yaw);
-      return { id, agent, on: p.on, yaw: p.yaw, position: [p.x + mount[0] * c - mount[1] * s, p.y + mount[0] * s + mount[1] * c, p.z + mount[2]] };
+    return this.users.map(({ id, row, mount }) => {
+      const p = this.pose[row], c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+      return { id, row, on: p.on, yaw: p.yaw, position: [p.x + mount[0] * c - mount[1] * s, p.y + mount[0] * s + mount[1] * c, p.z + mount[2]] };
     });
   }
 
   // The way of a user over the whole time, as points for a line.
   track(user) {
-    const k = user.agent, out = [];
+    const k = user.row, out = [];
     for (let i = 0; i < this.steps; i++) if (this.present[i * this.n + k] > 0) { const a = (i * this.n + k) * 8; out.push([this.state[a], this.state[a + 1], this.state[a + 2]]); }
     return out;
   }

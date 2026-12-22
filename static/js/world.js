@@ -99,7 +99,7 @@ export function applyWorld(w) {
   for (const [id, g] of agentObjs) if (!shown.has(id)) g.visible = false;
   w.agents.id.forEach((id, i) => { const g = agentObjs.get(id); if (g) { g.visible = true; g.position.set(w.agents.x[i], w.agents.y[i], 0); g.rotation.z = w.agents.yaw[i]; } });
   if (S.mode === 'export') { drawWorld({ ...w, run: S.runA }); return; }
-  const bs = (currentLink() || {}).bs, pos = new Map(w.ues.id.map((id, i) => [id, w.ues.pos[i]]));
-  scene.setUsers(S.det.A.links.filter(l => l.bs === bs && pos.has(l.ue)).map(l => ({ ...l, position: pos.get(l.ue), los: l.id === S.linkId })));
+  const bs = (currentLink() || {}).station, pos = new Map(w.ues.id.map((id, i) => [id, w.ues.pos[i]]));
+  scene.setUsers(S.det.A.links.filter(l => l.station === bs && pos.has(l.ue)).map(l => ({ ...l, position: pos.get(l.ue), los: l.id === S.linkId })));
   scene.render();
 }

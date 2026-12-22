@@ -49,13 +49,12 @@ async function open() {
   }
   bar(); real.show(true); real.setTime(S.tick); selectInReal();
 }
-const userId = (d, l) => d.track ? l.ue : l.point ?? l.id;
-const usersOf = d => [...new Map(d.links.map(l => [userId(d, l), { id: userId(d, l), position: l.position }])).values()];
+const usersOf = d => [...new Map(d.links.map(l => [l.ue, { id: l.ue, position: l.position }])).values()];
 function pickUser(id) {
-  const d = S.det.A, l = d.links.find(l => l.bs === (currentLink() || {}).bs && userId(d, l) === id) || d.links.find(l => userId(d, l) === id);
+  const d = S.det.A, l = d.links.find(l => l.station === (currentLink() || {}).station && l.ue === id) || d.links.find(l => l.ue === id);
   if (l) selectLink(l.id, false, true);
 }
-export function selectInReal() { if (realOn()) real.selectUser(userId(S.det.A, currentLink())); }
+export function selectInReal() { if (realOn()) real.selectUser(currentLink().ue); }
 
 // Quality, and the camera that goes along with the selected user.
 function bar() {
@@ -64,7 +63,7 @@ function bar() {
   $('realTools').replaceChildren(follow, pillsEl([['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], real.levelName, v => { real.setLevel(v); import('./realquality.js').then(q => q.keepLevel(v)); }, 'pills glass'));
 }
 // To the selected user, at street level, looking at the station.
-export function locateInReal() { const l = currentLink(), u = real.users.find(x => x.id === userId(S.det.A, l)); real.visit(u.position, curStation().position); }
+export function locateInReal() { const l = currentLink(), u = real.users.find(x => x.id === l.ue); real.visit(u.position, curStation().position); }
 
 // ------------------------------------------------------------------------------------------- time
 // The time was set by hand.

@@ -124,7 +124,7 @@ def test_single_prb_snr_uses_its_bandwidth(scs):
     r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "freq": {"num_prb": 1, "scs_khz": scs, "rbg_size": 1}, "bs": {"polarization": "V"},
                                                    "ue": {"polarization": "V"}, "filters": {"classes": ["los", "specular", "diffraction"]}})
     p = r["metrics"]["panel"]["panel_power_db"][0]                       # one port at each end: MRT over the 32 elements
-    want = float(lib.metrics.snr_db(p, 44.0, -174.0, 9.0, 20.0, 12 * scs * 1e3))
+    want = float(lib.module("metrics").snr_db(p, 44.0, -174.0, 9.0, 20.0, 12 * scs * 1e3))
     assert abs(r["metrics"]["panel"]["snr_db"][0] - want) < 1e-5
 
 
@@ -178,7 +178,7 @@ def test_delay_window_holds_the_selected_power():
 def test_settings_are_validated():
     for bad in ({"filters": {"classes": ["bogus"]}}, {"time": {"span_ms": -10}}, {"freq": {"num_prb": -1}},
                 {"freq": {"rbg_size": 0}}, {"freq": {"scs_khz": 45}}, {"bs": {"pattern": "horn"}},
-                {"bs": {"orientation_deg": [1, 2]}}, {"draw": {"basis": "x"}}, {"bs": 5}, {"tau_ref_link": 99999}):
+                {"bs": {"orientation_deg": [1, 2]}}, {"draw": {"basis": "x"}}, {"bs": 5}):
         with pytest.raises(E.BadRequest):
             E.compute_link(STORE, RUN, link_ids()[0], bad, want_h=False)
     with pytest.raises(E.NotFound):
@@ -188,7 +188,7 @@ def test_settings_are_validated():
 def test_equivalent_orientation_keeps_the_diffuse_pass():
     run = STORE.run(RUN)
     lid = link_ids()[0]
-    st = run.stations[run.link[lid]["bs"]]
+    st = run.stations[run.link[lid]["station"]]
     ort = np.degrees(st["orientation"]) + np.array([360.0, 0, 0])
     r = E.compute_link(STORE, RUN, lid, {**T0, "bs": {"orientation_deg": ort.tolist()}}, want_h=False)
     assert not r["diffuse_excluded"]
@@ -258,17 +258,3 @@ def test_other_carrier_is_refused(synth):
         E.compute_link(store, rid, store.run(rid).station_links["S"][0], T0)
     E.compute_link(store, rid, store.run(rid).station_links["J"][0], T0)      # station J is fine
 
-
-def test_walk_run(synth):
-    import server
-    store, key, _ = synth
-    rid = f"{key}:site/grp/walk"
-    run = store.run(rid)
-    assert list(run.walks) == [("J", 0)]
-    steps = run.walks[("J", 0)]
-    d = server.run_details(store, rid)
-    w = d["walk_H"]
-    assert w["ids"] == steps and w["H"]["shape"][:2] == [len(steps), len(w["freqs_rbg_hz"])]
-    first = E.compute_link(store, rid, steps[0], {"time": {"span_ms": 0}, "tau_ref": "los", "tau_ref_link": steps[0]})
-    last = E.compute_link(store, rid, steps[-1], {"time": {"span_ms": 0}, "tau_ref": "los", "tau_ref_link": steps[0]})
-    assert first["resolved"]["tau_ref_ns"] == last["resolved"]["tau_ref_ns"]   # one reference delay for the walk

@@ -1,10 +1,10 @@
-"""Checks of the viewer engine against the stored runs and rtlib.
+"""Checks of the viewer engine against the stored runs and the engine's own synthesis.
 
 Run from rt_viewer:   python -s -m pytest tests -q -s
 Project: $RTVIEWER_TEST_PROJECT (a folder with a .rtviewer manifest), default the small static project of conftest.py.
 Runs checked: $VIEWER_TEST_RUNS (comma-separated run paths of the project, or "all"), default its one run.
 
-1. The engine equals rtlib.synth.synthesize on the same loaded paths within 3e-6 (its complex64 sum, used for the
+1. The engine equals synth.synthesize on the same loaded paths within 3e-6 (its complex64 sum, used for the
    frames and views, within 2e-5), at the run's settings and at other
    panels, elements, polarisations, orientations, speeds, frequency grids and reference delays. This is the check of
    the engine; it depends neither on the Sionna version nor on the pack format.
@@ -67,13 +67,12 @@ def _h0(resp):
 @pytest.mark.parametrize("run_id", RUNS)
 def test_default_reproduces_stored_channel(run_id):
     run = STORE.run(run_id)
-    if run.H is None:
-        pytest.skip("run without H.npy (an optional cache)")
+    stored = dict(zip(sorted(run.link), np.load(run.path / "H.npy")))
     tol, why = provenance_tolerance(run)
     errs = {}
     for lid in sorted(run.link):
         r = E.compute_link(STORE, run_id, lid, T0, want_h=False)
-        ref, h = run.H_row(lid), _h0(r)
+        ref, h = stored[lid], _h0(r)
         assert h.shape == ref.shape and np.isfinite(h).all(), lid
         nref = np.linalg.norm(ref)
         errs[lid] = float(np.linalg.norm(h - ref) / nref) if nref > 0 else float(np.linalg.norm(h))   # absolute at zero
@@ -97,9 +96,9 @@ def test_class_shares_add_up_to_one(run_id):
 
 
 def _link_raw(run, lid, k):
-    """rtlib RawPaths of one link and one pass, rebuilt from the engine's cache (for rtlib.synth.synthesize)."""
-    RawPaths = run.lib.RawPaths
-    sp = STORE.station(run, run.link[lid]["bs"], k)
+    """RawPaths of one link and one pass, rebuilt from the viewer's cache (for synth.synthesize)."""
+    RawPaths = run.lib.module("rawpaths").RawPaths
+    sp = STORE.station(run, run.link[lid]["station"], k)
     i = run.rows[lid]
     sl = slice(sp.off[i], sp.off[i + 1])
     a = np.moveaxis(sp.a[sl], 0, -1)[None]
@@ -128,10 +127,10 @@ CASES = [
 
 @pytest.mark.parametrize("run_id", RUNS)
 @pytest.mark.parametrize("case", range(len(CASES)))
-def test_engine_equals_rtlib_synthesize(case, run_id):
+def test_engine_equals_synthesize(case, run_id):
     import torch
     run = STORE.run(run_id)
-    synthesize = run.lib.synth.synthesize
+    synthesize = run.lib.module("synth").synthesize
     lid = sorted(run.link)[len(run.link) // 2]
     settings, expect_out = CASES[case]
     s = E.merge(E.DEFAULTS, settings)
@@ -143,7 +142,7 @@ def test_engine_equals_rtlib_synthesize(case, run_id):
     G, dtau, fd = E.path_gains(lp, A, rs, keep, dev)                                    # complex128
     H = E.cfr(G, dtau, fd, rs.freqs_rbg, rs.times, dev).cpu().numpy()                  # [T, F, K]
     H32 = E.cfr(G.to(torch.complex64), dtau, fd, rs.freqs_rbg, rs.times, dev).cpu().numpy()   # frames and views
-    passes = run.passes(run.link[lid]["bs"])
+    passes = run.passes(run.link[lid]["station"])
     assert excluded == [k for k in expect_out if k in passes], (excluded, expect_out)
     ref = 0
     for k in passes:
@@ -165,9 +164,9 @@ def test_engine_equals_rtlib_synthesize(case, run_id):
 def test_diffuse_left_out_when_station_changes(run_id):
     run = STORE.run(run_id)
     lid = sorted(run.link)[len(run.link) // 3]
-    if 2 not in run.passes(run.link[lid]["bs"]):
+    if 2 not in run.passes(run.link[lid]["station"]):
         pytest.skip("run without a diffuse pass")
-    st = run.stations[run.link[lid]["bs"]]
+    st = run.stations[run.link[lid]["station"]]
     ort = np.degrees(st["orientation"]) + np.array([15.0, 0, 0])
     for settings in ({"bs": {"orientation_deg": ort.tolist()}}, {"bs": {"polarization": "H"}}):
         r = E.compute_link(STORE, run.id, lid, {**T0, **settings}, want_h=False)

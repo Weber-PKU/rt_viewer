@@ -187,7 +187,7 @@ export class RealisticView {
   visit(user, station) {
     const at = new THREE.Vector3(user[0], user[1], 1.3), away = Math.atan2(user[1] - station[1], user[0] - station[0]);
     const place = turn => at.clone().add(new THREE.Vector3(7 * Math.cos(away + turn), 7 * Math.sin(away + turn), 1.1));
-    const stands = [...this.given.scene.trees, ...(this.given.motion ? this.given.motion.pose.filter(p => p.on && Math.hypot(p.x - user[0], p.y - user[1]) > 0.6) : [])];
+    const stands = [...this.given.scene.trees, ...(this.given.motion ? this.given.motion.pose.slice(0, this.given.motion.agents.length).filter(p => p.on && Math.hypot(p.x - user[0], p.y - user[1]) > 0.6) : [])];
     const room = p => { const d = p.clone().sub(at).setZ(0), l = d.length(); d.divideScalar(l); return Math.min(...stands.map(s => { const x = s.x - at.x, y = s.y - at.y, k = Math.max(0, Math.min(l + 1, x * d.x + y * d.y)); return Math.hypot(x - k * d.x, y - k * d.y); })); };
     const tries = [0.22, -0.22, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6].map(place), free = tries.find(p => room(p) > 1.1) || tries.sort((p, q) => room(q) - room(p))[0];
     this.lookFrom(free, at);

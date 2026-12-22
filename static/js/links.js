@@ -1,7 +1,6 @@
 // The Links card: filter, list, select.
 import { $, debounce, fmt, h } from './util.js';
 import { pills } from './controls.js';
-import { arcLength } from './dsp.js';
 import { currentLink, curStation, isTrack, refPairing, S, scene, updateUrl } from './state.js';
 import { renderDetail } from './cards.js';
 import { buildParams } from './params.js';
@@ -18,8 +17,8 @@ export function buildLinkFilters(d) {
   document.querySelector('#linkCard .list-head').innerHTML = tk ? '<span>id</span><span>bs</span><span>UE</span><span class="r">d<sub>2D</sub> m</span>'
     : '<span>id</span><span>bs</span><span></span><span class="r">d<sub>2D</sub> m</span><span class="r">gain dB</span>';
   const names = d.stations.map(s => s.name);
-  if (S.filt.bs !== 'all' && !names.includes(S.filt.bs)) S.filt.bs = 'all';
-  pills($('fStation'), [['all', 'All'], ...names.map(s => [s, s])], S.filt.bs, v => { S.filt.bs = v; renderLinkList(); });
+  if (S.filt.station !== 'all' && !names.includes(S.filt.station)) S.filt.station = 'all';
+  pills($('fStation'), [['all', 'All'], ...names.map(s => [s, s])], S.filt.station, v => { S.filt.station = v; renderLinkList(); });
   pills($('fLos'), [['all', 'All'], ['los', 'LOS'], ['nlos', 'NLOS']], S.filt.los, v => { S.filt.los = v; renderLinkList(); });
   pills($('fSort'), [['id', 'id'], ['d', 'd'], ['g', 'gain']], S.filt.sort, v => { S.filt.sort = v; renderLinkList(); });
   const roads = [...new Set(d.links.map(l => String(l.road)))].sort((a, b) => (+a) - (+b) || a.localeCompare(b));
@@ -44,8 +43,8 @@ function filteredLinks() {
       if (m) for (let i = +m[1]; i <= +m[2]; i++) ids.add(i); else if (/^\d+$/.test(part)) ids.add(+part);
     }
   }
-  if (d.track) return d.links.filter(l => (f.bs === 'all' || l.bs === f.bs) && (!ids || ids.has(l.id)));
-  let L = d.links.filter(l => (f.bs === 'all' || l.bs === f.bs) && (f.los === 'all' || (f.los === 'los') === !!l.los) &&
+  if (d.track) return d.links.filter(l => (f.station === 'all' || l.station === f.station) && (!ids || ids.has(l.id)));
+  let L = d.links.filter(l => (f.station === 'all' || l.station === f.station) && (f.los === 'all' || (f.los === 'los') === !!l.los) &&
     (f.road === 'all' || String(l.road) === f.road) && (l.d2d_m ?? 0) >= f.dmin && (l.d2d_m ?? 0) <= f.dmax && (!ids || ids.has(l.id)));
   if (f.sort === 'd') L = [...L].sort((a, b) => a.d2d_m - b.d2d_m);
   if (f.sort === 'g') L = [...L].sort((a, b) => (b.stored.path_gain_db ?? -999) - (a.stored.path_gain_db ?? -999));
@@ -61,14 +60,14 @@ export function renderLinkList() {
   for (const l of L) {
     const pr = S.ref ? refPairing(l.id) : { ok: true };
     if (isTrack()) {
-      const row = h('div', { class: 'lrow tk' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.bs} · UE ${l.ue} · distance at the start of the window` },
-        h('span', {}, l.id), h('span', {}, l.bs), h('span', {}, l.ue), h('span', { class: 'r' }, fmt(l.d2d_m, 1)));
+      const row = h('div', { class: 'lrow tk' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.station} · UE ${l.ue} · distance at the start of the window` },
+        h('span', {}, l.id), h('span', {}, l.station), h('span', {}, l.ue), h('span', { class: 'r' }, fmt(l.d2d_m, 1)));
       row.onclick = () => selectLink(l.id);
       frag.append(row);
       continue;
     }
-    const row = h('div', { class: 'lrow' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.bs} · road ${l.road}${pr.ok ? '' : ' · ' + pr.why}` },
-      h('span', {}, l.id), h('span', {}, l.bs), h('i', { class: 'los' + (l.los ? '' : ' n') }),
+    const row = h('div', { class: 'lrow' + (l.id === S.linkId ? ' on' : ''), 'data-id': l.id, title: `link ${l.id} · station ${l.station} · road ${l.road}${pr.ok ? '' : ' · ' + pr.why}` },
+      h('span', {}, l.id), h('span', {}, l.station), h('i', { class: 'los' + (l.los ? '' : ' n') }),
       h('span', { class: 'r' }, fmt(l.d2d_m, 1)), h('span', { class: 'r' + (pr.ok ? '' : ' miss') }, fmt(l.stored.path_gain_db, 1)));
     row.onclick = () => selectLink(l.id);
     frag.append(row);
@@ -97,7 +96,7 @@ export function selectPath(ray, which = 'A') {
 }
 
 export function selectLink(id, reframe = false, keepCamera = false) {
-  const prevBs = currentLink()?.bs;
+  const prevBs = currentLink()?.station;
   S.linkId = id;
   const l = currentLink(); if (!l) return;
   for (const r of $('linkList').children) r.classList.toggle('on', +r.dataset.id === id);
@@ -106,16 +105,9 @@ export function selectLink(id, reframe = false, keepCamera = false) {
   scene.setLink('A', l, st, null);
   if (!keepCamera) scene.frameLink();
   if (isTrack()) { colourCarrier(); applyTracks(); fetchWorld(S.tick); }
-  scene.setStations('A', S.det.A.stations, l.bs, null);
+  scene.setStations('A', S.det.A.stations, l.station, null);
   selectPath(null); selectInReal();
   updateUrl();
-  const w = (S.det.A.walks || []).find(w => w.links.includes(id)) || null;
-  if (!w) S.walk = null;
-  else if (!S.walk || S.walk.bs !== w.bs || S.walk.traj !== w.traj) {
-    const pos = w.links.map(i => S.det.A.links.find(x => x.id === i).position);
-    S.walk = { ...w, cum: arcLength(pos) };
-  }
-  if (S.walk) S.frame = S.walk.links.indexOf(id);
-  if (prevBs !== undefined && prevBs !== l.bs) buildParams();   // the station's own panel and orientation
+  if (prevBs !== undefined && prevBs !== l.station) buildParams();   // the station's own panel and orientation
   refresh();
 }

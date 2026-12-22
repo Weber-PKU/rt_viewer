@@ -6,19 +6,19 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 
 | Request | Returns |
 |---|---|
-| `GET /api/runs` | `viewer` (`version`, and `read_only`: null, or why this viewer starts, saves and deletes nothing), `projects` (key, name, path, formats, rtlib path, version, commit and environment, skipped run folders with reasons) and `runs`: id (`<project key>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene, walk, frequency_hz |
+| `GET /api/runs` | `viewer` (`version`, `read_only`: null, or why this viewer starts, saves and deletes nothing, and `problem`: null, or why it has no engine to read runs with), `projects` (key, name, kind, path, number of runs, skipped run folders with reasons) and `runs`: id (`<project key>:<site>/<group>/<run>`), project, path, format, name, note, group, links, stations, created, sionna_rt, scene, frequency_hz, and `track` for a moving scene, then with its `time` |
 | `GET /api/projects` | the open projects, the recently opened folders, and `can_open` (whether the page may open and close projects) |
 | `POST /api/projects/open` | body `{path}`: open the project folder (its `.rtviewer`), or rescan it if open |
 | `POST /api/projects/close` | body `{key}` |
-| `GET /api/run?id=<run>[&bs=<station>]` | `summary`, `info` (run.json), `meta` (meta.json without the job and materials), `project`, `library` (rtlib path, version, commit, environment), `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top and pack per pass), `siblings` (runs of the same group), `walks`, `walk_H` (the stored channel of the walk steps and the run's RBG frequencies), `system`, `defaults`, `notes`. Starts loading the run's stations in the background, `bs` first. For a tracked run the same fields, with the links at the start of the window, and `track` (time, agents, UEs, UE tracks, passes). |
+| `GET /api/run?id=<run>[&station=<station>]` | `summary`, `info` (run.json), `meta` (meta.json without the job and materials), `project`, `stations`, `links` (with the stored metrics), `materials` (properties and objects per material), `scene_files`, `passes` (trace settings, ports, versions, vertex_top and pack per pass), `siblings` (runs of the same group), `system`, `defaults`, `notes`. Starts loading the run's stations in the background, `station` first. For a tracked run the same fields, with the links at the start of the window, and `track` (time, agents, UEs, UE tracks, passes). A link whose user is not in the scene at a time has `present` false in `/api/link`, and no paths |
 | `POST /api/track/world` | body `{run, tick}` (ms, whole or not): the agents and the UEs present at that time of a tracked run, with their poses |
 | `POST /api/track/series` | body `{run, link, kind, keys, from}`: the state of the curves of a link over time (`total`, `paths`, `snr` or `curves`; what the run stores is ready at once) and its samples from index `from` as base64 float32; poll until `status` is `done` |
 | `GET /api/track/mesh?run=<run>&part=<name>` | a PLY of `scene/agents/` |
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
 | `POST /api/link` | body `{run, link, settings, want_h}` (and `tick` for a tracked run), see below |
-| `POST /api/preload` | body `{run, bs}`: load a run's stations in the background |
-| `GET /api/about` | this viewer's version, the run formats it reads, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
-| `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, agents, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class) and `users` (id, agent, mount) |
+| `POST /api/preload` | body `{run, station}`: load a run's stations in the background |
+| `GET /api/about` | this viewer's version, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
+| `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, rows, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class) and `users` (id, row, mount). The rows of `state` are the agents, then the users who walk without a body |
 | `GET /api/visual/<run>/<name>` | a file of the realistic view, from `visual/` of the project (404 without one; `visual` in `/api/run` is then null, else `{attribution}`) |
 | `GET /api/new/options` | Simulation: the engine's `options` (site, stations, worlds, users files, production settings and `fields`, the table of every job field), `meshes` of the scene, the `server` of earlier runs, and `trial.problem` (why this viewer cannot try an instant, or null) |
 | `GET /api/new/world?id=<world>` | the movement of a world of the site, as `/api/track/motion` |
@@ -27,7 +27,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `POST /api/new/save` | body `{job, server: {alias, projects, gpu}}`: writes the job file into the site and returns its `path` and the `commands` that run it |
 | `POST /api/new/trial` | body `{job, t_ms, rays, links: [[station, user], ...]}`: traces one instant and returns `run`, an id to ask `/api/link` for, with `links`, `seconds`, `missing_share` and `warnings` |
 | `GET /api/new/progress` | the simulations under way in the opened folders: `state`, `done_ms`, `total_ms`, `left_s`, `warnings`, the last lines of `summary.log` |
-| `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run; `basis` is `v` (as the page's path gain) or `vv` (runs checked before 2026-12-22) |
+| `GET /api/run/overview?id=<run>` | tracking runs: mean path gain of every link and its course over the run, as the page's path gain without the diffuse paths |
 | `GET /api/run/health?id=<run>` | sizes, time per stage, the acceptance check (`check`) and, for tracking runs, a summary of the monitor |
 | `GET /api/status` | loaded stations, stations being loaded, cache use and budget |
 
@@ -42,7 +42,6 @@ freq:         num_prb (1-275), scs_khz (15, 30, 60, 120), rbg_size
 time:         span_ms (100), step_ms (1)        span 0 gives the single instant t = 0; at most 2001 frames
 noise:        p_tot_dbm (44), nf_db (9), iot_db (20), noise_dbm_hz (-174)
 tau_ref:      "absolute" | "los"
-tau_ref_link: link whose line-of-sight delay is the reference (the first step of a walk), or null
 filters:      classes [los, specular, diffraction, diffuse], depths (null = all), materials_off [], prune_channel
 draw:         n (100), rel_db (-40), basis ("panel" | "omni"), diffuse_points
 port:         q (user slant), s (station slant), m (element of the time x frequency view)

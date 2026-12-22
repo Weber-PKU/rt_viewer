@@ -28,8 +28,9 @@ export const toWorld = (R, v) => R.map(row => dot(row, v));
 const toLocal = (R, v) => [0, 1, 2].map(i => R[0][i] * v[0] + R[1][i] * v[1] + R[2][i] * v[2]);
 
 // The angles and the unit vectors theta (down along the meridian) and phi (along the parallel) of a direction.
+const VERTICAL = 1e-7;                                                 // a direction this close to the z axis has no azimuth: it counts as 0
 function spherical(k) {
-  const rho = Math.hypot(k[0], k[1]), theta = Math.atan2(rho, k[2]), phi = rho < 1e-7 ? 0 : Math.atan2(k[1], k[0]);
+  const rho = Math.hypot(k[0], k[1]), theta = Math.atan2(rho, k[2]), phi = rho < VERTICAL ? 0 : Math.atan2(k[1], k[0]);
   const [st, ct, sp, cp] = [Math.sin(theta), Math.cos(theta), Math.sin(phi), Math.cos(phi)];
   return { theta, phi, thetaHat: [ct * cp, ct * sp, -st], phiHat: [-sp, cp, 0] };
 }
@@ -90,22 +91,30 @@ export function match(f, E) {
 // What an element receives, as power in the unit of the engine's path gains.
 export const received = (f, E) => dot(f, E.re) ** 2 + dot(f, E.im) ** 2;
 
+// What the user sees who looks into a wave from the direction k: the unit vectors that point up and to the right on the picture.
+// A wave along the vertical has no up; `vertical` says so, and the picture then follows the rule for the azimuth above.
+export function lookingInto(k) {
+  const s = spherical(k);
+  return { up: scale(s.thetaHat, -1), right: scale(s.phiHat, -1), vertical: Math.hypot(k[0], k[1]) < VERTICAL };
+}
+
 // The ellipse that the tip of the field runs along. `towards`: unit vector from the user to the arriving wave, that is,
 // against its propagation. major and minor are world vectors of the half axes; axialRatioDb is 0 for a circle and large
-// for a line; tiltDeg is the angle of the major axis from the vertical, clockwise for the user who looks into the wave;
+// for a line; tiltDeg is the angle of the major axis from the vertical, clockwise for the user who looks into the wave, and
+// null for a wave along the vertical;
 // sense: 'right' or 'left' by the IEEE definition (seen along the propagation, clockwise is right), or 'linear'.
 export function ellipse(E, towards) {
   const a = dot(E.re, E.re), b = dot(E.im, E.im), c = dot(E.re, E.im);
   const psi = 0.5 * Math.atan2(2 * c, a - b);                       // turning the phase by psi makes the two parts the half axes
   let major = add(scale(E.re, Math.cos(psi)), scale(E.im, Math.sin(psi))), minor = add(scale(E.im, Math.cos(psi)), scale(E.re, -Math.sin(psi)));
   if (norm(minor) > norm(major)) [major, minor] = [minor, scale(major, -1)];
-  const s = spherical(towards), up = scale(s.thetaHat, -1), right = scale(s.phiHat, -1);      // looking into the wave: up, and to the right
+  const { up, right, vertical } = lookingInto(towards);
   const flat = norm(minor) < 1e-3 * norm(major);
   // the field is Re((major + j minor) exp(j w t)) = major cos(wt) - minor sin(wt): it starts at major and turns to -minor
   const turn = dot(major, up) * dot(minor, right) - dot(major, right) * dot(minor, up);        // > 0: anticlockwise for the user
   let tilt = Math.atan2(dot(major, right), dot(major, up)) * 180 / Math.PI;
   if (tilt > 90) tilt -= 180; else if (tilt <= -90) tilt += 180;
-  return { major, minor, axialRatioDb: flat ? Infinity : 20 * Math.log10(norm(major) / norm(minor)), tiltDeg: tilt, sense: flat ? 'linear' : turn > 0 ? 'right' : 'left' };
+  return { major, minor, axialRatioDb: flat ? Infinity : 20 * Math.log10(norm(major) / norm(minor)), tiltDeg: vertical ? null : tilt, sense: flat ? 'linear' : turn > 0 ? 'right' : 'left' };
 }
 
 // Points of the ellipse in the world frame, the major half axis scaled to `size` and the centre at `at`.
@@ -116,10 +125,12 @@ export function ellipsePoints(el, at, size, n = 72) {
 
 // Cross-polar ratios of a path in dB: how much of a wave sent vertical (horizontal) arrives as such, over the rest. They are
 // read from the traced matrix, so there is one for each of the ports V and H that it was traced with; null for the others,
-// and for both where the station was traced with slanted ports.
+// and for both where the station was traced with slanted ports. Beyond CROSS_LIMIT either way it is the limit: the smaller part is
+// then rounding, and the true ratio is at least that far.
+export const CROSS_LIMIT = 99;
 export function crossPolarRatios(path, traced) {
   const sent = { V: ['V'], H: ['H'], VH: ['V', 'H'] }[traced.tx.polarization] || [], p = (r, t) => path.m[r][t][0] ** 2 + path.m[r][t][1] ** 2;
-  const ratio = (name, own) => { const t = sent.indexOf(name); return t < 0 || p(0, t) + p(1, t) === 0 ? null : Math.min(db(p(own, t)) - db(p(1 - own, t)), 99); };
+  const ratio = (name, own) => { const t = sent.indexOf(name); return t < 0 || p(0, t) + p(1, t) === 0 ? null : Math.max(-CROSS_LIMIT, Math.min(CROSS_LIMIT, db(p(own, t)) - db(p(1 - own, t)))); };
   return { vertical: ratio('V', 0), horizontal: ratio('H', 1) };
 }
 

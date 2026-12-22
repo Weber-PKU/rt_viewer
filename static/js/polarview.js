@@ -8,7 +8,7 @@ import { $, fmt, h, POL_TEXT, slants } from './util.js';
 import { color, paint, rgbStr, seq } from './theme.js';
 import { pillsEl } from './controls.js';
 import { currentLink, curStation, frameIdx, S, scene } from './state.js';
-import { arrival, ellipsePoints, slantAxes } from './polar.js';
+import { arrival, CROSS_LIMIT, ellipsePoints, lookingInto, slantAxes } from './polar.js';
 import { buildParams } from './params.js';
 import { refresh } from './request.js';
 
@@ -83,7 +83,8 @@ function pairTable(A, a) {
 
 const CROSS_TIP = 'As traced: a wave sent vertical (V) or horizontal (H) at the station, power that arrives in the same over the other polarisation';
 function crossPolarText({ ratios: { vertical: v, horizontal: x }, sent }) {
-  const said = [v === null ? null : `V ${fmt(v, 1)}`, x === null ? null : `H ${fmt(x, 1)}`].filter(Boolean);
+  const text = r => r >= CROSS_LIMIT ? `over ${CROSS_LIMIT}` : r <= -CROSS_LIMIT ? `under −${CROSS_LIMIT}` : fmt(r, 1);
+  const said = [v === null ? null : `V ${text(v)}`, x === null ? null : `H ${text(x)}`].filter(Boolean);
   return said.length ? `${said.join(', ')} dB` : `unavailable: traced with ${POL_TEXT[sent]} ports`;
 }
 function pathPart({ ray, which }) {
@@ -92,7 +93,7 @@ function pathPart({ ray, which }) {
   if (!e) return [head, h('div', { class: 'note' }, WHY[g.why](g.sent)), h('div', { class: 'kv' }, h('span', { class: 'k', title: CROSS_TIP }, ratios[0]), h('span', { class: 'v', title: CROSS_TIP }, ratios[1]))];
   const sum = g.shares.reduce((x, y) => x + y, 0), ports = g.shares.length > 1;
   const rows = [['Shape', e.axialRatioDb > LINE_DB ? 'linear' : e.axialRatioDb < 1 ? `circular, ${e.sense}-handed` : `elliptic, ${e.sense}-handed`],
-    ['Tilt', e.axialRatioDb < 1 ? '—' : `${fmt(Math.round(e.tiltDeg) || 0, 0)}° from vertical`], ['Axial ratio', e.axialRatioDb > LINE_DB ? `over ${LINE_DB} dB` : `${fmt(e.axialRatioDb, 1)} dB`],
+    ['Tilt', e.tiltDeg === null ? 'none: the wave comes along the vertical' : e.axialRatioDb < 1 ? '—' : `${fmt(Math.round(e.tiltDeg) || 0, 0)}° from vertical`], ['Axial ratio', e.axialRatioDb > LINE_DB ? `over ${LINE_DB} dB` : `${fmt(e.axialRatioDb, 1)} dB`],
     ratios,
     ['User takes', ports ? `${g.shares.map(pct).join(' + ')} = ${pct(sum)}` : `${pct(sum)} (${fmt(10 * Math.log10(Math.max(sum, 1e-6)), 1)} dB)`]];
   const tips = { Shape: 'The curve that the tip of the electric field runs along, as the user sees it looking into the wave', Tilt: 'Of the long axis; positive to the right, seen by the user',
@@ -105,9 +106,8 @@ function pathPart({ ray, which }) {
 // The ellipse in the plane across the wave, seen by the user who looks into it: up is up, right is the user's right. The
 // field directions of the user's elements are the coloured lines.
 function ellipseSvg(g, kr, stroke) {
-  const R = 46, rho = Math.hypot(kr[0], kr[1]) || 1e-9;
-  const right = [kr[1] / rho, -kr[0] / rho, 0], up = [-kr[2] * kr[0] / rho, -kr[2] * kr[1] / rho, rho];
-  const at = v => [v[0] * right[0] + v[1] * right[1], -(v[0] * up[0] + v[1] * up[1] + v[2] * up[2])];
+  const R = 46, { up, right } = lookingInto(kr), along = (v, u) => v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+  const at = v => [along(v, right), -along(v, up)];
   const svg = (tag, attrs) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
   const out = svg('svg', { viewBox: '-60 -60 120 120', class: 'pe-svg' });
   out.append(svg('circle', { r: R, fill: 'none', stroke: color.grid }), svg('line', { x1: 0, x2: 0, y1: -R, y2: R, stroke: color.grid }), svg('line', { x1: -R, x2: R, y1: 0, y2: 0, stroke: color.grid }));

@@ -22,7 +22,6 @@ import numpy as np
 
 import engine
 import newrun
-import projects
 import tools
 
 MAX_RAYS = 256_000_000                                   # of one trial, as the engine allows
@@ -130,8 +129,8 @@ def run(store: engine.Store, job: dict, t_ms: float, rays: int, links: list) -> 
 
 
 def _open(store: engine.Store, folder: Path) -> engine.Run:
-    """The folder of an answer as a run of its own, read with the engine's data package; the oldest answers are let go."""
-    owner = SimpleNamespace(key="trial", lib=projects.load_reader(tools.SIM / "data"), path=folder)
+    """The folder of an answer as a run of its own; the oldest answers are let go."""
+    owner = SimpleNamespace(key="trial", path=folder)
     r = engine.Run(owner, folder.parent, folder)
     with store.lock:
         store.trials[r.id] = r
@@ -146,6 +145,6 @@ def _links(store: engine.Store, r: engine.Run) -> list[dict]:
     for link in r.links:
         lp = store.link_paths(r, link["id"])
         gain = float(lp.omni.sum())
-        out.append({"id": link["id"], "station": link["bs"], "ue": link.get("ue"), "position": link["position"], "paths": lp.n,
+        out.append({"id": link["id"], "station": link["station"], "ue": link["ue"], "position": link["position"], "paths": lp.n,
                     "gain_db": float(engine.db(np.asarray(gain))) if gain > 0 else None, "los": bool((lp.cls == 0).any())})
     return out

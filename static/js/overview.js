@@ -18,10 +18,10 @@ export function openOverview() {
   const me = ++alive, box = title => { const b = h('div', { class: 'card-body rp-body' }); return [h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, title)), b), b]; };
   const [c1, what] = box('What it is'), [c2, setup] = box('Set-up'), [c3, checks] = box('Checks'), [c4, where] = box('Stations and users'), [c5, tech] = box('Records and versions');
   page.replaceChildren(h('div', { class: 'ov-col' }, c1, c2, c3), h('div', { class: 'ov-col' }, c4, c5));
-  const det = r.det, linked = new Set(det.links.map(l => det.track ? l.ue : l.point ?? l.id));
+  const det = r.det, linked = new Set(det.links.map(l => l.ue));
   what.append(kv(run(det, linked)));
   setup.append(kv(setUp(det)));
-  where.append(topView(det.track ? det : { ...det, track: { ue_tracks: Object.fromEntries(det.links.map(l => [l.point ?? l.id, [l.position]])) } }, linked));
+  where.append(topView(det.track ? det : { ...det, track: { ue_tracks: Object.fromEntries(det.links.map(l => [l.ue, [l.position]])) } }, linked));
   records(checks, tech, det, () => me === alive);
 }
 
@@ -100,12 +100,12 @@ async function records(checks, tech, det, wanted) {
     r.progress && ['Progress', `${fmtInt(r.progress.ticks_done)} of ${fmtInt(r.progress.ticks_total)} ms, about ${hours(r.progress.eta_seconds)} left (${r.progress.updated})`],
     ['Run time', hours(time) + (sec && typeof sec === 'object' ? `: ${Object.entries(STAGES).filter(([k]) => sec[k]).map(([k, t]) => `${t} ${hours(sec[k])}`).join(', ')}` : '')],
     ['On disk', gb(total)], ['Engine', `sionna-rt ${r.sionna_rt || '—'}`],
-    about && ['This viewer', `v${about.version}${about.tools.problem ? '' : ', export tools fit'}`]]));
+    about && ['This viewer', `v${about.version}${about.tools.problem ? '' : ', its engine fits'}`]]));
   if (about && about.tools.problem) tech.append(h('div', { class: 'note warn' }, about.tools.problem));
-  const lib = det.library || {}, i = det.info || {};
+  const i = det.info || {};
   tech.append(more('ovTech', 'Versions and paths', kv([
     ['Project', det.project ? det.project.path || det.project.name : ''], ['Made with', `engine ${i.code_version || '—'}${i.site_version ? `, site ${i.site_version}` : ''}`],
-    ['Reader', `${lib.path || '—'}${lib.commit ? ` (${lib.commit})` : ''}`], about && ['Export tools', `${about.tools.path}${about.tools.commit ? ` (${about.tools.commit})` : ''}`],
+    about && ['Reads runs with', `${about.tools.path}${about.tools.commit ? ` (${about.tools.commit})` : ''}`],
     ['Here', Object.entries((about && about.environment) || {}).map(([k, v]) => `${k} ${v || '—'}`).join(', ')],
     ['GPU memory', r.gpu_peak_mib ? `${fmtInt(r.gpu_peak_mib)} MiB at most` : '—'], ['Files', Object.entries(r.sizes || {}).map(([k, v]) => `${k} ${gb(v)}`).join(', ')]])));
   if (m) tech.append(more('ovMonitor', 'How paths were found', kv([

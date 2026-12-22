@@ -15,6 +15,7 @@ from conftest import BASE_RUN, PROJECT, TMP
 
 import engine as E
 import projects as P
+import reader
 import server
 
 
@@ -23,7 +24,7 @@ def srv(synth):
     keep, P.RECENT = P.RECENT, TMP / "recent.json"              # the user's recent projects stay untouched
     store = E.Store([PROJECT], cache_gb=1)
     s, key, proj = synth
-    store.open_project(proj, allow_outside_lib=True)            # the synthetic project, trusted like --project
+    store.open_project(proj)
     httpd = server.make_server(store, "127.0.0.1", 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield httpd.server_address[1], store
@@ -132,13 +133,10 @@ def _manifest(tmp, m, name="p"):
 
 
 @pytest.mark.parametrize("m,msg", [
-    ("{not json", "not valid JSON"), ([], "JSON object"), ({"rtviewer": 2, "runs": ["r"], "library": {"rtlib": "."}}, "version"),
-    ({"rtviewer": 1, "library": {"rtlib": "."}}, "missing field 'runs'"),
-    ({"rtviewer": 1, "runs": "rt_runs", "library": {"rtlib": "."}}, "runs must be"),
-    ({"rtviewer": 1, "runs": ["r"], "library": "rtlib"}, "library.rtlib"),
-    ({"rtviewer": 1, "runs": ["r"], "library": {"rtlib": 3}}, "library.rtlib"),
-    ({"rtviewer": 1, "runs": ["r"], "library": {"rtlib": "."}, "name": 5}, "name must be"),
-    ({"rtviewer": 1, "runs": ["r"], "library": {"rtlib": "."}, "formats": ["x"]}, "formats must")])
+    ("{not json", "not valid JSON"), ([], "JSON object"), ({"rtviewer": 2, "runs": ["r"]}, "version"),
+    ({"rtviewer": 1}, "missing field 'runs'"),
+    ({"rtviewer": 1, "runs": "rt_runs"}, "runs must be"),
+    ({"rtviewer": 1, "runs": ["r"], "name": 5}, "name must be")])
 def test_manifest_validation(m, msg):
     tmp = TMP / "manifests"
     d = _manifest(tmp, m)
@@ -149,38 +147,48 @@ def test_manifest_validation(m, msg):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_rtlib_outside_the_project_needs_trust():
-    tmp = TMP / "outside"
-    lib = (PROJECT / json.loads((PROJECT / ".rtviewer").read_text())["library"]["rtlib"]).resolve()   # the folder holding rtlib
-    d = _manifest(tmp, {"rtviewer": 1, "runs": ["r"], "library": {"rtlib": str(lib)}})
+def test_nothing_of_a_project_is_executed():
+    """A project brings its own reader and code for Python anywhere. The viewer reads its runs without them."""
+    tmp = TMP / "foreign"
+    d = _manifest(tmp, {"rtviewer": 1, "name": "foreign", "runs": ["rt_runs"], "library": {"rtlib": "."}})
+    shutil.copytree(PROJECT / "rt_runs", d / "rt_runs")
+    mark = tmp / "it_ran"
+    for package in ("rtlib", "code/sim"):
+        (d / package).mkdir(parents=True)
+        for f in ("__init__.py", "devices.py", "run.py", "exportspec.py"):
+            (d / package / f).write_text(f"open({str(mark)!r}, 'w')\n", encoding="utf-8")
     try:
-        with pytest.raises(P.ProjectError, match="outside the project folder"):
-            P.open_project(d, set())
-        assert P.open_project(d, set(), allow_outside_lib=True).lib is not None
+        store = E.Store([d], cache_gb=0.5)
+        rid = f"foreign:{BASE_RUN}"
+        lid = min(store.run(rid).link)
+        assert E.compute_link(store, rid, lid, {"time": {"span_ms": 0}}, want_h=False)["counts"]["total"]["all"] > 0
+        import export
+        assert export.plan(store, {"run": rid, "links": [lid]})["links"] == 1 and not mark.exists()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_rtlib_capabilities_are_checked():
-    tmp = TMP / "badlib"
-    d = _manifest(tmp, {"rtviewer": 1, "runs": ["r"], "library": {"rtlib": "."}})
-    pkg = d / "rtlib"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    for m in ("devices", "rawpaths", "synth", "metrics"):
-        (pkg / f"{m}.py").write_text("", encoding="utf-8")
+def test_what_is_not_read_is_named_in_one_sentence():
+    tmp = TMP / "older"
+    d = _manifest(tmp, {"rtviewer": 1, "name": "older", "runs": ["rt_runs"]})
+    for name in ("earlier", "torn"):
+        shutil.copytree(PROJECT / "rt_runs" / BASE_RUN, d / "rt_runs" / name)
+    f = d / "rt_runs/earlier/run.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "format": "campus_rt.rt_run/1"}), encoding="utf-8")
+    (d / "rt_runs/torn/raw/J_pass2.npz").unlink()
     try:
-        with pytest.raises(P.ProjectError, match="lacks"):
-            P.open_project(d, set())
+        (p,) = E.Store([d], cache_gb=0.5).projects.values()
+        why = {s["path"].replace("\\", "/").rsplit("/", 1)[1]: s["reason"] for s in p.summary()["skipped"]}
+        assert p.summary()["runs"] == 0 and "campus_rt.rt_run/1" in why["earlier"] and "still/1" in why["earlier"]
+        assert "damaged" in why["torn"] and "J_pass2.npz" in why["torn"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_project_keys_are_stable():
-    o = dict(allow_outside_lib=True)              # campus_rt's rtlib lives in sionna-rt-weber/rtflow (trusted via --project)
-    a = P.open_project(PROJECT, set(), **o)
-    b = P.open_project(PROJECT, {a.key}, **o)
-    assert a.key == "base" and b.key.startswith("base-") and b.key == P.open_project(PROJECT, {a.key}, **o).key
+    a = P.open_project(PROJECT, set())
+    b = P.open_project(PROJECT, {a.key})
+    assert a.key == "base" and b.key.startswith("base-") and b.key == P.open_project(PROJECT, {a.key}).key
 
 
 def test_access_key(srv):
@@ -209,7 +217,7 @@ def test_the_page_and_the_server_say_their_version(srv, monkeypatch):
     port, store = srv
     page = req(port, "GET", "/")[1].decode()
     assert f'<meta name="rtv-version" content="{P.VERSION}">' in page
-    assert req(port, "GET", "/api/runs")[1]["viewer"] == {"version": P.VERSION, "read_only": None}
+    assert req(port, "GET", "/api/runs")[1]["viewer"] == {"version": P.VERSION, "read_only": None, "problem": None}
     monkeypatch.setattr(P, "VERSION", "0.9.0")                         # a server that started before an update of the files
     assert req(port, "GET", "/api/runs")[1]["viewer"]["version"] == "0.9.0" and 'content="0.9.0"' not in req(port, "GET", "/")[1].decode()
 
@@ -218,13 +226,13 @@ def test_an_engine_that_does_not_fit_is_named(srv, monkeypatch, tmp_path):
     import tools
     port, store = srv
     a = req(port, "GET", "/api/about")[1]
-    assert a["tools"]["problem"] is None and a["tools"]["interface"] >= tools.NEEDS and a["version"] == P.VERSION
-    monkeypatch.setattr(tools, "NEEDS", 99)
+    assert a["tools"]["problem"] is None and a["tools"]["interface"] >= reader.NEEDS and a["version"] == P.VERSION
+    monkeypatch.setattr(reader, "NEEDS", 99)
     assert "older than this viewer needs" in req(port, "GET", "/api/about")[1]["tools"]["problem"]
     spec = {"spec": {"run": run_id(store)}}
     st, out = req(port, "POST", "/api/export/plan", spec)
     assert st == 422 and "update sionna-rt-weber" in out["error"]
-    monkeypatch.setattr(tools, "SIM", tmp_path / "none")
+    monkeypatch.setattr(reader, "SIM", tmp_path / "none")
     assert "clone github.com/Weber-PKU/sionna-rt-weber" in req(port, "GET", "/api/about")[1]["tools"]["problem"]
 
 
@@ -232,11 +240,40 @@ def test_a_static_export_is_checked_before_it_starts(srv):
     port, store = srv
     ask = lambda **s: req(port, "POST", "/api/export/plan", {"spec": {"run": run_id(store), "diffuse": "full", **s}})
     assert ask()[0] == 200
-    for spec, words in (({"settings": {"bs": {"polarization": "V"}}}, "hold for cross-polarised"), ({"settings": {"bs": {"orientation_deg": [1, 2, 3]}}}, "own orientation"),
-                        ({"settings": {"bs": {"polarisation": "V"}}}, "polarisation"), ({"filters": {"classes": ["diffuse"]}, "diffuse": "none"}, "selection is empty")):
+    for spec, words in (({"settings": {"bs": {"polarization": "V"}}}, "hold for a cross-polarised station only"), ({"settings": {"bs": {"orientation_deg": [1, 2, 3]}}}, "own orientation"),
+                        ({"settings": {"bs": {"polarisation": "V"}}}, "polarisation"), ({"filters": {"classes": []}}, "selection is empty")):
         st, out = ask(**spec)
         assert st == 400 and words in out["error"], (spec, out)
     assert ask(settings={"bs": {"polarization": "V"}}, diffuse="none")[0] == 200
+
+
+def test_a_static_export_is_the_channel_the_page_shows(srv, monkeypatch):
+    """A still run goes through the engine's tool like any other, all its diffuse paths included, and its record says what it is of."""
+    import base64
+
+    import numpy as np
+
+    import export
+    port, store = srv
+    monkeypatch.setattr(export, "TIMES", TMP / "times.json")
+    rid = run_id(store)
+    links = sorted(store.run(rid).link)[:2]
+    st, job = req(port, "POST", "/api/export/start", {"spec": {"run": rid, "name": "still", "links": links, "diffuse": "full", "device": "cpu"}})
+    assert st == 200, job
+    t0 = time.time()
+    while (x := req(port, "GET", f"/api/exports?run={rid}")[1]["exports"][0])["status"] == "running" and time.time() - t0 < 100:
+        time.sleep(0.2)
+    assert x["status"] == "done" and x["links"] == 2 and x["error"] is None, x
+    out = P.Path(x["path"])
+    record = json.loads((out / "export.json").read_text(encoding="utf-8"))
+    assert record["run"]["digest"] == store.run(rid).data.identity["digest"] and record["sizes"]
+    for lid in links:
+        a = req(port, "POST", "/api/link", {"run": rid, "link": lid, "settings": {"time": {"span_ms": 0}}, "want_h": False})[1]["H0"]
+        page = np.frombuffer(base64.b64decode(a["b64"]), np.float32).reshape(a["shape"])
+        page = page[..., 0] + 1j * page[..., 1]
+        H = np.load(out / f"H_link{lid}.npy")[0].reshape(page.shape)
+        assert np.linalg.norm(H - page) < 3e-5 * np.linalg.norm(page)
+    shutil.rmtree(out)
 
 
 @pytest.fixture

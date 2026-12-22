@@ -33,7 +33,7 @@ def srv(tmp_path_factory):
     (d / "visual" / "scene.json").write_text('{"trees": [], "attribution": "whose data"}')
     (d / "visual" / "trees" / "a_0.glb").write_bytes(b"glTF")
     (d / "secret.txt").write_text("no")
-    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "runs": [str(TRACKED / "runs" / "campus_pku")], "library": {"rtlib": str(TRACKED)}}))
+    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "runs": [str(TRACKED / "runs" / "campus_pku")]}))
     store = engine.Store([d], 0.5)
     s = server.make_server(store, port=0)
     threading.Thread(target=s.serve_forever, daemon=True).start()

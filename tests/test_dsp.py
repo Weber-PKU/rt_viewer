@@ -82,8 +82,7 @@ def test_plane_wave_peaks_at_its_direction():
     assert abs(uf[j] - u0) < 1e-9 and abs(vf[i] - v0) < 1e-9
 
 
-def test_arc_length_and_nearest():
-    out = run_js("return {a: D.arcLength([[0,0,0],[1,0,0],[1,1,0],[0,0,0]]), n: [D.nearest([0, 1, 2], 1.4), "
+def test_nearest():
+    out = run_js("return {n: [D.nearest([0, 1, 2], 1.4), "
                  "D.nearest([0, 1, 2], 7), D.nearest([], 1)]};")
-    assert np.allclose(out["a"], [0, 1, 2, 2 + 2 ** 0.5])
     assert out["n"] == [1, 2, -1]

@@ -48,7 +48,7 @@ export class BenchScene {
     this.drawStations();
     this.view.setUsers((s.dots || []).map((p, i) => ({ id: i, position: p, los: true, color: color.accent })));
     this._lines(s); this._handles(s);
-    if (this.bodies) this.bodies.paint(new Set(this.motion.users.filter(u => s.users.has(u.id)).map(u => u.agent)));
+    if (this.bodies) this.bodies.paint(new Set(this.motion.users.filter(u => s.users.has(u.id)).map(u => u.row)));
     this.setTime(this.time);
     if (!this.framed && s.stations.length) { this.framed = true; this.frame(); }
   }

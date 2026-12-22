@@ -24,8 +24,8 @@ const LABEL = {
   'pass1.samples_per_src': 'Main rays', 'pass1.max_depth': 'Main depth', 'pass2.samples_per_src': 'Diffuse rays', 'pass2.max_depth': 'Diffuse depth',
 };
 const WORDS = { cut: 'cut a path', knife_edge: 'shade it gradually', random: 'any way', heading: 'facing ahead' };
-const BY_HAND = new Set(['name', 'note', 'site', 'stations', 'bs', 'ues', 'world.id', 'world.kind', 'window.start_ms', 'window.stop_ms', 'probes', 'points', 'part', 'server_alias', 'scene.version', 'scene.rt_dir', 'system.panel', 'system.ue', ...['num_rows', 'num_cols', 'pattern', 'polarization'].map(k => `system.panel.${k}`), 'system.ue.pattern', 'system.ue.polarization', 'sionna_rt', ...Object.keys(LABEL)]);
-const stepOf = path => /^(scene|library_version|foliage|material_)/.test(path) ? 'scene' : /^(system|stations)/.test(path) ? 'stations' : /^(world|window|ues|blockage|probes|points|part|max_probes|traj)/.test(path) ? 'users' : 'cost';
+const BY_HAND = new Set(['name', 'note', 'site', 'stations', 'ues', 'world.id', 'world.kind', 'window.start_ms', 'window.stop_ms', 'probes', 'points', 'part', 'server_alias', 'scene.version', 'scene.rt_dir', 'system.panel', 'system.ue', ...['num_rows', 'num_cols', 'pattern', 'polarization'].map(k => `system.panel.${k}`), 'system.ue.pattern', 'system.ue.polarization', 'sionna_rt', ...Object.keys(LABEL)]);
+const stepOf = path => /^(scene|library_version|foliage|material_)/.test(path) ? 'scene' : /^(system|stations)/.test(path) ? 'stations' : /^(world|window|ues|blockage|probes|points|part|max_users)/.test(path) ? 'users' : 'cost';
 
 // Rows for these fields, as far as the engine knows them and they fit the kind of simulation.
 function fieldRows(...paths) {

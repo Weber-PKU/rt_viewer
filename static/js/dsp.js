@@ -87,13 +87,3 @@ export function nearest(xs, x) {
   for (let k = 0; k < xs.length; k++) { const d = Math.abs(xs[k] - x); if (d < bd) { bd = d; j = k; } }
   return j;
 }
-
-// Cumulative distance along a polyline of [x, y, z] points.
-export function arcLength(points) {
-  const out = [0];
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i];
-    out.push(out[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
-  }
-  return out;
-}

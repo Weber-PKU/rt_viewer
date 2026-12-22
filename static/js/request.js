@@ -1,7 +1,7 @@
 // Asking the server for the current link (and the reference) and drawing the answer everywhere.
 import { $, debounce, decode, h } from './util.js';
 import { empty as emptyChart } from './charts.js';
-import { currentLink, curTime, forLink, isTrack, postJson, refPairing, S, scene } from './state.js';
+import { currentLink, curTime, isTrack, postJson, refPairing, S, scene } from './state.js';
 import { renderContrib, renderDetail, renderHero, renderLegend, renderMetrics } from './cards.js';
 import { canvasesFor, chartEls, CHARTS, drawModal, renderCharts } from './channelviews.js';
 import { renderRefChip } from './reference.js';
@@ -27,9 +27,9 @@ async function doRefresh(attempt = 0) {
   busy(true, 'computing'); S.pending = true;
   const pairing = refPairing(linkId);
   try {
-    const pa = postJson('/api/link', { run: runA, link: linkId, tick, settings: forLink(S.settings, S.det.A, linkId) }, signal);
+    const pa = postJson('/api/link', { run: runA, link: linkId, tick, settings: S.settings }, signal);
     const pb = ref && pairing.ok
-      ? postJson('/api/link', { run: ref.run, link: linkId, tick, settings: forLink(ref.settings, detB, linkId) }, signal)
+      ? postJson('/api/link', { run: ref.run, link: linkId, tick, settings: ref.settings }, signal)
         .then(x => ({ ok: x }), e => (e.name === 'AbortError' ? Promise.reject(e) : { err: e }))
       : Promise.resolve(null);
     const [a, b] = await Promise.all([pa, pb]);
@@ -38,13 +38,13 @@ async function doRefresh(attempt = 0) {
     S.resp.B = b && b.ok ? prep(b.ok) : null;
     S.refState = !ref ? null : !pairing.ok ? { kind: 'missing', text: pairing.why } : (b && b.err ? { kind: 'error', text: 'Reference failed: ' + b.err.message } : null);
     const T = a.resolved.times_s.length;
-    if (!S.walk && !isTrack() && S.frame >= T) S.frame = 0;
+    if (!isTrack() && S.frame >= T) S.frame = 0;
     const t = curTime(), l = isTrack() ? a.link : currentLink();
     scene.setLink('A', l, a.station, a.resolved, t);
-    scene.setStations('A', S.det.A.stations, l.bs, a.resolved);
+    scene.setStations('A', S.det.A.stations, l.station, a.resolved);
     if (S.resp.B) {
       scene.setLink('B', S.resp.B.link, S.resp.B.station, S.resp.B.resolved, t);
-      scene.setStations('B', detB.stations, S.resp.B.link.bs, S.resp.B.resolved);
+      scene.setStations('B', detB.stations, S.resp.B.link.station, S.resp.B.resolved);
     } else { scene.setLink('B', null); scene.setStations('B', null); }
     scene.setPaths('A', S.resp.A); scene.setPaths('B', S.resp.B);
     if (S.mode === 'export') scene.setStations('A', S.det.A.stations, '*', null);

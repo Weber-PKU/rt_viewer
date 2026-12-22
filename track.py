@@ -1,27 +1,25 @@
-"""Tracked world runs (campus_rt.rt_run/4 and /5, RUN_FORMAT_4.md of the engine) for the RT viewer.
+"""Runs of moving scenes for the RT viewer.
 
-Such a run holds one world window in which every path is solved at a fixed step (`solve_ms`: 1 ms, or a fraction in /5).
-A tick is a time in ms, whole or not; a step counts solutions (step k is the time k * solve_ms). The viewer reads a run in the same page and
-with the same channel code as a static run; this module turns "link L at tick t" into what that code takes:
-    paths/<bs>/<start>.npz     the solutions of one station, one block per file (through the project's rtlib.trackrun,
-                               decoded once per link and block, then kept compactly in a byte-bounded cache): the paths
-                               of the first and, where a scene transmits, third pass at the tick
-    chains/<bs>_pass<n>.npz    what each path is (types, stable object ids)
-    preview/<bs>/<tick>.npz    the strongest paths of every pass with their interaction points, every preview_ms: the
-                               points of the per-ms paths that the preview holds, and the diffuse pass (second pass)
-    check/series.npz           curves over time of every link, computed once after the run (sim/data/curves.py of the engine)
-    world/agents.json, traj.npz  poses of agents and UEs (cubic Hermite on 10 ms knots, read here by the documented rule)
-    scene/*.ply, scene/agents/*.ply  buildings and agent parts
+Such a run holds one window of time in which every path is solved at a fixed step (`solve_ms`: 1 ms, or another length). A tick
+is a time in ms, whole or not; a step counts solutions (step k is the time k * solve_ms). The page and the channel code are
+those of a still run; this module turns "link L at tick t" into what they take, with the engine's reader (reader.py):
+    paths/<station>/<start>.npz    the solutions of one station, one block per file, decoded once per link and block and then
+                                   kept compactly in a byte-bounded cache: the paths of the first and third pass at the tick
+    chains/<station>_pass<n>.npz   what each path is (types, stable object ids)
+    preview/<station>/<tick>.npz   the strongest paths of every pass with their interaction points, every preview_ms: the
+                                   points of the paths that the preview holds, and the diffuse pass (second pass)
+    check/series.npz               curves over time of every link, computed once after the run (sim/data/curves.py)
+    world/, world.json             who is where (World)
+    scene/*.ply, scene/agents/*.ply  buildings and the parts of bodies
 
-Per-ms paths carry no interaction points, so a path is drawn from the preview nearest in time, and a path the preview
+The paths of a step carry no interaction points, so a path is drawn from the preview nearest in time, and a path the preview
 lacks is counted but not drawn. The diffuse paths come from the preview as well: their count is its own, and they stand
-for the preview tick. The UE orientation is the world's at the tick.
+for the preview tick. The orientation of a user is the world's at the tick.
 
 The module has no HTTP code: server.py routes /api/run, /api/link (with a tick) and /api/track/* to it.
 """
 from __future__ import annotations
 
-import importlib
 import json
 import math
 import threading
@@ -32,16 +30,15 @@ from pathlib import Path
 import numpy as np
 
 import engine
+import reader
 from engine import BadRequest, DataError, NotFound
 
-SNR_STEP_MS = 10                                             # SNR over time: one exact sample every 10 ms
 JOBS_KEPT = 48                                               # series jobs whose curves stay in memory
 JOBS_RUNNING = 12                                            # of them, how many work at the same time (a page asks for up to eight)
-FORMATS = ("campus_rt.rt_run/4", "campus_rt.rt_run/5")
-TRACKED_PASSES = (1, 3)                 # per-ms store: first pass and, where a scene transmits, third pass
+TRACKED_PASSES = (1, 3)                 # stored at every step: the first pass and, where something lets waves through, the third
 CLASSES = ("los", "specular", "diffraction", "transmission")      # classes of the power-over-time plot
 SEQ_LETTER = {1: "R", 2: "S", 4: "T", 8: "D"}      # reflection, diffuse scattering, transmission, diffraction
-STEP_MS = 10                                        # knot spacing of world/traj.npz
+TRACK_STEP_MS = 10                                  # spacing of the points of a user's way on the map
 MOTION_STEP_MS = 100                                # knot spacing of the movement sent to the page
 PREVIEW_FILES = 4                                   # preview files kept in memory
 CURVES = ("delay_ns", "asd_deg", "asa_deg", "zsd_deg", "zsa_deg", "k_db", "doppler_hz", "switched")   # shown as stored
@@ -88,87 +85,60 @@ def omni_power(a: np.ndarray) -> np.ndarray:
     return (np.abs(a[:, :, 0]) ** 2).sum(1)
 
 
-# ----------------------------------------------------------------------------------------------- world poses
-class Poses:
-    """Agents and UEs at any time from agents.json and traj.npz of a world (a run keeps them in world/): cubic Hermite in position and unwrapped yaw on
-    10 ms knots (sim/world/gen/README.md of the engine, Read poses). The UE sits at the carrier's position plus the mount
-    offset rotated by the yaw; its orientation is a fixed draw per UE ("random") or the carrier's yaw ("heading")."""
+# ----------------------------------------------------------------------------------------------- the world
+class World:
+    """Who is where at any time: the bodies of a generated world and the users they carry, or users alone, who stand or walk
+    along straight lines. users(t_ms) is the engine's (sim/data/users.py: Users, those present); bodies its Trajectories, None
+    without bodies."""
 
-    def __init__(self, folder: Path, policy: str = "random"):
-        meta = json.loads((folder / "agents.json").read_text(encoding="utf-8"))
-        self.agents, self.ues = meta["agents"], meta["ues"]
-        with np.load(folder / "traj.npz", allow_pickle=False) as z:
-            self.z = {k: z[k] for k in z.files}
-        self.time_ms = self.z["time_ms"]
-        self.duration_ms = int(self.time_ms[-1])
-        self.carrier = np.array([u["agent_id"] for u in self.ues], int)
-        self.mount = np.array([self.agents[k]["ue_mount_m"] for k in self.carrier], float).reshape(-1, 3)
-        self.fixed = np.array([np.random.default_rng(1000 + int(u["ue_seed"])).uniform(-np.pi / 2, np.pi / 2, 3)
-                               for u in self.ues], float).reshape(-1, 3)
-        if policy not in ("random", "fixed", "heading"):
-            raise DataError(f"world: UE orientation policy {policy!r} is not one of random, fixed, heading")
-        self.policy = policy
-        self.ue_row = {int(u["id"]): k for k, u in enumerate(self.ues)}
+    def __init__(self, users, bodies=None):
+        self.users, self.bodies = users, bodies
+        self.agents = bodies.agents if bodies else []
 
-    @staticmethod
-    def _hermite(p, v, i, u):
-        dt = STEP_MS / 1000
-        delta = p[i + 1] - p[i]
-        c = dt * v[i]
-        b = 3 * delta - 2 * c - dt * v[i + 1]
-        a = c + dt * v[i + 1] - 2 * delta
-        return p[i] + u * (c + u * (b + u * a)), (c + u * (2 * b + 3 * u * a)) / dt
+    @classmethod
+    def generated(cls, folder: Path) -> "World":
+        """A world of the site, before any run: the folder with agents.json and traj.npz."""
+        bodies = reader.load().module("users").Trajectories(folder)
+        return cls(bodies.users, bodies)
 
-    def pose(self, t_ms):
-        """position [..., A, 3], yaw [..., A], velocity, yaw rate, present [..., A] at t_ms (scalar or array)."""
-        t = np.asarray(t_ms)
-        if t.dtype.kind not in "iuf" or not np.all((t >= 0) & (t <= self.duration_ms)):
-            raise BadRequest(f"tick must be a time in ms inside the world (0 to {self.duration_ms})")
-        z = self.z
-        tick, rem = np.divmod(t, STEP_MS)
-        tick = tick.astype(np.int64)
-        i = np.minimum(tick, len(self.time_ms) - 2)
-        u = ((t - i * STEP_MS) / STEP_MS)[..., None]
-        p, v = self._hermite(z["position"], z["velocity"], i, u[..., None])
-        y, w = self._hermite(z["yaw"], z["yaw_rate"], i, u)
-        present = z["present"][tick] & ((rem == 0)[..., None] | z["present"][i + 1])
-        return p, y, v, w, present
+    @classmethod
+    def of_run(cls, run) -> "World":
+        """The world of a moving run (the reader's MovingRun), with the users that have links."""
+        folder = run.folder / "world"
+        policy = (run.info.get("world") or {}).get("ue_orientation", "random")
+        return cls(run.users, reader.load().module("users").Trajectories(folder, policy) if (folder / "traj.npz").exists() else None)
 
-    def ue(self, t_ms):
-        """UE position [..., U, 3], orientation (yaw, pitch, roll) [..., U, 3], velocity [..., U, 3], present [..., U]."""
-        p, y, v, w, present = self.pose(t_ms)
-        k = self.carrier
-        yy = y[..., k]
-        x0, y0, z0 = self.mount.T
-        x = x0 * np.cos(yy) - y0 * np.sin(yy)
-        dy = x0 * np.sin(yy) + y0 * np.cos(yy)
-        pos = p[..., k, :] + np.stack([x, dy, np.zeros_like(x) + z0], -1)
-        vel = v[..., k, :] + np.stack([-w[..., k] * dy, w[..., k] * x, np.zeros_like(x)], -1)
-        if self.policy == "heading":
-            zero = np.zeros_like(x)
-            ort = np.stack([yy, zero, zero], -1)
-        else:
-            ort = np.broadcast_to(self.fixed, pos.shape).copy()
-        return pos, ort, vel, present[..., k]
+    def carrier(self, ue: int) -> int | None:
+        """The body that carries a user, None for a user without one."""
+        return int(self.bodies.carrier[ue]) if self.bodies else None
 
     def motion(self, start_ms: int = 0, stop_ms: int | None = None, step_ms: int = MOTION_STEP_MS) -> dict:
-        """The agents' movement for the page, which interpolates it to its own frame rate with the same rule (motion.js):
-        position, yaw and their rates every step_ms from start_ms on, float32 [steps, agents, 8] as x, y, z, yaw and their
-        rates per second, and presence [steps, agents]; the agents (id, class, asset) and the users (id, agent row, mount)."""
-        stop_ms = self.duration_ms if stop_ms is None else min(stop_ms, self.duration_ms)
+        """The movement for the page, which interpolates it to its own frame rate (motion.js): `state`, float32 [steps, rows, 8]
+        with x, y, z, yaw and their rates per second every step_ms from start_ms on, and `present` [steps, rows]. The rows are
+        the bodies (`agents`: id, class, asset), then the users without one. `users` names the row of each and where it is on it."""
+        end = self.bodies.duration_ms if self.bodies else stop_ms
+        stop_ms = end if stop_ms is None else min(stop_ms, end)
         t = np.arange(start_ms, stop_ms + step_ms, step_ms)
-        p, y, v, w, present = self.pose(np.minimum(t, self.duration_ms))
-        state = np.concatenate([p, y[..., None], v, w[..., None]], -1)
-        return {"start_ms": start_ms, "stop_ms": stop_ms, "step_ms": step_ms, "steps": len(t), "state": engine.b64(state),
-                "present": engine.b64(present), "agents": [{"id": a["id"], "class": a["class"], "asset": a["asset_id"]} for a in self.agents],
-                "users": [{"id": u["id"], "agent": int(k), "mount": self.mount[i].tolist()} for i, (u, k) in enumerate(zip(self.ues, self.carrier))]}
+        at = np.minimum(t, end)
+        if self.bodies:
+            p = self.bodies.pose(at)
+            state, present = np.concatenate([p.position, p.yaw[..., None], p.velocity, p.yaw_rate[..., None]], -1), p.present
+            users = [{"id": k, "row": self.carrier(k), "mount": self.bodies.mount[k].tolist()} for k in range(len(self.bodies.ues))]
+        else:
+            seen = [self.users(x) for x in at.tolist()]
+            still = np.zeros((len(seen[0].ids), 1))
+            state = np.stack([np.concatenate([u.position, still, u.velocity, still], -1) for u in seen])
+            present = np.ones(state.shape[:2], bool)
+            users = [{"id": k, "row": i, "mount": [0, 0, 0]} for i, k in enumerate(seen[0].ids)]
+        return {"start_ms": start_ms, "stop_ms": stop_ms, "step_ms": step_ms, "steps": len(t), "state": engine.b64(state), "present": engine.b64(present),
+                "agents": [{"id": a["id"], "class": a["class"], "asset": a["asset_id"]} for a in self.agents], "users": users}
 
 
 # ----------------------------------------------------------------------------------------------- the run
 def _stamp(path: Path):
-    """What identifies the content of a /4 run folder: index files, and the size and time of the block folders."""
+    """What identifies the content of the folder of a moving run: index files, and the size and time of the block folders."""
     out = []
-    for f in ("run.json", "links.json", "stations.json", "objects.json", "world/agents.json", "world/traj.npz"):
+    for f in ("run.json", "links.json", "stations.json", "objects.json", "world.json", "world/agents.json", "world/traj.npz"):
         try:
             st = (path / f).stat()
             out.append((f, st.st_size, st.st_mtime_ns))
@@ -184,104 +154,71 @@ def _stamp(path: Path):
     return tuple(out)
 
 
-class TrackInfo:
-    """The index files of one /4 run folder; blocks, chain tables, previews and poses are read on demand."""
-    kind = "track"
+class TrackInfo(engine.RunIndex):
+    """A run of a moving scene; blocks, chain tables, previews and the world are read on demand."""
+    moving = True
 
     def __init__(self, project, root: Path, path: Path, stamp=None):
-        self.path = path
-        self.project = project
-        self.lib = project.lib
-        self.rel = path.relative_to(root).as_posix()
-        self.id = f"{project.key}:{self.rel}"
-        self.uid = f"{self.id}#{next(engine._GEN)}"
-        self.stamp = stamp if stamp is not None else _stamp(path)
-        rd = lambda f: json.loads((path / f).read_text(encoding="utf-8"))
-        self.info = rd("run.json")
-        if self.info.get("format") not in FORMATS:
-            raise DataError(f"run.json: format {self.info.get('format')!r}, expected {' or '.join(FORMATS)}")
-        fc = self.info.get("frequency_hz")
-        if not isinstance(fc, (int, float)) or not math.isfinite(fc) or fc <= 0:
-            raise DataError(f"run.json: frequency_hz must be a positive number, got {fc!r}")
-        self.frequency_hz = float(fc)
-        tm = self.info.get("time") or {}
+        super().__init__(project, root, path, stamp if stamp is not None else _stamp(path))
+        tm = self.info["time"]
         try:
             self.t0, self.t1 = int(tm["start_ms"]), int(tm["stop_ms"])
             self.block_ms, self.preview_ms = int(tm["block_ms"]), int(tm["preview_ms"])
-            self.us = int(round(1000 * float(tm.get("solve_ms", 1))))          # microseconds between two solutions
         except (KeyError, TypeError, ValueError) as e:
             raise DataError(f"run.json: time needs start_ms, stop_ms, block_ms and preview_ms ({e!r})") from e
+        self.us = self.data.store.solve_us                                         # microseconds between two solutions
         if not (self.t1 >= self.t0 and self.block_ms > 0 and self.preview_ms > 0 and self.us > 0):
             raise DataError(f"run.json: inconsistent time {tm!r}")
-        stations = rd("stations.json")
-        self.stations = {}
-        for s in stations:
-            if not isinstance(s, dict) or not isinstance(s.get("name"), str):
-                raise DataError(f"stations.json: every station needs a name, got {s!r}")
-            if s["name"] in self.stations:
-                raise DataError(f"stations.json: station {s['name']!r} appears twice")
-            engine._vec3(s.get("position"), f"station {s['name']} position")
-            engine._vec3(s.get("orientation"), f"station {s['name']} orientation")
-            self.stations[s["name"]] = s
-        self.links = rd("links.json")
-        self.link = {}
         for l in self.links:
-            if not isinstance(l, dict) or not isinstance(l.get("id"), int) or isinstance(l.get("id"), bool):
-                raise DataError(f"links.json: every link needs an integer id, got {l!r}")
-            if l["id"] in self.link:
-                raise DataError(f"links.json: link id {l['id']} appears twice")
-            if l.get("station") not in self.stations:
-                raise DataError(f"links.json: link {l['id']} names an unknown station {l.get('station')!r}")
             if not isinstance(l.get("ue"), int) or not isinstance(l.get("tau_ref_s"), (int, float)):
                 raise DataError(f"links.json: link {l['id']} needs an integer ue and a tau_ref_s")
-            self.link[l["id"]] = l
-        objs = rd("objects.json") if (path / "objects.json").exists() else {}
-        self.objects = {int(k): v for k, v in objs.items()}
-        self.obj_name = {k: v.get("name", str(k)) for k, v in self.objects.items()}
-        self.materials = sorted({engine.material_key(o["material"]) for o in self.objects.values()})
-        self.mat_index = {m: i for i, m in enumerate(self.materials)}
-        self.obj_mat = np.full(max(self.objects, default=0) + 2, -1, np.int64)
-        for oid, o in self.objects.items():
-            if oid >= 0:
-                self.obj_mat[oid] = self.mat_index[engine.material_key(o["material"])]
-        self.metrics = {}                                # no stored metrics: a tracked run holds paths only
-        self.walks = {}
         self.lock = threading.RLock()                    # TrackRun keeps one block in memory: one reader at a time
         self.preview_lock = threading.RLock()            # preview files: their own lock, so a block decode (e.g. a prefetch) never delays them
-        self._tr = None
-        self._poses = None
+        self._world = self._ways = None
         self._tabs = {}
-        self.notes = []
 
     @property
     def steps(self) -> int:
         """Solutions in the window."""
         return (self.t1 - self.t0) * 1000 // self.us + 1
 
+    @property
+    def snr_every(self) -> int:
+        """Solutions between two samples of the SNR over time: about GAIN_MS, in whole solving steps, as in the stored gain."""
+        return max(1, round(self.lib.module("curves").GAIN_MS * 1000 / self.us))
+
     def step(self, tick) -> int:
         """Index of the solution at a time of check_tick(), counted from the start of the window."""
         return int(round((tick - self.t0) * 1000 / self.us))
 
     # ---------------------------------------------------------------- readers
-    def trackrun(self):
-        if self._tr is not None:                         # cached: no lock (a prefetch may hold it for a block decode)
-            return self._tr
+    def world(self) -> World:
         with self.lock:
-            if self._tr is None:
-                try:
-                    mod = importlib.import_module(f"{self.lib.name}.trackrun")
-                except Exception as e:  # noqa: BLE001
-                    raise DataError(f"the project's rtlib cannot read tracked runs (rtlib.trackrun: {e!r})") from e
-                self._tr = mod.TrackRun(self.path)
-            return self._tr
+            if self._world is None:
+                self._world = World.of_run(self.data)
+            return self._world
 
-    def poses(self) -> Poses:
-        if self._poses is not None:
-            return self._poses
+    def place(self, link: dict, tick) -> dict:
+        """Where the user of a link is at a tick: position, orientation, velocity, distance to the station, and whether it is in the
+        scene at all. One that is not stands where it was seen nearest in time, and does not move."""
+        users, st = self.world().users(tick), np.asarray(self.stations[link["station"]]["position"][:2], float)
+        k = users.row(link["ue"])
+        if k is not None:
+            p, o, v = users.position[k], users.orientation[k], users.velocity[k]
+        else:
+            t, way = self.seen(link["ue"])
+            p, o, v = way[np.argmin(np.abs(t - tick))] if len(t) else np.zeros(3), np.zeros(3), np.zeros(3)
+        return {"position": p, "ue_orientation": o, "velocity": v, "d2d_m": float(np.hypot(*(p[:2] - st))), "present": k is not None}
+
+    def seen(self, ue: int) -> tuple[np.ndarray, np.ndarray]:
+        """Where a user is during the window: ([n] times in ms, [n, 3] positions), every TRACK_STEP_MS while it is in the scene."""
+        times = np.unique(np.r_[np.arange(self.t0, self.t1 + 1, TRACK_STEP_MS), self.t1]).tolist()
         with self.lock:
-            if self._poses is None:
-                self._poses = Poses(self.path / "world", (self.info.get("world") or {}).get("ue_orientation", "random"))
-            return self._poses
+            if self._ways is None:
+                users = [(x, self.world().users(x)) for x in times]
+                self._ways = {k: ([x for x, u in users if k in u.ids], [u.position[u.row(k)] for x, u in users if k in u.ids]) for k in {l["ue"] for l in self.links}}
+        t, p = self._ways[ue]
+        return np.array(t), np.array(p).reshape(-1, 3)
 
     def has_pass(self, bs: str, n: int) -> bool:
         return (self.path / "chains" / f"{bs}_pass{n}.npz").exists()
@@ -294,13 +231,13 @@ class TrackInfo:
             return t
         with self.lock:
             if key not in self._tabs:
-                c = self.trackrun().chains(bs, n)
+                c = self.data.store.chains(bs, n)
                 self._tabs[key] = {"types": c["types"], "objects": c["objects"], "cls": classify(c["types"]),
                                    "depth": (c["types"] != 0).sum(1).astype(np.int16)}
             return self._tabs[key]
 
     def block_start(self, tick) -> int:
-        return self.t0 + int((tick - self.t0) // self.block_ms) * self.block_ms
+        return self.data.store.block_start(tick)
 
     def preview_tick(self, tick: int) -> int:
         """The preview tick nearest to `tick` (the rule of TrackRun.preview)."""
@@ -327,63 +264,35 @@ class TrackInfo:
             raise NotFound(f"{self.id} has no link {link!r}") from None
         return l
 
-    def summary(self):
-        i = self.info
-        return {"id": self.id, "project": self.project.key, "path": self.rel, "format": i.get("format"),
-                "name": i.get("name", self.path.name), "note": i.get("note", ""), "site": i.get("site"),
-                "group": self.path.parent.name, "links": len(self.links), "stations": list(self.stations),
-                "created": i.get("created"), "sionna_rt": i.get("sionna_rt"), "scene": i.get("scene"), "walk": False,
-                "frequency_hz": self.frequency_hz, "track": True,
-                "time": {"start_ms": self.t0, "stop_ms": self.t1, "step_ms": self.us / 1000, "block_ms": self.block_ms,
-                         "preview_ms": self.preview_ms}}
-
-    def system(self):
-        sy = self.info.get("system") or {}
-        AS = self.lib.ArraySpec
-        return {"panel": sy.get("panel", AS(4, 8, 0.5, 0.5, "tr38901", "V").to_dict()),
-                "ue": sy.get("ue", AS().to_dict()), "num_prb": sy.get("num_prb", 106),
-                "scs_hz": sy.get("scs_hz", 15e3), "rbg_size": sy.get("rbg_size", 8)}
+    def summary(self) -> dict:
+        return {**super().summary(), "time": {"start_ms": self.t0, "stop_ms": self.t1, "step_ms": self.us / 1000, "block_ms": self.block_ms,
+                                              "preview_ms": self.preview_ms}}
 
     def details(self) -> dict:
         """What /api/run returns for a tracked run: the fields the page reads of a static run, plus `track`."""
-        p = self.poses()
-        t = self.t0
-        pos, ort, _, present = p.ue(t)
-        links = []
-        for l in self.links:
-            k = p.ue_row[l["ue"]]
-            st = self.stations[l["station"]]
-            up = pos[k]
-            links.append({**l, "bs": l["station"], "position": np.round(up, 3).tolist(),
-                          "ue_orientation": np.round(ort[k], 4).tolist(),
-                          "d2d_m": float(np.hypot(*(up[:2] - np.asarray(st["position"][:2], float)))),
-                          "los": None, "road": None, "stored": {}})
+        links = [{**l, **{k: np.round(v, 4).tolist() if k in ("position", "ue_orientation") else v for k, v in self.place(l, self.t0).items()},
+                  "los": None, "road": None, "stored": {}} for l in self.links]
         parts = {}
-        for oid, o in self.objects.items():
+        for o in self.objects.values():
             if o.get("agent") is not None:
                 parts.setdefault(int(o["agent"]), []).append(o.get("part"))
-        agents = [{"id": a["id"], "class": a["class"], "asset": a["asset_id"], "carries_ue": a["carries_ue"],
-                   "parts": sorted(set(parts.get(a["id"], [])))} for a in p.agents]
-        ticks = np.unique(np.r_[np.arange(self.t0, self.t1 + 1, STEP_MS), self.t1])
-        tpos, _, _, tpres = p.ue(np.minimum(ticks, p.duration_ms))
-        tracks = {str(u["id"]): np.round(tpos[tpres[:, k], k], 2).tolist() for k, u in enumerate(p.ues)}
+        agents = [{"id": a["id"], "class": a["class"], "asset": a["asset_id"], "parts": sorted(set(parts.get(a["id"], [])))} for a in self.world().agents]
+        ways = {k: self.seen(k) for k in sorted({l["ue"] for l in self.links})}
         mats = {}
         for oid, o in sorted(self.objects.items()):
             key = engine.material_key(o["material"])
             mats.setdefault(key, {"key": key, "bound_as": o["material"], "objects": []})["objects"].append(
                 {"id": oid, "name": o["name"]})
         scene = sorted(f.name for f in (self.path / "scene").glob("*.ply")) if (self.path / "scene").exists() else []
-        info = {k: v for k, v in self.info.items() if k != "blocks"}
-        return {"summary": self.summary(), "info": info, "meta": {}, "stations": list(self.stations.values()),
+        return {"summary": self.summary(), "info": {k: v for k, v in self.info.items() if k != "blocks"}, "meta": {}, "stations": list(self.stations.values()),
                 "links": links, "materials": list(mats.values()), "scene_files": scene, "passes": {}, "siblings": [],
-                "walks": [], "system": self.system(), "defaults": engine.DEFAULTS, "walk_H": None,
-                "project": self.project.summary(), "library": self.lib.describe() if self.lib else None,
-                "notes": self.notes + ([] if self.info.get("complete", True) else
-                                       ["This run is not marked complete: ticks beyond the last written block have no paths."]),
-                "track": {"ue_track_start": {str(u["id"]): int(ticks[np.argmax(tpres[:, k])]) for k, u in enumerate(p.ues)},
-                          "time": self.summary()["time"], "agents": agents, "ues": [{"id": u["id"], "agent": u["agent_id"]} for u in p.ues],
-                          "ue_tracks": tracks, "passes": [n for n in TRACKED_PASSES if any(self.has_pass(bs, n) for bs in self.stations)],
-                          "orientation_policy": p.policy, "complete": bool(self.info.get("complete", True))}}
+                "system": self.system(), "defaults": engine.DEFAULTS, "project": self.project.summary(),
+                "notes": self.notes + ([] if self.data.complete else ["This run is not marked complete: ticks beyond the last written block have no paths."]),
+                "track": {"time": self.summary()["time"], "agents": agents, "ues": [{"id": k, "agent": self.world().carrier(k)} for k in ways],
+                          "ue_tracks": {str(k): np.round(p, 2).tolist() for k, (_, p) in ways.items()},
+                          "ue_track_start": {str(k): int(x[0]) if len(x) else self.t0 for k, (x, _) in ways.items()},
+                          "passes": [n for n in TRACKED_PASSES if any(self.has_pass(bs, n) for bs in self.stations)],
+                          "orientation_policy": (self.info.get("world") or {}).get("ue_orientation", "random"), "complete": self.data.complete}}
 
 
 # ----------------------------------------------------------------------------------------------- decoded blocks
@@ -478,9 +387,8 @@ class Service:
         threading.Thread(target=work, daemon=True, name=f"prefetch-{link}-{n}-{start}").start()
 
     def _decode(self, info: TrackInfo, link: int, n: int, start: int) -> LinkBlock:
-        tr = info.trackrun()
         try:
-            st = tr.link_store(link, n, start)
+            st = info.data.store.link_store(link, n, start)
         except FileNotFoundError as e:
             raise DataError(f"{info.id}: block file for station {info.link[link]['station']} at {start} ms is missing "
                             f"({e.filename}); the run may be incomplete") from e
@@ -534,7 +442,7 @@ class Service:
                         pv = {k: z[k] for k in z.files}
                     except FileNotFoundError as e:
                         raise DataError(f"{info.id}: preview file {f.name} of station {bs} is missing") from e
-                    if str(pv.get("format")) != "campus_rt.rt_run/4:preview/1":              # (the same in /5)
+                    if str(pv.get("format")) != info.lib.module("formats").PREVIEW:
                         raise DataError(f"{f}: preview format {pv.get('format')!r} is not read by this viewer")
                     self.previews.put(key, pv)
         return pv
@@ -549,41 +457,28 @@ class Service:
     def link_at(self, info: TrackInfo, link_id, tick: int) -> dict:
         """The link as engine.compute_link takes it: the station, and the UE's position, orientation and velocity at the tick."""
         l = info.check_link(link_id)
-        p = info.poses()
-        k = p.ue_row[l["ue"]]
-        pos, ort, vel, present = p.ue(tick)
-        st = info.stations[l["station"]]
-        v = vel[k]
-        return {**l, "bs": l["station"], "position": pos[k].tolist(), "ue_orientation": ort[k].tolist(),
-                "velocity": v.tolist(), "speed_mps": float(np.hypot(v[0], v[1])),
-                "heading_deg": float(np.degrees(np.arctan2(v[1], v[0]))) if np.hypot(v[0], v[1]) > 1e-9 else 0.0,
-                "d2d_m": float(np.hypot(*(pos[k][:2] - np.asarray(st["position"][:2], float)))),
-                "present": bool(present[k]), "los": None, "road": None, "stored": {}}
+        at = info.place(l, tick)
+        v = at["velocity"]
+        speed = float(np.hypot(v[0], v[1]))
+        return {**l, **{k: x.tolist() if isinstance(x, np.ndarray) else x for k, x in at.items()}, "speed_mps": speed,
+                "heading_deg": float(np.degrees(np.arctan2(v[1], v[0]))) if speed > 1e-9 else 0.0, "los": None, "road": None, "stored": {}}
 
     def link_paths(self, info: TrackInfo, link: dict, tick: int) -> engine.LinkPaths:
-        """LinkPaths of a link at a tick: the per-ms paths of the first (and third) pass with the points of those the
-        preview holds, and the diffuse paths of the preview. Row j of a pass is chain `chain[j]`."""
-        lid, bs = link["id"], link["bs"]
-        st = info.stations[bs]
-        AS = info.lib.ArraySpec
-        ports = st.get("traced_ports") or {}
-        tx = lambda n: AS.from_dict(ports.get(f"pass{n}") or ports["pass1"])
-        rx = AS(1, 1, 0.5, 0.5, "iso", "VH")                 # the UE side is traced upright, V and H
-        ort = np.asarray(st["orientation"], float)
-        # traced orientation of each pass (RUN_FORMAT_4.md): passes 1 and 3 upright at the station (orientation 0),
-        # the diffuse pass at the station's real orientation; stations.json may state it (traced_orientation)
-        tro = st.get("traced_orientation") or {}
-        ort_of = lambda n: np.asarray(tro.get(f"pass{n}", ort if n == 2 else [0.0, 0.0, 0.0]), float)
+        """LinkPaths of a link at a tick: the stored paths of the first (and third) pass with the points of those the
+        preview holds, and the diffuse paths of the preview. Row j of a pass is chain `chain[j]`. A user who is not in the
+        scene has no paths."""
+        lid, bs = link["id"], link["station"]
+        ports = {n: info.data.ports(bs, n) for n in info.data.passes}                     # what each pass was traced with
         ptick = info.preview_tick(tick)
         pv = self.preview_file(info, bs, ptick)
         parts = []
         for n in TRACKED_PASSES:
-            r = self.tick_rows(info, lid, n, tick)
+            r = self.tick_rows(info, lid, n, tick) if link["present"] else None
             if r is None:
                 if n == 1:
                     parts.append(engine.PassPaths(1, np.zeros((0, 2, 2), np.complex64), np.zeros(0), np.zeros((0, 3)),
                                                   np.zeros((0, 3)), np.zeros(0), np.zeros((0, 1), np.uint8),
-                                                  np.zeros((0, 1), np.int32), tx(1), ort_of(1), rx, False, {},
+                                                  np.zeros((0, 1), np.int32), ports[1].station, ports[1].orientation, ports[1].user, False, {},
                                                   np.zeros(0, np.int64)))
                 continue
             verts = {}
@@ -598,22 +493,22 @@ class Service:
                     verts = {int(j): pts[m] for m, j in enumerate(hit)}
             parts.append(engine.PassPaths(
                 n, r["a"], r["tau"].astype(np.float64), r["k_t"].astype(np.float64), r["k_r"].astype(np.float64),
-                r["fd"].astype(np.float64), r["types"], r["objects"].astype(np.int32), tx(n), ort_of(n), rx, False, verts,
+                r["fd"].astype(np.float64), r["types"], r["objects"].astype(np.int32), ports[n].station, ports[n].orientation, ports[n].user, False, verts,
                 r["chain"]))
-        if "p2_link" in pv and "pass2" in ports:             # the diffuse pass: the preview's strongest paths
+        if link["present"] and "p2_link" in pv:              # the diffuse pass: the preview's strongest paths, if the user has not left since
             rows = np.flatnonzero(pv["p2_link"] == lid)
             if len(rows):
                 parts.append(engine.PassPaths(
                     2, pv["p2_a"][rows], pv["p2_tau"][rows].astype(np.float64), pv["p2_k_t"][rows].astype(np.float64),
                     pv["p2_k_r"][rows].astype(np.float64), np.full(len(rows), np.nan), pv["p2_types"][rows],
-                    pv["p2_objects"][rows].astype(np.int32), tx(2), ort_of(2), rx, True, self._points(pv, 2, rows),
+                    pv["p2_objects"][rows].astype(np.int32), ports[2].station, ports[2].orientation, ports[2].user, True, self._points(pv, 2, rows),
                     pv["p2_chain"][rows]))
         return engine.assemble(info, link, parts, tick)
 
     def link_track(self, info: TrackInfo, link: dict, tick: int, lp: engine.LinkPaths) -> dict:
         """What a tracked response adds: the world at the tick and where the geometry and the diffuse paths come from."""
         ptick = info.preview_tick(tick)
-        pv = self.preview_file(info, link["bs"], ptick)
+        pv = self.preview_file(info, link["station"], ptick)
         ks = {}
         try:
             ks = json.loads(str(pv["kept_power_share"]))
@@ -631,15 +526,16 @@ class Service:
 
     # ---------------------------------------------------------------- the world
     def world(self, info: TrackInfo, tick: int) -> dict:
-        p = info.poses()
-        pos, yaw, _, _, present = p.pose(tick)
-        up, uo, _, upres = p.ue(tick)
-        ag = np.flatnonzero(present)
-        ue = np.flatnonzero(upres)
-        return {"tick": tick, "agents": {"id": [p.agents[k]["id"] for k in ag], "x": np.round(pos[ag, 0], 3).tolist(),
-                                          "y": np.round(pos[ag, 1], 3).tolist(), "yaw": np.round(yaw[ag], 4).tolist()},
-                "ues": {"id": [p.ues[k]["id"] for k in ue], "pos": np.round(up[ue], 3).tolist(),
-                        "ort": np.round(uo[ue], 4).tolist()}}
+        """The bodies and the users that are in the scene at a tick."""
+        w, u = info.world(), info.world().users(tick)
+        out = {"tick": tick, "agents": {"id": [], "x": [], "y": [], "yaw": []},
+               "ues": {"id": u.ids, "pos": np.round(u.position, 3).tolist(), "ort": np.round(u.orientation, 4).tolist()}}
+        if w.bodies:
+            p = w.bodies.pose(tick)
+            here = np.flatnonzero(p.present)
+            out["agents"] = {"id": [w.agents[k]["id"] for k in here], "x": np.round(p.position[here, 0], 3).tolist(),
+                             "y": np.round(p.position[here, 1], 3).tolist(), "yaw": np.round(p.yaw[here], 4).tolist()}
+        return out
 
     def world_at(self, run_id: str, tick) -> dict:
         info = self.run(run_id)
@@ -696,7 +592,7 @@ class Service:
         kind curves: delay and angular spreads, K factor, Doppler and switched power, as stored with the run.
         kind paths: the power of single paths per solution; keys [[pass, chain], ...] or, without keys, the five paths
         with the most energy over the window.
-        kind snr: the SNR of the Metrics card (engine.compute_link with `settings`), every SNR_STEP_MS; for the run's own
+        kind snr: the SNR of the Metrics card (engine.compute_link with `settings`), every TrackInfo.snr_every solutions; for the run's own
         antennas from the stored gain. What the run stores (check/series.npz) is ready at once; the rest is read from its blocks."""
         info = self.run(run_id)
         l = info.check_link(link)
@@ -737,8 +633,9 @@ class SeriesJob:
     def __init__(self, svc: Service, info: TrackInfo, link: int, kind: str, keys, settings=None):
         self.svc, self.info, self.link, self.kind, self.keys = svc, info, link, kind, keys
         self.settings = settings
-        self.step = max(SNR_STEP_MS, info.us / 1000) if kind == "snr" else info.us / 1000      # ms between samples
-        self.T = int((info.t1 - info.t0) / self.step + 1e-9) + 1       # samples
+        every = info.snr_every if kind == "snr" else 1
+        self.step = every * info.us / 1000                             # ms between samples
+        self.T = (info.steps - 1) // every + 1                         # samples
         self.cancel = False
         self.error = None
         self.retry = False
@@ -848,10 +745,10 @@ class SeriesJob:
         engine with the page, so it fills a sample at a time and yields between samples."""
         info = self.info
         kept = self.svc.stored_gain(info, info.link[self.link], self.settings)
-        if kept is not None and kept[1] == self.step and len(kept[0]) == self.T:
+        if kept is not None and abs(kept[1] - self.step) < 1e-6 and len(kept[0]) == self.T:
             s, sy = engine.merge(engine.DEFAULTS, self.settings or {}), info.system()
             n = s["noise"]
-            self.arrays["snr"][:] = info.lib.metrics.snr_db(kept[0].astype(float) - 10 * math.log10(32), n["p_tot_dbm"], n["noise_dbm_hz"],
+            self.arrays["snr"][:] = info.lib.module("metrics").snr_db(kept[0].astype(float) - 10 * math.log10(32), n["p_tot_dbm"], n["noise_dbm_hz"],
                                                             n["nf_db"], n["iot_db"], sy["num_prb"] * 12 * sy["scs_hz"])
             self.done = self.T
             return

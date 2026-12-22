@@ -1,24 +1,21 @@
 """Data and channel engine of the RT viewer.
 
-Reads run folders of the format campus_rt.rt_run/1 (RUN_FORMAT.md of the engine; /2 and the tracked worlds of /4, see track.py,
-read the same way) of the open projects (projects.py,
-PROJECT_FORMAT.md) through the project's rtlib (RawPaths.load) and computes,
-for one link and one set of viewer settings, everything the page shows: the paths split by class, depth and
-material, the power shares, the drawn rays, the channel of the real panel over frames and frequencies, and the
-metrics.
+Reads the run folders of the open projects (projects.py) with the engine's reader (reader.py) and computes, for one link and
+one set of viewer settings, everything the page shows: the paths split by class, depth and material, the power shares, the
+drawn rays, the channel of the real panel over frames and frequencies, and the metrics. A run of a still scene is read here,
+one of a moving scene in track.py; from the paths of a link on, both take the same way.
 
-The physics is rtlib's. Per path, the coefficient of the real antennas is rtlib.synth.port_weights applied to the
-traced port matrix, and the array enters through rtlib.synth.element_positions with Sionna's synthetic-array phase,
-exactly the per-path terms of rtlib.synth.synthesize. The sum over paths is done here in chunks over paths and
-time instants, because synthesize would hold a [paths x times x frequencies] array, which for 1e5 diffuse paths and
-100 frames is several GB. tests/test_engine.py checks this sum against rtlib.synth.synthesize and the stored H.npy.
+The physics is the engine's. Per path, the coefficient of the real antennas is synth.port_weights applied to the traced port
+matrix, and the array enters through synth.element_positions with Sionna's synthetic-array phase, exactly the per-path terms
+of synth.synthesize. The sum over paths is done here in chunks over paths and time instants, because synthesize would hold a
+[paths x times x frequencies] array, which for 1e5 diffuse paths and 100 frames is several GB. tests/test_engine.py checks
+this sum against synth.synthesize and the stored H.npy.
 
 Path classes (mutually exclusive, so their power shares add up to one):
     diffuse      at least one diffuse interaction
     diffraction  at least one diffraction and no diffuse interaction
-    specular     only specular reflections and refractions (refraction occurs only in the transmission pass of
-                 campus_rt.rt_run/2 runs, raw/<bs>_pass3; its paths fall in this class or, with a diffraction,
-                 in the next)
+    specular     only specular reflections and refractions (refraction occurs only in the third pass; its paths fall in this
+                 class or, with a diffraction, in the one above)
     los          no interaction
 
 Selections. `filters` (mechanism, interaction count, material) give the selected paths. With
@@ -42,10 +39,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import projects as P  # noqa: E402
+import reader  # noqa: E402
+from reader import DataError  # noqa: E402
 
 C0 = 299792458.0
-NONE, SPECULAR, DIFFUSE, REFRACTION, DIFFRACTION = 0, 1, 2, 4, 8     # Sionna RT InteractionType (rtlib.rawpaths)
-SUPPORTED_PACKS = {1}            # pack formats of rtlib.pathpack this viewer has been checked with
+NONE, SPECULAR, DIFFUSE, REFRACTION, DIFFRACTION = 0, 1, 2, 4, 8     # Sionna RT InteractionType
+SUPPORTED_PACKS = {1}            # formats of packed raw paths (pathpack.py of the engine) this viewer has been checked with
 POSITION_TOL_M = 1e-3            # a raw row and its link must be at the same position (row-order check)
 
 
@@ -70,22 +69,7 @@ class NotFound(LookupError):
     """An unknown project, run or link (HTTP 404)."""
 
 
-class DataError(RuntimeError):
-    """The run's files are inconsistent or unsupported (HTTP 422)."""
-
-
 # ----------------------------------------------------------------------------------------------- small helpers
-def prb_centres(num_prb: int, scs_hz: float) -> np.ndarray:
-    """Baseband centre frequency of every PRB [Hz] (the convention of tools/stage3_run.py)."""
-    return np.array([(-num_prb * 12 / 2 + 12 * p + 5.5) * scs_hz for p in range(num_prb)])
-
-
-def rbg_centres(num_prb: int, scs_hz: float, rbg_size: int) -> np.ndarray:
-    prb = prb_centres(num_prb, scs_hz)
-    n = math.ceil(num_prb / rbg_size)
-    return np.array([np.mean(prb[g * rbg_size:min((g + 1) * rbg_size, num_prb)]) for g in range(n)])
-
-
 def b64(a: np.ndarray, dtype=np.float32) -> dict:
     """Array as {dtype, shape, b64} (complex arrays as interleaved real/imaginary float32)."""
     a = np.asarray(a)
@@ -237,117 +221,87 @@ def _vec3(x, what):
     return a
 
 
-class Run:
-    """The index files of one run folder; the raw paths are loaded per station on demand (Store.station)."""
+class RunIndex:
+    """What the viewer keeps of a run folder, still or moving: its records, opened with the engine's reader and checked. Paths are
+    read on demand."""
+    moving: bool
 
-    def __init__(self, project: "P.Project", root: Path, path: Path, stamp=None):
-        self.path = path
-        self.project = project
-        self.lib = project.lib
+    def __init__(self, project: "P.Project", root: Path, path: Path, stamp):
+        self.path, self.project, self.stamp = path, project, stamp
+        self.lib = reader.load()
         self.rel = path.relative_to(root).as_posix()
         self.id = f"{project.key}:{self.rel}"
         self.uid = f"{self.id}#{next(_GEN)}"
-        self.stamp = stamp if stamp is not None else _stamp(path)
-        rd = lambda f: json.loads((path / f).read_text(encoding="utf-8"))
-        self.info = rd("run.json")
+        self.data = self.lib.open(path)
+        self.info, self.stations, self.links, self.objects = self.data.info, self.data.stations, self.data.links, self.data.objects
+        if self.data.complete and (gone := self.data.missing()):
+            raise DataError(f"the run is damaged: {gone[0]} is missing" + (f", and {len(gone) - 1} more files" if gone[1:] else ""))
         fc = self.info.get("frequency_hz")
         if not isinstance(fc, (int, float)) or not math.isfinite(fc) or fc <= 0:
             raise DataError(f"run.json: frequency_hz must be a positive number, got {fc!r}")
         self.frequency_hz = float(fc)
-        stations = rd("stations.json")
-        self.stations = {}
-        for s in stations:
-            if not isinstance(s, dict) or not isinstance(s.get("name"), str):
-                raise DataError(f"stations.json: every station needs a name, got {s!r}")
-            if s["name"] in self.stations:
-                raise DataError(f"stations.json: station {s['name']!r} appears twice")
-            _vec3(s.get("position"), f"station {s['name']} position")
-            _vec3(s.get("orientation"), f"station {s['name']} orientation")
-            self.stations[s["name"]] = s
-        self.links = rd("links.json")
-        self.link = {}
+        for name, s in self.stations.items():
+            _vec3(s.get("position"), f"station {name} position")
+            _vec3(s.get("orientation"), f"station {name} orientation")
+        self.link = {l["id"]: l for l in self.links}
+        if len(self.link) < len(self.links):
+            raise DataError("links.json: a link id appears twice")
         for l in self.links:
-            if not isinstance(l, dict) or not isinstance(l.get("id"), int) or isinstance(l.get("id"), bool):
-                raise DataError(f"links.json: every link needs an integer id, got {l!r}")
-            if l["id"] in self.link:
-                raise DataError(f"links.json: link id {l['id']} appears twice")
-            if l.get("bs") not in self.stations:
-                raise DataError(f"links.json: link {l['id']} names an unknown station {l.get('bs')!r}")
-            _vec3(l.get("position"), f"link {l['id']} position")
-            self.link[l["id"]] = l
-        objs = rd("objects.json") if (path / "objects.json").exists() else {}
-        self.objects = {int(k): v for k, v in objs.items()}
-        self.metrics = {}
-        if (path / "metrics.json").exists():
-            self.metrics = {m["id"]: m for m in rd("metrics.json")}
-        self.meta = rd("meta.json") if (path / "meta.json").exists() else {}
-        # rows of raw/<bs>_pass<k> follow the order of that station's links in links.json (checked on loading)
-        self.rows, self.station_links = {}, {}
-        for name in self.stations:
-            ls = [l for l in self.links if l["bs"] == name]
-            self.station_links[name] = [l["id"] for l in ls]
-            for i, l in enumerate(ls):
-                self.rows[l["id"]] = i
+            if l.get("station") not in self.stations:
+                raise DataError(f"links.json: link {l['id']} names an unknown station {l.get('station')!r}")
+        self.obj_name = {k: v.get("name", str(k)) for k, v in self.objects.items()}
         self.materials = sorted({material_key(o["material"]) for o in self.objects.values()})
-        self.mat_index = {m: i for i, m in enumerate(self.materials)}
-        self.obj_mat = np.full(max(self.objects, default=0) + 2, -1, np.int64)
+        index = {m: i for i, m in enumerate(self.materials)}
+        self.obj_mat = np.full(max(self.objects, default=0) + 2, -1, np.int64)           # object id -> row of materials
         for oid, o in self.objects.items():
-            if oid >= 0:
-                self.obj_mat[oid] = self.mat_index[material_key(o["material"])]
-        self.walks = {}
-        for l in self.links:
-            if "traj" in l and "step" in l:
-                self.walks.setdefault((l["bs"], l["traj"]), []).append(l["id"])
-        for k in self.walks:
-            self.walks[k].sort(key=lambda i: self.link[i]["step"])
-        self.h_index = {lid: i for i, lid in enumerate(sorted(self.link))}    # H.npy rows: increasing link id
-        self._H = None
-        self._H_lock = threading.Lock()
+            self.obj_mat[oid] = index[material_key(o["material"])]
         self.notes = []
 
-    @property
-    def H(self):
-        """Stored panel channel [n, G, M] at t = 0, rows in increasing link id (None if absent or of another shape)."""
-        with self._H_lock:
-            if self._H is None and (self.path / "H.npy").exists():
-                H = np.load(self.path / "H.npy")
-                if H.ndim != 3 or H.shape[0] != len(self.links):
-                    self.notes.append(f"H.npy has shape {H.shape}, expected [{len(self.links)}, RBGs, ports]; ignored")
-                    H = False
-                self._H = H
-            return None if self._H is False else self._H
+    def system(self) -> dict:
+        """The antennas and the frequency grid that the run was made for."""
+        return self.info["system"]
 
-    def H_row(self, link_id):
-        H = self.H
-        return None if H is None else H[self.h_index[link_id]]
-
-    def passes(self, bs):
-        return [k for k in (1, 2, 3) if (self.path / "raw" / f"{bs}_pass{k}.npz").exists()]
-
-    def system(self):
-        s = self.info.get("system") or {}
-        AS = self.lib.ArraySpec
-        return {"panel": s.get("panel", AS(4, 8, 0.5, 0.5, "tr38901", "V").to_dict()),
-                "ue": s.get("ue", AS().to_dict()), "num_prb": s.get("num_prb", 106),
-                "scs_hz": s.get("scs_hz", 15e3), "rbg_size": s.get("rbg_size", 8)}
-
-    def summary(self):
+    def summary(self) -> dict:
         i = self.info
-        return {"id": self.id, "project": self.project.key, "path": self.rel, "format": i.get("format"),
-                "name": i.get("name", self.path.name), "note": i.get("note", ""),
-                "site": i.get("site"), "group": self.path.parent.name, "links": len(self.links),
-                "stations": list(self.stations), "created": i.get("created"), "sionna_rt": i.get("sionna_rt"),
-                "scene": i.get("scene"), "walk": bool(self.walks), "frequency_hz": self.frequency_hz}
+        return {"id": self.id, "project": self.project.key, "path": self.rel, "format": i["format"], "name": i["name"], "note": i.get("note", ""),
+                "site": i.get("site"), "group": self.path.parent.name, "links": len(self.links), "stations": list(self.stations),
+                "created": i.get("created"), "sionna_rt": i.get("sionna_rt"), "scene": i.get("scene"), "frequency_hz": self.frequency_hz,
+                "track": self.moving}
+
+
+class Run(RunIndex):
+    """A run of a still scene; the raw paths are loaded per station on demand (Store.station)."""
+    moving = False
+
+    def __init__(self, project: "P.Project", root: Path, path: Path, stamp=None):
+        super().__init__(project, root, path, stamp if stamp is not None else _stamp(path))
+        for l in self.links:
+            _vec3(l.get("position"), f"link {l['id']} position")
+        rd = lambda f: json.loads((path / f).read_text(encoding="utf-8"))
+        self.metrics = {m["id"]: m for m in rd("metrics.json")} if (path / "metrics.json").exists() else {}
+        self.meta = rd("meta.json") if (path / "meta.json").exists() else {}
+        # rows of raw/<station>_pass<k> follow the order of that station's links in links.json (checked on loading)
+        self.station_links = {name: [l["id"] for l in self.links if l["station"] == name] for name in self.stations}
+        self.rows = {lid: i for ids in self.station_links.values() for i, lid in enumerate(ids)}
+
+    def passes(self, station: str) -> list[int]:
+        """The passes of a station that are on disk (a run under way lacks some)."""
+        return [k for k in self.data.passes if (self.path / "raw" / f"{station}_pass{k}.npz").exists()]
 
 
 def discover(project: "P.Project", existing: dict | None = None):
-    """The run folders under the project's run roots whose run.json names a format this viewer reads.
-    A run whose files did not change keeps its Run object (and caches). Returns (runs, skipped)."""
+    """The run folders under the project's run roots. A run whose files did not change keeps its object (and caches). Returns
+    (runs, skipped): what this viewer does not read is skipped, with the reason."""
+    import track
     existing = existing or {}
     out, skipped, where = {}, [], {}
+
+    def skip(path, reason: str):
+        skipped.append({"path": str(path), "reason": reason})
+        print(f"skipping {path}: {reason}", flush=True)
     for root in project.run_roots():
         if not root.is_dir():
-            skipped.append({"path": str(root), "reason": "runs folder does not exist"})
+            skip(root, "runs folder does not exist")
             continue
         for p in sorted(root.rglob("run.json")):
             d = p.parent
@@ -355,28 +309,18 @@ def discover(project: "P.Project", existing: dict | None = None):
                 continue
             rid = f"{project.key}:{d.relative_to(root).as_posix()}"
             if rid in where:
-                msg = f"same run path as {where[rid]}; only the first is listed"
-                skipped.append({"path": str(d), "reason": msg})
-                print(f"skipping {d}: {msg}", flush=True)
+                skip(d, f"same run path as {where[rid]}; only the first is listed")
                 continue
             try:
-                fmt = json.loads(p.read_text(encoding="utf-8")).get("format")
-                if fmt not in P.SUPPORTED_FORMATS:
-                    raise DataError(f"format {fmt!r} not supported (this viewer reads {sorted(P.SUPPORTED_FORMATS)})")
-                if fmt in ("campus_rt.rt_run/4", "campus_rt.rt_run/5"):      # a tracked world: its own reader (track.py)
-                    import track
-                    st = track._stamp(d)
-                    old = existing.get(rid)
-                    r = old if (old is not None and old.stamp == st and old.path == d) else track.TrackInfo(project, root, d, st)
-                else:
-                    st = _stamp(d)
-                    old = existing.get(rid)
-                    r = old if (old is not None and old.stamp == st and old.path == d) else Run(project, root, d, st)
-                out[rid] = r
+                fmt, known = json.loads(p.read_text(encoding="utf-8")).get("format"), reader.load().formats
+                if fmt not in known:
+                    raise DataError(f"it has the format {fmt}, and this viewer reads {' and '.join(known)} only")
+                kind, stamp = ((Run, _stamp) if fmt == known[0] else (track.TrackInfo, track._stamp))
+                st, old = stamp(d), existing.get(rid)
+                out[rid] = old if old is not None and old.stamp == st and old.path == d else kind(project, root, d, st)
                 where[rid] = d
-            except Exception as e:  # noqa: BLE001
-                skipped.append({"path": str(d), "reason": str(e)})
-                print(f"skipping {d}: {e}", flush=True)
+            except Exception as e:  # noqa: BLE001 -- one bad run must not hide the others
+                skip(d, str(e))
     return out, skipped
 
 
@@ -392,7 +336,7 @@ class PassPaths:
     doppler: np.ndarray        # [P] stored Doppler shift in Hz; NaN where the run stores none (diffuse previews of a moving run)
     types: np.ndarray          # uint8 [P, d]
     objects: np.ndarray | None  # int32 [P, d]
-    traced_tx: object          # rtlib ArraySpec
+    traced_tx: object          # devices.ArraySpec of the engine
     traced_tx_ort: np.ndarray
     traced_rx: object
     diffuse_pass: bool         # traced with diffuse reflection (its polarisation and orientation then hold)
@@ -416,7 +360,7 @@ class LinkPaths:
     k_r: np.ndarray
     types: np.ndarray          # uint8 [P, dmax]
     objects: np.ndarray        # int32 [P, dmax] (-1 none)
-    lib: object = None         # the project's rtlib (projects.Lib)
+    lib: object = None         # the reader (reader.Reader)
     frequency_hz: float = 3.5e9
     tick: int | None = None    # tracked runs: the tick these paths belong to
     doppler: np.ndarray | None = None      # tracked runs: [P] the solved shift in Hz, moving bodies included; NaN where none is stored
@@ -435,7 +379,7 @@ class LinkPaths:
 def v_port(p: "PassPaths") -> np.ndarray:
     """[P, R, 1] coefficients of a pass for a V-polarised isotropic transmitter, the convention of every path gain on the page:
     the V port of a pass traced with V (or V and H). A diffuse pass traced with +-45 deg ports has no V port and cannot be
-    mixed into one (LESSONS 16); its slants are taken with equal shares, sqrt(mean power)."""
+    mixed into one; its slants are taken with equal shares, sqrt(mean power)."""
     if p.traced_tx.polarization == "cross":
         return np.sqrt((np.abs(p.a) ** 2).mean(-1, keepdims=True)).astype(p.a.dtype)
     return p.a[:, :, :1]
@@ -443,7 +387,6 @@ def v_port(p: "PassPaths") -> np.ndarray:
 
 def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths:
     """The LinkPaths of one link from its passes (PassPaths): classes, depths, materials, omni power, concatenated arrays."""
-    bs = link["bs"]
     dmax = max(max(p.types.shape[1] for p in parts), 1)
     padt = lambda x, v=0: np.pad(x, [(0, 0), (0, dmax - x.shape[1])], constant_values=v)
     types = np.concatenate([padt(p.types) for p in parts])
@@ -454,7 +397,7 @@ def assemble(run, link: dict, parts: list, tick: int | None = None) -> LinkPaths
     rr, cc = np.nonzero(mats >= 0)
     matsets[rr, mats[rr, cc]] = True
     omni = np.concatenate([(np.abs(v_port(p)[:, :, 0]) ** 2).sum(1) for p in parts]).astype(np.float64)
-    return LinkPaths(run.uid, link, run.stations[bs], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
+    return LinkPaths(run.uid, link, run.stations[link["station"]], parts, _classify(types), (types != 0).sum(1).astype(np.int8),
                      matsets, np.concatenate([np.full(len(p.tau), p.k, np.int8) for p in parts]), omni,
                      np.concatenate([p.tau for p in parts]), np.concatenate([p.k_t for p in parts]).reshape(-1, 3),
                      np.concatenate([p.k_r for p in parts]).reshape(-1, 3), types, objects, run.lib, run.frequency_hz, tick,
@@ -475,7 +418,7 @@ class Store:
     paths and antenna coefficients bounded in bytes. Cache keys carry the run's uid, so a run read again (changed on
     disk, or its project closed and reopened) never meets the data of its predecessor."""
 
-    def __init__(self, project_dirs=(), cache_gb: float = 6.0, allow_outside_lib: bool = True):
+    def __init__(self, project_dirs=(), cache_gb: float = 6.0):
         self.lock = threading.RLock()                    # projects and runs
         self.projects: dict[str, P.Project] = {}
         self.runs: dict[str, Run] = {}
@@ -491,10 +434,10 @@ class Store:
         self.closed: set[Path] = set()                   # projects of those folders the user closed
         self.trials: dict[str, Run] = {}                 # runs of one instant outside every project (trial.py)
         for d in project_dirs:
-            self.open_project(d, allow_outside_lib=allow_outside_lib)
+            self.open_project(d)
 
     # ---------------------------------------------------------------- registry
-    def open_project(self, folder, allow_outside_lib: bool = False) -> "P.Project":
+    def open_project(self, folder) -> "P.Project":
         """Open a project folder (its .rtviewer manifest); reopening a folder rescans it."""
         folder = Path(folder).resolve()
         with self.lock:
@@ -503,14 +446,14 @@ class Store:
                 if pr.path == folder:
                     self._scan(pr)
                     return pr
-            pr = P.open_project(folder, set(self.projects), allow_outside_lib=allow_outside_lib)
+            pr = P.open_project(folder, set(self.projects))
             self.projects[pr.key] = pr
             self._scan(pr)
             return pr
 
     def open_roots(self) -> list:
         """Open the projects inside the root folders (server.py --projects-root) that are not open yet, except those the
-        user closed. They carry their own reader, so no code outside a project folder is imported."""
+        user closed."""
         new = []
         for root in self.roots:
             for d in sorted(root.iterdir()) if root.is_dir() else []:
@@ -632,7 +575,7 @@ class Store:
                 with self.load_lock:
                     self.loading[key] = t0
                 try:
-                    raw = run.lib.RawPaths.load(run.path / "raw" / f"{bs}_pass{k}")
+                    raw = run.lib.module("rawpaths").RawPaths.load(run.path / "raw" / f"{bs}_pass{k}")
                     if raw.num_rx != len(run.station_links[bs]):
                         raise DataError(f"{run.id} {bs}_pass{k}: {raw.num_rx} rows for {len(run.station_links[bs])} links")
                     shape = raw.a.shape
@@ -683,7 +626,7 @@ class Store:
         if lp is not None:
             return lp
         link = run.link[link_id]
-        bs = link["bs"]
+        bs = link["station"]
         i = run.rows[link_id]
         ks = run.passes(bs)
         if not ks:
@@ -714,7 +657,6 @@ DEFAULTS = {
     "time": {"span_ms": 100.0, "step_ms": 1.0},
     "noise": {"p_tot_dbm": 44.0, "nf_db": 9.0, "iot_db": 20.0, "noise_dbm_hz": -174.0},      # TR 38.901 Table 7.8-1 (UMi); iot_db is ours
     "tau_ref": "absolute",                     # absolute (0, as H.npy) | los (line-of-sight distance / c)
-    "tau_ref_link": None,                      # link whose line-of-sight delay is the reference (a walk's first step)
     "filters": {"classes": list(CLASSES), "depths": None, "materials_off": [], "prune_channel": False},
     "draw": {"n": 100, "rel_db": -40.0, "basis": "panel", "diffuse_points": False},
     "port": {"q": 0, "s": 0, "m": 0},       # UE slant, BS slant and element shown in single-port views
@@ -788,7 +730,6 @@ def validate(s: dict) -> dict:
     for k in ("p_tot_dbm", "nf_db", "iot_db", "noise_dbm_hz"):
         _num(s["noise"].get(k), f"noise.{k}", -400, 400)
     _choice(s.get("tau_ref"), "tau_ref", ("absolute", "los"))
-    _num(s.get("tau_ref_link"), "tau_ref_link", integer=True, none=True)
     f = s["filters"]
     if not isinstance(f.get("classes"), list) or any(c not in CLASSES for c in f["classes"]):
         raise BadRequest(f"filters.classes must be a list drawn from {list(CLASSES)}, got {f.get('classes')!r}")
@@ -837,8 +778,8 @@ class Resolved:
 def resolve(run: Run, link: dict, s: dict) -> Resolved:
     validate(s)
     sysd = run.system()
-    st = run.stations[link["bs"]]
-    panel = dict(st.get("panel", sysd["panel"]))
+    st = run.stations[link["station"]]
+    panel = dict(st.get("panel") or sysd["panel"])
     for k in ("num_rows", "num_cols", "vertical_spacing", "horizontal_spacing", "pattern", "polarization"):
         if s["bs"].get(k) is not None:
             panel[k] = type(panel[k])(s["bs"][k]) if panel.get(k) is not None else s["bs"][k]
@@ -859,7 +800,7 @@ def resolve(run: Run, link: dict, s: dict) -> Resolved:
     nprb = int(s["freq"]["num_prb"] or sysd["num_prb"])
     scs = float(s["freq"]["scs_khz"] * 1e3 if s["freq"]["scs_khz"] else sysd["scs_hz"])
     rbg = int(s["freq"]["rbg_size"] or sysd["rbg_size"])
-    notes = []
+    grid, notes = run.lib.module("channel"), []
     span, step = float(s["time"]["span_ms"]), float(s["time"]["step_ms"])
     nt = int(math.floor(span / step + 1e-9)) + 1
     if nt > MAX_FRAMES:
@@ -870,22 +811,18 @@ def resolve(run: Run, link: dict, s: dict) -> Resolved:
     times = np.arange(nt) * step * 1e-3
     bs_pos = np.asarray(st["position"], float)
     ue_pos = np.asarray(link["position"], float)
-    if s.get("tau_ref_link") is not None:
-        if int(s["tau_ref_link"]) not in run.link:
-            raise BadRequest(f"tau_ref_link {s['tau_ref_link']} is not a link of {run.id}")
-        ue_pos = np.asarray(run.link[int(s["tau_ref_link"])]["position"], float)        # one reference per walk
     tau_ref = 0.0 if s["tau_ref"] == "absolute" else float(np.linalg.norm(bs_pos - ue_pos) / C0)
     Q, S, M = ue_elem.num_slants, bs_array.num_slants, bs_array.num_rows * bs_array.num_cols
     port = {"q": min(int(s["port"].get("q", 0)), Q - 1), "s": min(int(s["port"].get("s", 0)), S - 1),
             "m": min(int(s["port"].get("m", 0)), M - 1)}
     return Resolved(bs_array, bs_ort, traced, ue_elem, ue_ort, np.array([v * math.cos(h), v * math.sin(h), 0.0]),
-                    prb_centres(nprb, scs), rbg_centres(nprb, scs, rbg), times, tau_ref, s, run.lib,
+                    grid.prb_centres(nprb, scs), grid.rbg_centres(nprb, scs, rbg), times, tau_ref, s, run.lib,
                     run.frequency_hz, scs, (nt - 1) * step, step, port, notes)
 
 
 # ----------------------------------------------------------------------------------------------- channel
 def diffuse_validity(pp: PassPaths, rs: Resolved):
-    """The diffuse pass holds only for the station polarization and orientation it was traced with (LESSONS 16).
+    """The diffuse pass holds only for the station polarization and orientation it was traced with.
     Orientations are compared modulo 2 pi."""
     if pp.traced_tx.polarization != rs.bs_array.polarization:
         return False, (f"diffuse pass traced with a {pp.traced_tx.polarization}-polarised station; "
@@ -896,11 +833,11 @@ def diffuse_validity(pp: PassPaths, rs: Resolved):
 
 
 def pass_coefficients(pp: PassPaths, rs: Resolved) -> np.ndarray:
-    """a_real [P, Q, S]: the path coefficient between real UE slant q and real BS slant s (rtlib.synth)."""
+    """a_real [P, Q, S]: the path coefficient between real UE slant q and real BS slant s."""
     Q, S = rs.ue_elem.num_slants, rs.bs_array.num_slants
     if len(pp.tau) == 0:                                  # port_weights aborts the process on zero directions
         return np.zeros((0, Q, S), np.complex128)
-    port_weights = rs.lib.synth.port_weights
+    port_weights = rs.lib.module("synth").port_weights
     Wt = port_weights(pp.traced_tx, pp.traced_tx_ort, rs.bs_array.element(), rs.bs_ort, pp.k_t, "out")   # [P, S, T]
     Wr = port_weights(pp.traced_rx, np.zeros(3), rs.ue_elem, np.broadcast_to(rs.ue_ort, (len(pp.tau), 3)),
                       pp.k_r, "in")                                                                        # [P, Q, R]
@@ -944,10 +881,10 @@ def path_doppler(lp: LinkPaths, rs: Resolved) -> np.ndarray:
 
 def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, device, double: bool = True):
     """Per-path complex gains G [V, K] (K = Q*S*M, order: UE slant, BS slant, element), with the carrier phase
-    relative to tau_ref and the array phases of rtlib.synth; plus delays relative to tau_ref and Doppler [V].
+    relative to tau_ref and the array phases of synth.py; plus delays relative to tau_ref and Doppler [V].
     sel: a boolean mask over the link's paths or an index array. complex128 by default, complex64 with double=False."""
     import torch
-    element_positions = lp.lib.synth.element_positions
+    element_positions = lp.lib.module("synth").element_positions
     fc = rs.fc
     lam = wavelength(fc)
     sel = np.asarray(sel)
@@ -1057,7 +994,7 @@ def selection(lp: LinkPaths, run: Run, f: dict) -> np.ndarray:
     sel = np.isin(lp.cls, [CLASSES.index(c) for c in f.get("classes", CLASSES)])
     if f.get("depths") is not None:
         sel &= np.isin(lp.depth, np.asarray(f["depths"], int))
-    off = [run.mat_index[m] for m in f.get("materials_off", []) if m in run.mat_index]
+    off = [run.materials.index(m) for m in f.get("materials_off", []) if m in run.materials]
     if off and lp.n:
         sel &= ~lp.matsets[:, off].any(1)
     return sel
@@ -1182,15 +1119,15 @@ def counts(lp: LinkPaths, run: Run, sel, filtered):
 
 # ----------------------------------------------------------------------------------------------- metrics
 def omni_metrics(lp: LinkPaths, sel):
-    """rtlib.metrics.propagation_metrics of the selected paths (V isotropic transmitter, as in metrics.json)."""
-    propagation_metrics = lp.lib.metrics.propagation_metrics
+    """metrics.propagation_metrics of the selected paths (V isotropic transmitter, as in metrics.json)."""
+    propagation_metrics = lp.lib.module("metrics").propagation_metrics
     if not sel.any():
         return None
     idx = np.nonzero(sel)[0]
     R = max(p.a.shape[1] for p in lp.passes)
     A = np.concatenate([np.pad(v_port(p), [(0, 0), (0, R - p.a.shape[1]), (0, 0)]) for p in lp.passes])[idx]
     a = np.moveaxis(A, 0, -1)[None]                                                       # [1, R, 1, V]
-    raw = lp.lib.RawPaths(a, lp.tau[idx][None].astype(np.float32), lp.k_t[idx][None].astype(np.float32),
+    raw = lp.lib.module("rawpaths").RawPaths(a, lp.tau[idx][None].astype(np.float32), lp.k_t[idx][None].astype(np.float32),
                           lp.k_r[idx][None].astype(np.float32), np.zeros((1, len(idx)), np.float32),
                           lp.types[idx][None], np.ones((1, len(idx)), bool), {})
     with np.errstate(divide="ignore", invalid="ignore"):                               # K-factor of a lone LOS path
@@ -1211,11 +1148,12 @@ def layer_gain(H):
 
 
 def panel_series(H_rbg, rs: Resolved, noise: dict):
-    """Panel power, eType II loss, participation ratio (rtlib.metrics.panel_metrics) per frame for the resolved UE slant and
-    BS slant, the SNR (rtlib.metrics.snr_db) of one layer over all ports (layer_gain), and the mean power of every pair of user
+    """Panel power, eType II loss, participation ratio (metrics.panel_metrics) per frame for the resolved UE slant and
+    BS slant, the SNR (metrics.snr_db) of one layer over all ports (layer_gain), and the mean power of every pair of user
     and station slants (port_pair_db [frame][user][station]); eType II and PR need the 4 x 8 panel. Frames without power get None. Returns (series, warning or None)."""
     import torch
-    panel_metrics, snr_db = rs.lib.metrics.panel_metrics, rs.lib.metrics.snr_db
+    metrics = rs.lib.module("metrics")
+    panel_metrics, snr_db = metrics.panel_metrics, metrics.snr_db
     arr = rs.bs_array
     M = arr.num_rows * arr.num_cols
     Q, S = rs.ue_elem.num_slants, arr.num_slants
@@ -1232,7 +1170,7 @@ def panel_series(H_rbg, rs: Resolved, noise: dict):
             try:
                 pm = panel_metrics(h[torch.as_tensor(live, device=h.device)].to(torch.complex64))
                 et2[live], pr[live] = np.asarray(pm["et2_loss_db"]), np.asarray(pm["spatial_pr"])
-            except Exception as e:  # noqa: BLE001  (rtlib.metrics needs eiwmac/csi_fb.py and CUDA)
+            except Exception as e:  # noqa: BLE001  (eType II feedback may need CUDA)
                 warn = f"eType II loss and participation ratio unavailable: {e}"
         out["et2_loss_db"], out["spatial_pr"] = et2, pr
     bw = len(rs.freqs_prb) * 12 * rs.scs_hz
@@ -1329,7 +1267,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         if cancelled is not None and cancelled():
             raise Cancelled()
     run = store.run(run_id)
-    tracked = getattr(run, "kind", None) == "track"
+    tracked = run.moving
     svc = None
     if tracked:                                  # a tracked world: the link as it stands at one tick
         import track
@@ -1349,7 +1287,6 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     if tracked:                                  # one instant; the UE moves as the world says
         s["time"] = {**s["time"], "span_ms": 0.0}
         s["motion"] = {"speed_kmh": link["speed_mps"] * 3.6, "heading_deg": link["heading_deg"]}
-        s["tau_ref_link"] = None
     rs = resolve(run, link, s)
     arr = rs.bs_array
     M = arr.num_rows * arr.num_cols
@@ -1410,6 +1347,8 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     lam = wavelength(rs.fc)
     speed = float(np.linalg.norm(rs.velocity))
     warnings = list(rs.notes)
+    if tracked and not link["present"]:
+        warnings.append({"kind": "absent", "text": f"User {link['ue']} is not in the scene at this time, so it has no paths. It is drawn where it was seen nearest in time."})
     if excluded:
         warnings.append({"kind": "diffuse_excluded", "text": "Diffuse pass left out of the panel channel: " + "; ".join(notes)})
     if mwarn:
@@ -1421,7 +1360,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     if speed * rs.times[-1] > VALID_SPAN_M:
         warnings.append({"kind": "span", "text": f"Frames cover {speed * rs.times[-1]:.2f} m; Doppler from one snapshot "
                                                  f"holds over about {VALID_SPAN_M} m"})
-    stored = run.metrics.get(link["id"], {})
+    stored = {} if tracked else run.metrics.get(link["id"], {})
     tm["total_s"] = time.time() - t_all
     return {
         "run": run_id, "link": link, "station": lp.bs, "stored_metrics": stored,

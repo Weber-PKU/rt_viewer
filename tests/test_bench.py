@@ -3,7 +3,6 @@ movement between two sent moments (motion.js), one tried instant (trial.py, with
 under way (progress.py)."""
 from __future__ import annotations
 
-import base64
 import json
 import os
 import shutil
@@ -45,12 +44,14 @@ def site(tmp_path_factory):
     (d / "modeling/s/v1/rt/simple").mkdir(parents=True)
     (d / "channels/s/worlds/w").mkdir(parents=True)
     shutil.copytree(SRC / "world", d / "channels/s/worlds/w/data")
+    agents = d / "channels/s/worlds/w/data/agents.json"
+    agents.write_text(json.dumps({**json.loads(agents.read_text(encoding="utf-8")), "scene_version": "v1"}), encoding="utf-8")
     shutil.copy(SRC / "scene/scene.xml", d / "modeling/s/v1/rt/simple/s.xml")
     for f in list((SRC / "scene").glob("*.ply"))[:2]:
         shutil.copy(f, d / "modeling/s/v1/rt/simple")
     (d / ".rtsite").write_text(json.dumps({"site": "s", "name": "mysite", "scene": {"version": "v1"}}))
     stations = [{"name": n, "position": [x, 0, 10], "orientation": [0, 0.2, 0]} for n, x in (("A", 0), ("B", 50))]
-    probes = [{"id": i, "bs": s, "position": [i, 5, 1.5]} for i in range(4) for s in ("A", "B")]
+    probes = [{"id": i, "ue": i, "ue_seed": i, "station": s, "position": [i, 5, 1.5]} for i in range(4) for s in ("A", "B")]
     (d / "channels/s/links_v1.json").write_text(json.dumps({"base_stations": stations, "links": len(probes), "probes": probes}))
     old = os.environ.get("RTV_SITE")
     os.environ["RTV_SITE"] = str(d)
@@ -161,7 +162,7 @@ def test_a_job_is_described_saved_and_refused(site, offered):
     assert d["links"] == 32 and [s["name"] for s in d["stations"]] == ["A", "B"] and len(d["meshes"]) == 2
     r = newrun.save(engine.Store((), 0.1), job, {"alias": "host", "projects": "/data/p", "gpu": 1})
     assert json.loads(Path(r["path"]).read_text(encoding="utf-8"))["solve_ms"] == 2
-    assert "sionna-rt-weber/rtflow/scripts/pipeline.sh jobs/track/mine.json /data/p 1" in r["commands"] and "ssh host" in r["commands"] and "summary.log" in r["commands"]
+    assert "sionna-rt-weber/scripts/pipeline.sh jobs/track/mine.json /data/p 1" in r["commands"] and "ssh host" in r["commands"] and "summary.log" in r["commands"]
     with pytest.raises(engine.BadRequest, match="exists"):
         newrun.save(engine.Store((), 0.1), job, {})
     assert "divide" in " ".join(newrun.describe({**job, "solve_ms": 3})["problems"])
@@ -218,19 +219,20 @@ def test_a_value_is_rated_by_the_fields_own_limits(offered):
 @needs_node
 def test_the_page_moves_bodies_as_the_world_does(site):
     """At moments between the sent ones, 100 ms apart, every body is where the stored world has it, within a centimetre."""
-    poses = track.Poses(SRC / "world")
-    sent = poses.motion(0, 4000)
+    world = track.World.generated(SRC / "world")
+    sent = world.motion(0, 4000)
     times = [0, 37.5, 1234, 2999.9, 4000]
     out = run_js("motion.js", "const m = new M.Motion(given.sent); return given.times.map(t => ({p: m.at(t).map(p => [p.x, p.y, p.z, p.yaw, p.on]), u: m.usersNow().map(u => [...u.position, u.on])}));", {"sent": sent, "times": times})
     for t, o in zip(times, out):
-        p, yaw, _, _, on = poses.pose(t)
-        up, _, _, uon = poses.ue(t)
+        body, users = world.bodies.pose(t), world.users(t)
+        p, yaw, on = body.position, body.yaw, body.present
         got = np.array([x[:4] for x in o["p"]], float)
         both = on & np.array([x[4] for x in o["p"]])
         assert both.sum() >= 0.95 * on.sum()
         assert np.abs(got[both, :3] - p[both]).max() < 0.01 and np.abs(np.angle(np.exp(1j * (got[both, 3] - yaw[both])))).max() < 0.02
-        ub = uon & np.array([x[3] for x in o["u"]])
-        assert np.abs(np.array([x[:3] for x in o["u"]], float)[ub] - up[ub]).max() < 0.015
+        shown = [k for k in users.ids if o["u"][k][3]]
+        assert len(shown) >= 0.9 * len(users.ids)
+        assert np.abs(np.array([o["u"][k][:3] for k in shown], float) - users.position[[users.row(k) for k in shown]]).max() < 0.015
 
 
 # ------------------------------------------------------------------------------------------- one instant

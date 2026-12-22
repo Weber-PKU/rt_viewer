@@ -13,7 +13,7 @@ export function setBasisPills() {
 
 // The few facts needed while exploring; how the run was made and checked is in the Overview.
 export function renderRunCard(d) {
-  const sy = d.system || {}, T = d.track && d.track.time, st = d.stations[0] || {}, users = new Set(d.links.map(l => T ? l.ue : l.point ?? l.id)).size;
+  const sy = d.system || {}, T = d.track && d.track.time, st = d.stations[0] || {}, users = new Set(d.links.map(l => l.ue)).size;
   const rows = [
     T && ['Time', `${fmt((T.stop_ms - T.start_ms) / 1000, 1)} s, every ${stepMs() === 1 ? '' : stepMs() + ' '}ms`],
     ['Links', `${fmtInt(d.links.length)}: ${d.stations.length} stations × ${users} users`],
@@ -29,7 +29,7 @@ export function renderRunCard(d) {
 
 export function renderHero() {
   const A = S.resp.A, l = A.link, om = A.metrics.omni || {};
-  $('heroLabel').textContent = A.track ? `Link ${l.id} · station ${l.bs} → UE ${l.ue}` : `Link ${l.id} · station ${l.bs} · road ${l.road}`;
+  $('heroLabel').textContent = A.track ? `Link ${l.id} · station ${l.station} → UE ${l.ue}` : `Link ${l.id} · station ${l.station} · road ${l.road}`;
   $('heroNum').textContent = fmt(om.path_gain_db, 1);
   $('heroUnit').textContent = 'dB path gain';
   const los = om.has_los ? 'line of sight' : (l.los ? 'line of sight, no LOS path selected' : 'shadowed');
@@ -69,7 +69,7 @@ export function renderMetrics() {
   const A = S.resp.A, B = S.resp.B, box = $('metrics');
   box.innerHTML = '';
   const t = curTime() * 1e3;
-  $('metricHead').textContent = A.track ? `tick ${A.track.tick} ms` : S.walk ? `step ${S.frame}` : `t = ${fmt(t, 1)} ms`;
+  $('metricHead').textContent = A.track ? `tick ${A.track.tick} ms` : `t = ${fmt(t, 1)} ms`;
   if (!B) {
     const g = h('div', { class: 'mgrid' });
     for (const [k, f, u, d, title] of METRICS) g.append(h('div', { class: 'mrow', title: title(A) }, h('span', { class: 'k' }, k), h('span', { class: 'v' }, fmt(f(A), d), h('small', {}, u))));
@@ -190,13 +190,13 @@ export function buildDrawControls() {
 export function sceneHover(hit, x, y) {
   if (!hit) { tip.hidden = true; return; }
   tip.innerHTML = '';
-  if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, isTrack() ? `UE ${hit.link.ue}` : `Point ${hit.link.point ?? hit.link.id}`), h('div', { class: 'mono' }, 'click: add or leave out its links'));
+  if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, `UE ${hit.link.ue}`), h('div', { class: 'mono' }, 'click: add or leave out its links'));
   else if (hit.kind === 'user' && isTrack()) {
     const l = hit.link;
-    tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), h('div', { class: 'mono' }, `station ${l.bs} · tick ${S.tick} ms`));
+    tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), h('div', { class: 'mono' }, `station ${l.station} · tick ${S.tick} ms`));
   } else if (hit.kind === 'user') {
     const l = hit.link;
-    tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.bs}`), h('div', { class: 'mono' }, `${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m · road ${l.road} · ${fmt(l.stored.path_gain_db, 1)} dB`));
+    tip.append(h('div', { class: 't' }, `Link ${l.id} · ${l.station}`), h('div', { class: 'mono' }, `${l.los ? 'LOS' : 'NLOS'} · ${fmt(l.d2d_m, 1)} m · road ${l.road} · ${fmt(l.stored.path_gain_db, 1)} dB`));
   } else {
     const r = hit.ray, resp = S.resp[hit.which] || S.resp.A, basis = resp ? resp.paths.basis : 'panel';
     tip.append(h('div', { class: 't', style: { color: CLASS_COLOR[CLASSES[r.cls]] } }, `${CLASS_NAME[CLASSES[r.cls]]}${hit.which === 'B' ? ' · reference' : ''}`),
@@ -244,8 +244,8 @@ export function buildLayers() {
     scene.setOpts({ [key]: v });
     if (key === 'showBeam' || key === 'showOther') {
       const l = currentLink();
-      scene.setStations('A', S.det.A.stations, l.bs, S.resp.A && S.resp.A.resolved);
-      if (S.resp.B) scene.setStations('B', S.det.B.stations, S.resp.B.link.bs, S.resp.B.resolved);
+      scene.setStations('A', S.det.A.stations, l.station, S.resp.A && S.resp.A.resolved);
+      if (S.resp.B) scene.setStations('B', S.det.B.stations, S.resp.B.link.station, S.resp.B.resolved);
     }
   }));
   box.append(h('div', { class: 'label', style: { marginBottom: '4px' } }, 'Layers'), opt('All users', 'showUsers', true), opt('3 dB beam (element)', 'showBeam', true), opt('Other stations', 'showOther', true));

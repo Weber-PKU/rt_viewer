@@ -77,6 +77,20 @@ def test_any_linear_antenna_takes_half_of_a_circular_field():
         assert run_js("return P.match(given.f, given.E)", {"f": f, "E": {"re": UP.tolist(), "im": RIGHT.tolist()}}) == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("towards", [[0, 0, 1], [0, 0, -1], [1e-9, 0, 1]])
+def test_a_wave_along_the_vertical_is_drawn_without_a_tilt(towards):
+    """Up and right on the picture are unit vectors at right angles there too, so the ellipse keeps its shape; only the tilt has no meaning."""
+    field = {"re": [2, 0, 0], "im": [0, 1, 0]}
+    e, b, pts = run_js("const e = P.ellipse(given.E, given.k); return [e, P.lookingInto(given.k), P.ellipsePoints(e, [0, 0, 0], 10)]", {"E": field, "k": towards})
+    assert e["tiltDeg"] is None and e["axialRatioDb"] == pytest.approx(20 * np.log10(2)) and b["vertical"]
+    up, right, k = np.array(b["up"]), np.array(b["right"]), np.array(towards) / np.linalg.norm(towards)
+    assert np.allclose([up @ up, right @ right, up @ right, up @ k, right @ k], [1, 1, 0, 0, 0], atol=1e-6)
+    drawn = np.linalg.norm(np.array(pts) @ np.stack([right, up], 1), axis=1)
+    assert drawn.max() == pytest.approx(10, abs=1e-3) and drawn.min() == pytest.approx(5, abs=0.02)
+    slanted = run_js("return [P.ellipse(given.E, [0.6, 0, 0.8]).tiltDeg, P.lookingInto([0.6, 0, 0.8]).vertical]", {"E": field})
+    assert slanted[0] is not None and slanted[1] is False
+
+
 def test_cross_polar_ratios_belong_to_the_ports_that_were_traced():
     m = [[[1, 0], [0, 0.1]], [[0, 0.01], [0.5, 0]]]                            # [user V, H][station V, H]
     col = lambda k: [[row[k]] for row in m]
@@ -85,6 +99,7 @@ def test_cross_polar_ratios_belong_to_the_ports_that_were_traced():
     assert ask(m, "VH") == pytest.approx([v, h])
     assert ask(col(0), "V")[0] == pytest.approx(v) and ask(col(0), "V")[1] is None
     assert ask(col(1), "H")[1] == pytest.approx(h) and ask(col(1), "H")[0] is None
+    assert ask([[[1, 0], [0, 0]], [[1e-9, 0], [1, 0]]], "VH") == [99, 99] and ask([[[1e-9, 0]], [[1, 0]]], "V")[0] == -99       # a limit, which the page names as one
     assert ask(m, "cross") == [None, None] and ask([[[0, 0]], [[0, 0]]], "V") == [None, None]
 
 
@@ -132,7 +147,7 @@ def test_no_ellipse_for_a_diffuse_path_the_channel_leaves_out(bs):
     run = STORE.run(RUN)
     link = min(run.link)
     if isinstance(bs, str):
-        ort = np.degrees(run.stations[run.link[link]["bs"]]["orientation"]) + (360 if "turn" in bs else 0)
+        ort = np.degrees(run.stations[run.link[link]["station"]]["orientation"]) + (360 if "turn" in bs else 0)
         bs = {"orientation_deg": ort.tolist()}
     r = E.compute_link(STORE, RUN, link, {"bs": bs, "time": {"span_ms": 0.0}, "draw": {"n": 3000, "rel_db": -120.0, "basis": "omni"}}, want_h=False)
     got = run_js(ARRIVAL, {"resolved": r["resolved"], "rays": r["paths"]["rays"]})

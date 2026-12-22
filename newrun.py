@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import engine
+import reader
 import tools
 import track
 
@@ -44,16 +45,16 @@ def save(store, job, server: dict) -> dict:
 
 
 def world(name: str) -> dict:
-    """The movement of a world of the site (track.Poses.motion)."""
+    """The movement of a world of the site (track.World.motion)."""
     w = next((w for w in json.loads(tools.ask("options"))["worlds"] if w["id"] == name), None)
     if w is None:
         raise engine.NotFound(f"the site has no world {name!r}")
-    return track.Poses(_ours(w["folder"], f"the world {name}")).motion()
+    return track.World.generated(_ours(w["folder"], f"the world {name}")).motion()
 
 
 # ----------------------------------------------------------------------------------------------- what a page may name
 def _own_scenes() -> Path:
-    return (tools.SIM.parent / "scenes").resolve()
+    return (reader.SIM.parent / "scenes").resolve()
 
 
 def _ours(path, what: str) -> Path:
@@ -70,7 +71,7 @@ def checked(job) -> dict:
     if not isinstance(job, dict):
         raise engine.BadRequest("job must be an object")
     root, scene, site = tools.site(), _text(job, "scene", "file"), _text(job, "site") or _about_site()["site"]
-    export = _text(job, "scene", "rt_dir") or tools.data("fields").default("scene.rt_dir")
+    export = _text(job, "scene", "rt_dir") or reader.load().module("fields").default("scene.rt_dir")
     named = {"scene": root / "modeling" / site / (_text(job, "scene", "version") or "") / export,
              "world.id": root / "channels" / site / "worlds" / (_text(job, "world", "id") or "")}
     named.update({".".join(p): root / _text(job, *p) for p in (("probes",), ("stations_file",), ("foliage", "crowns")) if _text(job, *p)})
@@ -144,11 +145,11 @@ def commands(rel: str, name: str, server: dict) -> str:
     fetch the finished project."""
     host, root = str(server.get("alias") or "SERVER"), str(server.get("projects") or "~/rt_projects")
     gpu = int(server.get("gpu") or 0)
-    scripts = tools.SIM.parents[3] / "rtflow" / "scripts"
+    scripts = reader.SIM.parents[3] / "scripts"
     scripts = Path(os.path.relpath(scripts, tools.site())).as_posix() if scripts.drive == tools.site().drive else scripts.as_posix()
     where = _about_site().get("name", tools.site().name)
     q = lambda s: s if s.startswith("~/") and shlex.quote(s[2:]) == s[2:] else shlex.quote(s)
-    run = f"cd ~/{where} && setsid nohup bash ~/sionna-rt-weber/rtflow/scripts/pipeline.sh {rel} {q(root)} {gpu} > /dev/null 2>&1 < /dev/null &"
+    run = f"cd ~/{where} && setsid nohup bash ~/sionna-rt-weber/scripts/pipeline.sh {rel} {q(root)} {gpu} > /dev/null 2>&1 < /dev/null &"
     return "\n".join([
         f"cd {shlex.quote(tools.site().as_posix())}",
         "# 1. tools and site to the server (needed again only after a change; it copies what is committed), then this job",

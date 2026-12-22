@@ -115,6 +115,7 @@ async function init() {
   const first = (url.get('run') && S.runs.some(x => x.id === url.get('run')) ? url.get('run') : null)
     || (defRun(S.projects[0]) || S.runs[0] || {}).id;
   fillRunSelects(first);
+  if (r.viewer.problem) { showWarn([{ text: `No run can be read: ${r.viewer.problem}.` }]); return; }
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
   await loadRun(first, url.get('link') ? +url.get('link') : null, url.get('tick') !== null ? +url.get('tick') : null);
   const view = { export: 'export', simulation: 'simulation', new: 'simulation' }[url.get('view')] || 'explore';       // new: addresses before v2

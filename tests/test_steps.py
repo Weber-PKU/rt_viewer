@@ -1,5 +1,5 @@
-"""Tracked runs at another time step than 1 ms and the curves stored with a run. The half-ms run is
-made from the first 41 ms of pilot_8s (its solutions relabelled as 0, 0.5 ... 20 ms), so every answer is known."""
+"""Runs of moving scenes other than the usual one: another time step than 1 ms, users without bodies, a user who leaves; and the curves
+stored with a run. They are made from the first 41 solutions of pilot_8s (cut_run), so every answer is known."""
 from __future__ import annotations
 
 import json
@@ -12,9 +12,11 @@ import pytest
 
 import engine
 import export
+import reader
 import tools
 import track
 from conftest import TMP, TRACKED
+from test_bench import needs_node
 from test_track import dec, finished, own_times  # noqa: F401  (own_times keeps the user's file of export times untouched)
 
 pytestmark = pytest.mark.skipif(not (TRACKED / ".rtviewer").exists(), reason="no pilot track run")
@@ -22,42 +24,46 @@ RUN, SRC = "half:half", TRACKED / "runs/campus_pku/pilot_8s"
 LINKS, N = (3, 23), 40                                              # links kept; steps after the first
 
 
-@pytest.fixture(scope="module")
-def half():
-    """(service, reader of the source run) with the half-ms run open."""
-    tr = tools.data("trackrun")
-    src, p = tr.TrackRun(SRC), TMP / "half"
-    r = p / "half"
+def cut_run(name: str, solve_ms: float, change=lambda folder: None):
+    """(service, reader of the source run) with a run of its own open: the first solutions of pilot_8s for two links, relabelled as if
+    they had been made every solve_ms, so that every answer is known. change(folder) edits it before its curves are made."""
+    tr = reader.load().module("trackrun")
+    src, p = tr.TrackRun(SRC), TMP / name
+    r = p / name
     r.mkdir(parents=True)
     links = [l for l in src.links if l["id"] in LINKS]
-    names = {l["station"] for l in links}
+    names, stop = {l["station"] for l in links}, round(N * solve_ms)
     for d in ("scene", "world"):
         shutil.copytree(SRC / d, r / d)
-    for f in ("objects.json",):
-        shutil.copy(SRC / f, r / f)
+    shutil.copy(SRC / "objects.json", r / "objects.json")
     w = lambda f, x: (r / f).write_text(json.dumps(x), encoding="utf-8")
     w("links.json", links); w("stations.json", [s for s in src.stations if s["name"] in names])
-    w("run.json", {**src.run, "format": "campus_rt.rt_run/5", "name": "half", "blocks": {}, "links": len(links),
-                   "time": {**src.run["time"], "start_ms": 0, "stop_ms": N // 2, "solve_ms": 0.5}})
+    w("run.json", {**src.run, "name": name, "blocks": {}, "links": len(links), "ue_ids": sorted({l["ue"] for l in links}),
+                   "time": {**src.run["time"], "start_ms": 0, "stop_ms": stop, "solve_ms": solve_ms}})
     for s in names:
-        for f in (f"chains/{s}_pass1.npz", f"chains/{s}_pass2.npz", f"preview/{s}/0000000.npz"):
+        for f in (f"chains/{s}_pass1.npz", f"chains/{s}_pass2.npz", *(f"preview/{s}/{t:07d}.npz" for t in range(0, stop + 1, src.run["time"]["preview_ms"]))):
             (r / f).parent.mkdir(parents=True, exist_ok=True); shutil.copy(SRC / f, r / f)
-        b = tr.BlockWriter(s, 0, N / 2)
+        b = tr.BlockWriter(s, 0, N * solve_ms)
         for k in range(N + 1):
             for l in links:
                 if l["station"] == s:
                     x = src.paths_at(l["id"], k)
                     b.add(1, np.full(len(x["chain"]), l["id"]), k, x)
         b.write(r / "paths" / s / "0000000.npz", {l["id"]: l["tau_ref_s"] for l in links})
-    shutil.copytree(tools.SIM / "data", p / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
-    (p / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "half", "runs": ["."], "library": {"rtlib": "."}}), encoding="utf-8")
+    change(r)
+    (p / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": name, "runs": ["."]}), encoding="utf-8")
     subprocess.run(tools.command("check", r, "--series", "--no-gpu"), check=True, capture_output=True, timeout=170)
     return track.service(engine.Store([p], 1.0)), src
 
 
-def series(svc, link, kind, **kw):
+@pytest.fixture(scope="module")
+def half():
+    return cut_run("half", 0.5)
+
+
+def series(svc, link, kind, run=RUN, **kw):
     t0 = time.time()
-    while (j := svc.series(RUN, link, kind, **kw))["status"] == "running" and time.time() - t0 < 60:
+    while (j := svc.series(run, link, kind, **kw))["status"] == "running" and time.time() - t0 < 60:
         time.sleep(0.05)
     assert j["status"] == "done", j["error"]
     return j
@@ -118,3 +124,79 @@ def test_export_at_half_ms_equals_the_page(half, tmp_path):
     assert np.linalg.norm((a[..., 0] + 1j * a[..., 1]).ravel() - H[3].ravel()) < 3e-5 * np.linalg.norm(H[3])
     with pytest.raises(engine.BadRequest, match="multiple of the 0.5 ms"):
         export.plan(svc.store, {**ask, "step_ms": 0.75})
+
+
+@pytest.mark.parametrize("solve_ms,step", [(4, 8), (0.4, 10)])
+def test_snr_over_time_goes_by_whole_solutions(solve_ms, step):
+    """About every 10 ms, at times that have a solution: 8 ms where one is made every 4 ms. The stored gain and the values worked out
+    for another antenna lie at the same times, and each equals the Metrics card there."""
+    name = f"every{solve_ms}".replace(".", "_")
+    svc, _ = cut_run(name, solve_ms)
+    run = f"{name}:{name}"
+    info = svc.run(run)
+    for st, kept in (({}, True), ({"bs": {"polarization": "cross"}}, False)):
+        j = series(svc, 3, "snr", run, settings=st)
+        assert j["step"] == step and j["total"] == j["done"] == int(N * solve_ms / step) + 1 and (svc.stored_gain(info, info.link[3], st) is not None) is kept
+        card = engine.compute_link(svc.store, run, 3, st, want_h=False, tick=step)["metrics"]["panel"]
+        assert dec(j["series"]["snr"])[1] == pytest.approx(np.ravel(card["snr_db"])[0], abs=0.02)
+
+
+def leave_at_30_ms(folder):
+    """The user of link 3 leaves the scene with the body that carries it."""
+    ue = next(l["ue"] for l in json.loads((folder / "links.json").read_text(encoding="utf-8")) if l["id"] == 3)
+    body = json.loads((folder / "world/agents.json").read_text(encoding="utf-8"))["ues"][ue]["agent_id"]
+    z = dict(np.load(folder / "world/traj.npz"))
+    z["present"][3:, body] = False
+    np.savez(folder / "world/traj.npz", **z)
+
+
+def test_a_user_who_has_left_has_no_paths():
+    """Neither the stored ones nor the diffuse paths of a preview from before: the page says that the user is gone."""
+    svc, src = cut_run("left", 4, leave_at_30_ms)
+    here, gone = (engine.compute_link(svc.store, "left:left", 3, {}, tick=t) for t in (20, 48))
+    ue = here["link"]["ue"]
+    assert here["track"]["preview_tick"] == gone["track"]["preview_tick"] == 0
+    assert here["link"]["present"] and here["counts"]["pass"]["2"]["all"] > 0 and here["counts"]["total"]["all"] > 0
+    assert not gone["link"]["present"] and gone["counts"]["total"]["all"] == 0 and gone["no_power"] and gone["paths"]["rays"] == []
+    assert any(w["kind"] == "absent" and f"User {ue} is not in the scene" in w["text"] for w in gone["warnings"])
+    assert not any(w["kind"] == "absent" for w in here["warnings"])
+    assert ue in svc.world_at("left:left", 20)["ues"]["id"] and ue not in svc.world_at("left:left", 48)["ues"]["id"]
+    d = svc.run("left:left").details()["track"]
+    assert len(d["ue_tracks"][str(ue)]) == 3 and np.allclose(gone["link"]["position"], d["ue_tracks"][str(ue)][-1], atol=0.01)       # where it was seen last
+
+
+WALK = {"start": [0, 0, 1.5], "end": [30, 40, 1.5], "speed": 2.0}
+
+
+def straight_walks(folder):
+    """The world of a job of the kind "tracks": users who stand or walk along a line, and no bodies."""
+    shutil.rmtree(folder / "world")
+    links = json.loads((folder / "links.json").read_text(encoding="utf-8"))
+    a, b = links[0]["ue"], links[1]["ue"]
+    (folder / "world.json").write_text(json.dumps({"kind": "tracks", "ues": [{"id": a, "ue_seed": a, "track": WALK, "t0_ms": 40}, {"id": b, "ue_seed": b, "position": [5, 6, 1.5]}]}), encoding="utf-8")
+    r = folder / "run.json"
+    r.write_text(json.dumps({**json.loads(r.read_text(encoding="utf-8")), "world": {"kind": "tracks", "ue_orientation": "heading"}}), encoding="utf-8")
+
+
+def test_users_who_walk_without_bodies():
+    svc, _ = cut_run("walks", 4, straight_walks)
+    run, info = "walks:walks", svc.run("walks:walks")
+    d = info.details()
+    walker, stands = (l["ue"] for l in info.links)
+    assert d["track"]["agents"] == [] and {u["id"]: u["agent"] for u in d["track"]["ues"]} == {walker: None, stands: None}
+    assert d["links"][0]["position"] == [0, 0, 1.5] and d["links"][1]["position"] == [5, 6, 1.5]
+    w = svc.world_at(run, 140)
+    assert w["agents"]["id"] == [] and np.allclose(w["ues"]["pos"][w["ues"]["id"].index(walker)], [0.12, 0.16, 1.5])          # 0.1 s at 2 m/s
+    r = engine.compute_link(svc.store, run, info.links[0]["id"], {}, tick=140)
+    assert r["resolved"]["speed_mps"] == pytest.approx(2) and r["resolved"]["ue_orientation_deg"][0] == pytest.approx(np.degrees(np.arctan2(4, 3)))
+    assert engine.compute_link(svc.store, run, info.links[1]["id"], {}, tick=140)["resolved"]["speed_mps"] == 0
+    m = info.world().motion(info.t0, info.t1)
+    assert m["agents"] == [] and m["state"]["shape"] == [m["steps"], 2, 8] and [u["id"] for u in m["users"]] == w["ues"]["id"]
+
+
+@needs_node
+def test_the_page_moves_users_without_bodies(half):
+    from test_bench import run_js
+    world = track.World(lambda t: reader.load().module("users").Users([7], np.array([[t / 1000, 0, 1.5]]), np.array([[1.0, 0, 0]]), np.zeros((1, 3))))
+    out = run_js("motion.js", "const m = new M.Motion(given); m.at(250); return [m.usersNow(), m.track(m.users[0]).length, m.agents.length]", world.motion(0, 1000))
+    assert out[0][0]["id"] == 7 and out[0][0]["on"] and np.allclose(out[0][0]["position"], [0.25, 0, 1.5]) and out[1:] == [11, 0]

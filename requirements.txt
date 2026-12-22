@@ -1,7 +1,7 @@
 # Python 3.11 or 3.12 and an NVIDIA GPU (torch: the CUDA build). Without a GPU, Mitsuba needs an LLVM library.
 numpy
 torch
-# any sionna-rt 2.2.x reads the runs; the full diffuse pass of an export needs our build (weber.3) in an environment of its own
+# the engine (sionna-rt-weber) is found by its folder; an export that solves the diffuse pass again, and trying an instant, need it installed in an environment of its own
 sionna-rt>=2.2,<2.3
 mitsuba
 drjit

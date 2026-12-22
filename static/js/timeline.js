@@ -1,29 +1,26 @@
-// The timeline: scrubbing, stepping and playing, for frames, walks and tracking runs.
-import { $, debounce, fmt, h } from './util.js';
+// The timeline: scrubbing, stepping and playing, for frames and tracking runs.
+import { $, fmt, h } from './util.js';
 import { selectEl } from './controls.js';
-import { curTime, frameCount, isTrack, S, scene, snap, stepMs, TR, updateUrl, walkDist } from './state.js';
+import { curTime, frameCount, isTrack, S, scene, snap, stepMs, TR, updateUrl } from './state.js';
 import { renderMetrics } from './cards.js';
 import { renderCharts, renderFrameViews } from './channelviews.js';
-import { selectLink } from './links.js';
 import { moveCursor } from './overtime.js';
 import { refreshTick } from './request.js';
 import { fetchWorld, worldBusy } from './world.js';
 import { realOn, realStep, realStopped, realTime } from './shape.js';
 
 export function setRatePills() {
-  const mode = isTrack() && S.shape === 'real' && S.mode === 'explore' ? 'real' : isTrack() ? 'track' : S.walk ? 'walk' : 'frames';
+  const mode = isTrack() && S.shape === 'real' && S.mode === 'explore' ? 'real' : isTrack() ? 'track' : 'frames';
   if (S._rateMode === mode) return;
   S._rateMode = mode;
-  const unit = S.walk ? 'steps/s' : 'ms/s';                       // the units ride in the dropdowns' text
   const drop = (el, vals, value, set, label = v => String(v)) => {     // a compact dropdown in place of the pills
     el.innerHTML = ''; el.append(selectEl(vals.map(v => [v, label(v)]), value, v => set(+v)));
   };
-  const k = v => `${v >= 1000 ? `${v / 1000}k` : v} ${unit}`;
+  const k = v => `${v >= 1000 ? `${v / 1000}k` : v} ms/s`;                    // the units ride in the dropdowns' text
   if (mode === 'real') drop($('rate'), [100, 250, 500, 1000, 2000], S.realRate, v => { S.realRate = v; }, v => `${v / 1000}×`);
   else if (isTrack()) drop($('rate'), [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000], S.trackRate, v => { S.trackRate = v; }, k);
-  else if (S.walk) drop($('rate'), [0.5, 1, 2, 3, 5, 10], S.walkRate, v => { S.walkRate = v; }, k);
   else drop($('rate'), [5, 10, 20, 50, 100, 200, 500, 1000], S.rate, v => { S.rate = v; }, k);
-  $('fps').hidden = !!S.walk || mode === 'real';
+  $('fps').hidden = mode === 'real';
   drop($('fps'), [1, 2, 3, 5, 10, 15, 20, 30, 60], S.fps, v => { S.fps = v; }, v => `${v} fps`);
 }
 
@@ -78,7 +75,6 @@ export function renderTimeline() {
   const A = S.resp.A; if (!A) return;
   setRatePills();
   if (A.track) return renderTrackTimeline();
-  if (S.walk) return renderWalkTimeline();
   const r = A.resolved, T = r.times_s.length, tEnd = r.times_s[T - 1];
   const track = $('scrubTrack'), ticks = $('scrubTicks'), labels = $('tlLabels');
   ticks.innerHTML = ''; labels.innerHTML = '';
@@ -106,37 +102,8 @@ export function renderTimeline() {
 
 // A tick step that gives at most n ticks over span (> 0); 1 for an empty span.
 const niceStep = (span, n) => { if (!(span > 0)) return 1; const s0 = span / n, m = Math.pow(10, Math.floor(Math.log10(s0))); return [1, 2, 5, 10].map(k => k * m).find(s => span / s <= n) || 10 * m; };
-function renderWalkTimeline() {
-  const n = S.walk.links.length, i = S.walk.links.indexOf(S.linkId);
-  $('play').disabled = n <= 1;
-  $('scrubTrack').style.background = 'var(--track)';
-  const ticks = $('scrubTicks'); ticks.innerHTML = '';
-  const every = Math.max(1, Math.ceil(n / 60));
-  for (let k = 0; k < n; k += every) ticks.append(h('i', { style: { left: (k / Math.max(1, n - 1) * 100) + '%' } }));
-  const labels = $('tlLabels'); labels.innerHTML = '';
-  labels.append(h('span', { style: { left: '0%' } }, 'step 0'), h('span', { style: { left: '100%' } }, `step ${n - 1} · ${fmt(walkDist(n - 1), 2)} m walked`));
-  $('tlNote').textContent = `Walk ${S.walk.traj} of station ${S.walk.bs}: the stored positions, one trace each · one reference delay for the walk`;
-  S.frame = Math.max(0, i);
-  walkReadout();
-}
-
-function walkReadout() {
-  const n = S.walk.links.length, i = S.frame;
-  $('scrubKnob').style.left = (i / Math.max(1, n - 1) * 100) + '%';
-  $('tlNow').textContent = `step ${i} / ${n - 1}`;
-  $('tlDist').textContent = `${fmt(walkDist(i), 3)} m walked · link ${S.walk.links[i]}`;
-  $('tlWarn').hidden = true;
-}
-
-const goWalkStep = debounce(i => selectLink(S.walk.links[i], false, true), 120);
 function setFrame(i, redraw = true) {
   if (isTrack()) { if (redraw) setTick(TR().time.start_ms + i * stepMs()); return; }
-  if (S.walk) {
-    S.frame = Math.max(0, Math.min(S.walk.links.length - 1, i));
-    walkReadout();
-    if (redraw && S.walk.links[S.frame] !== S.linkId) goWalkStep(S.frame);
-    return;
-  }
   const A = S.resp.A; if (!A) return;
   const r = A.resolved, T = r.times_s.length;
   S.frame = Math.max(0, Math.min(T - 1, i));
@@ -175,14 +142,6 @@ export function togglePlay() {
       acc += (now - last) / 1000 * S.trackRate; last = now;
       if (!(S.mode === 'export' ? worldBusy : S.pending) && due && acc >= stepMs()) { shown = now; const T = TR().time, adv = Math.floor(acc / stepMs()) * stepMs(); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
       else if (S.pending) acc = Math.min(acc, Math.max(50, S.trackRate / (S.fps || 5)));
-      playT = requestAnimationFrame(tick); return;
-    }
-    if (S.walk) {                                           // one trace per step: the next one once this one has arrived
-      const arrived = !S.pending && S.resp.A.link.id === S.linkId;
-      if (arrived && now - last >= 1000 / S.walkRate) {
-        last = now; S.frame = (S.frame + 1) % S.walk.links.length; walkReadout();
-        selectLink(S.walk.links[S.frame], false, true);
-      }
       playT = requestAnimationFrame(tick); return;
     }
     const r = S.resp.A.resolved, dt = r.step_ms || 1;

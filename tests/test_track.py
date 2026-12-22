@@ -1,9 +1,8 @@
-"""Tracked world runs (campus_rt.rt_run/4): listing, frames, previews, power over time. Uses the project
+"""Runs of moving scenes: listing, frames, previews, power over time. Uses the project
 pilot_8s and is skipped when it is absent."""
 from __future__ import annotations
 
 import os
-import sys
 import subprocess
 import base64
 import json
@@ -14,6 +13,7 @@ import pytest
 
 import engine
 import export
+import reader
 import server
 import tools
 import track
@@ -34,20 +34,20 @@ def dec(o):
     return np.frombuffer(base64.b64decode(o["b64"]), np.float32).reshape(o["shape"])
 
 
-def test_listed_and_old_formats_kept(svc):
+def test_both_kinds_are_listed(svc):
     runs = {r.id: r for r in svc.store.snapshot()[1]}
     assert runs[RUN].summary()["track"] is True
-    assert any(getattr(r, "kind", None) != "track" for r in runs.values())      # /1 runs are still listed
+    assert any(not r.moving for r in runs.values())
 
 
 def test_link_response_matches_the_reader(svc):
     """One tick of a tracked link goes through the same code as a static link: its omni power is that of the paths
-    rtlib's own reader returns, plus the preview's diffuse paths."""
+    the engine's own reader returns, plus the preview's diffuse paths."""
     r = engine.compute_link(svc.store, RUN, 0, {}, tick=50)
     assert r["track"]["preview_tick"] == 0 and r["track"]["preview_distance_ms"] == -50     # round half to even, as TrackRun
     assert engine.compute_link(svc.store, RUN, 0, {}, tick=51)["track"]["preview_tick"] == 100
     assert r["resolved"]["times_s"] == [0.0] and r["resolved"]["speed_mps"] > 0
-    x = svc.run(RUN).trackrun().paths_at(0, 50)
+    x = svc.run(RUN).data.store.paths_at(0, 50)
     assert r["counts"]["pass"]["1"]["all"] == len(x["chain"])
     first = (np.abs(x["a"][:, :, 0]) ** 2).sum(1).sum()                       # V transmitter, both receive ports
     only_first = engine.compute_link(svc.store, RUN, 0, {"filters": {"classes": ["los", "specular", "diffraction"]}}, tick=50)
@@ -66,21 +66,18 @@ def test_drawn_paths_have_points_from_the_preview(svc):
 
 def test_world_response_and_time_range(svc):
     w = svc.world_at(RUN, 120)
-    assert w["tick"] == 120 and w["agents"]["id"] and len(w["ues"]["id"]) == 16
+    assert w["tick"] == 120 and w["agents"]["id"] and set(w["ues"]["id"]) == {l["ue"] for l in svc.run(RUN).links}
     with pytest.raises(engine.BadRequest):
         svc.world_at(RUN, 10 ** 6)
 
 
 def test_world_poses_follow_the_hermite_rule(svc):
-    info = svc.run(RUN)
-    p = info.poses()
-    pos, yaw, vel, w, present = p.pose(np.array([1000, 1005, 1010]))
+    bodies = svc.run(RUN).world().bodies
+    p = bodies.pose(np.array([1000, 1005, 1010]))
     # a knot reproduces the stored value; between knots the position moves with the velocity
-    assert np.allclose(pos[0], p.z["position"][100]) and np.allclose(pos[2], p.z["position"][101])
-    k = np.flatnonzero(present[1])[0]
-    assert np.allclose(pos[1, k, :2], 0.5 * (pos[0, k, :2] + pos[2, k, :2]), atol=0.05)
-    with pytest.raises(engine.BadRequest):
-        p.pose(10 ** 6)
+    assert np.allclose(p.position[0], bodies.traj["position"][100]) and np.allclose(p.position[2], bodies.traj["position"][101])
+    k = np.flatnonzero(p.present[1])[0]
+    assert np.allclose(p.position[1, k, :2], 0.5 * (p.position[0, k, :2] + p.position[2, k, :2]), atol=0.05)
 
 
 def test_series_total_and_path(svc):
@@ -91,7 +88,7 @@ def test_series_total_and_path(svc):
         j = svc.series(RUN, 0, "total")
     assert j["status"] == "done" and j["done"] == j["total"] == 8001
     tot = dec(j["series"]["total"])
-    x = svc.run(RUN).trackrun().paths_at(0, 120)
+    x = svc.run(RUN).data.store.paths_at(0, 120)
     p = (np.abs(x["a"][:, :, 0]) ** 2).sum(1)                          # V transmitter, both receive ports
     assert tot[120] == pytest.approx(10 * np.log10(p.sum()), abs=0.01)
     k = int(np.argmax(p))
@@ -130,11 +127,11 @@ def finished(job, seconds=120):
 
 def test_health_of_a_tracked_run(svc):
     h = server.run_health(svc.store.run(RUN))
-    assert h["format"] == "campus_rt.rt_run/4" and h["sizes"]["paths"] > 0 and "monitor" in h
+    assert h["format"] == "sionna.rt.sim/moving/1" and h["sizes"]["paths"] > 0 and "monitor" in h
 
 
 def test_export_equals_the_page(svc, tmp_path):
-    """An export (rtflow's tool, rtlib.synth) gives the channel the page shows, for the same antennas and path selection."""
+    """An export (the engine's tool) gives the channel the page shows, for the same antennas and path selection."""
     settings = {"bs": {"polarization": "V"}, "ue": {"polarization": "VH"}}
     filters = {"classes": ["los", "specular", "diffuse"], "depths": None, "materials_off": ["brick_wall"]}
     meta = finished(job := export.start(svc.store, {"run": RUN, "name": "t", "links": [3, 23], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
@@ -241,14 +238,12 @@ def test_time_from_a_trial_then_from_experience(svc):
 
 
 def test_projects_root_opens_what_arrives(tmp_path):
-    import shutil
     store = engine.Store((), 0.5)
     store.roots = [tmp_path]
     assert store.open_roots() == []
     d = tmp_path / "p"
     d.mkdir()
-    shutil.copytree(tools.SIM / "data", d / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
-    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "kind": "tracked", "runs": ["."], "library": {"rtlib": "."}}))
+    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "kind": "tracked", "runs": ["."]}))
     (pr,) = store.open_roots()
     assert pr.summary()["kind"] == "tracked" and store.open_roots() == []
     store.close_project(pr.key)
@@ -275,7 +270,7 @@ def test_an_export_of_a_viewer_that_is_gone(svc, tmp_path, monkeypatch):
             with pytest.raises(engine.BadRequest):
                 act(svc.store, RUN, "x_other")
         again = subprocess.run(tools.command("export", run.path, out / "request.json", out), capture_output=True, text=True)
-        assert again.returncode == export.BUSY and str(other.pid) in again.stdout and other.poll() is None
+        assert again.returncode == export.BUSY and str(other.pid) in again.stdout + again.stderr and other.poll() is None
         assert export.stop(svc.store, RUN, "x_other")["status"] == "stopped"
         assert other.wait(10) is not None
         (x,) = export.listing(svc.store, RUN)
@@ -323,7 +318,7 @@ def test_an_export_that_goes_on_while_it_is_discarded_is_kept(svc, exports, monk
     """The state was looked at, and then a tool started by hand took the folder: it stays, under its name."""
     out = exports("x_cut", "done" if since == "finished" else "stopped")
     monkeypatch.setattr(export, "_state", lambda out: "stopped")
-    lock = tools.data("exportlock").acquire(out) if since == "written" else None
+    lock = reader.load().module("exportlock").acquire(out) if since == "written" else None
     with pytest.raises(engine.BadRequest):
         export.discard(svc.store, RUN, "x_cut")
     lock and lock.close()
@@ -333,7 +328,7 @@ def test_an_export_that_goes_on_while_it_is_discarded_is_kept(svc, exports, monk
 def test_starting_continuing_and_discarding_take_turns(svc, exports, monkeypatch):
     out = exports("x_cut", "stopped")
     monkeypatch.setattr(export, "TURN_S", 0.3)
-    lock = tools.data("exportlock").acquire(out.parent)                  # another viewer is at it
+    lock = reader.load().module("exportlock").acquire(out.parent)                  # another viewer is at it
     for act in (lambda: export.discard(svc.store, RUN, "x_cut"), lambda: export.resume(svc.store, RUN, "x_cut"),
                 lambda: export.start(svc.store, {"run": RUN, "links": [0], "t0_ms": 0, "t1_ms": 4}, out.parent.parent)):
         with pytest.raises(engine.BadRequest, match="another viewer"):
@@ -347,7 +342,7 @@ def test_starting_continuing_and_discarding_take_turns(svc, exports, monkeypatch
 def test_a_started_export_is_seen_by_everybody_at_once(svc, exports, tmp_path):
     """When start returns, the tool holds the folder: no other viewer takes it for one that was cut off."""
     job = export.start(svc.store, {"run": RUN, "links": [0, 1, 2, 3], "t0_ms": 0, "t1_ms": 8000, "device": "cpu"}, tmp_path)
-    who = tools.data("exportlock").holder(job.out)
+    who = reader.load().module("exportlock").holder(job.out)
     export.stop(svc.store, RUN, job.id)
     while job.status == "running":
         time.sleep(0.05)
@@ -357,7 +352,7 @@ def test_a_started_export_is_seen_by_everybody_at_once(svc, exports, tmp_path):
 def test_the_end_of_an_export_is_written_only_by_who_holds_it(svc, exports):
     done, taken = exports("x_done", "done"), exports("x_taken", "running")
     assert export._close(done, status="stopped") == "done" and export._record(done)["status"] == "done"
-    lock = tools.data("exportlock").acquire(taken)
+    lock = reader.load().module("exportlock").acquire(taken)
     assert export._close(taken, status="stopped") == "running" and export._record(taken)["status"] == "running"
     lock.close()
     assert export._close(taken, status="stopped") == "stopped" and export._record(taken)["finished"]
@@ -392,8 +387,7 @@ def test_overview_power_is_the_path_gain_of_the_page(svc):
     while job["status"] == "running":
         time.sleep(0.2); job = svc.series(RUN, 9, "total")
     assert abs(dec(job["series"]["total"])[4500] - want) < 0.01
-    if ov["basis"] == "v":                                              # a run checked before 2026-12-22 holds V-V only
-        assert abs(ov["links"]["9"]["db"][4500] - want) < 0.06          # written with one decimal
+    assert abs(ov["links"]["9"]["db"][4500] - want) < 0.06              # written with one decimal
 
 
 # ------------------------------------------------------------------------------------------- Doppler and pruning

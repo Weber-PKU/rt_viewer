@@ -2,15 +2,13 @@
 
 ## How the channel is computed
 
-For each path, `rtlib.synth.port_weights` maps the traced port matrix to the real station element and user element, and `rtlib.synth.element_positions` adds the synthetic-array phase of every panel element at the run's carrier. These are the per-path terms of `rtlib.synth.synthesize`. The engine (`engine.py`) then sums the paths on the GPU in chunks over paths and frames, because `synthesize` would hold a paths × frames × frequencies array (several GB for 100,000 diffuse paths and 100 frames). It computes only what the views use: the RBG centres for the metrics, the PRBs for the views (frames thinned when frames × PRBs × ports exceeds 700,000), and one element for time × frequency. A request whose outputs would exceed 1.5 GB on the GPU is refused with the reason. At the run's settings the result equals `H.npy` (see Tests).
+For each path, `port_weights` of the engine (`sim/data/synth.py`) maps the traced port matrix to the real station element and user element, and `element_positions` adds the synthetic-array phase of every panel element at the run's carrier. These are the per-path terms of its `synthesize`. The viewer (`engine.py`) then sums the paths on the GPU in chunks over paths and frames, because `synthesize` would hold a paths × frames × frequencies array (several GB for 100,000 diffuse paths and 100 frames). It computes only what the views use: the RBG centres for the metrics, the PRBs for the views (frames thinned when frames × PRBs × ports exceeds 700,000), and one element for time × frequency. A request whose outputs would exceed 1.5 GB on the GPU is refused with the reason. At the run's settings the result equals `H.npy` (see Tests).
 
 The paths fall into four exclusive classes, so their shares add up to one. A path is *diffuse* if it has a diffuse interaction, *diffraction* if it has a diffraction and no diffuse interaction, *specular* if it has only specular reflections, and *line of sight* if it has none. Transmission through thin sheets, traced in a third pass, counts as specular.
 
-The first pass was traced with V/H ports at both ends, so any panel, polarisation and orientation of the station and any user element and orientation apply to it. The diffuse pass was traced at the station's real orientation with the station's polarisation (V in runs before 2026-12-21, ±45° by default since). Its array geometry and element gain may change, but Sionna's diffuse model depends on the incident polarisation (LESSONS 16). When the station's polarisation or orientation (compared modulo 360°) differs from the traced one, the whole diffuse pass, recognised by its trace settings, is therefore left out of the panel channel. The page says so, and the panel shares then cover the first pass only. Any other failure to apply the antennas to a pass is reported as an error, never as an exclusion.
+The first pass was traced with V/H ports at both ends, so any panel, polarisation and orientation of the station and any user element and orientation apply to it. The diffuse pass was traced at the station's real orientation with the station's polarisation (±45° by default). Its array geometry and element gain may change, but Sionna's diffuse model depends on the incident polarisation. When the station's polarisation or orientation (compared modulo 360°) differs from the traced one, the whole diffuse pass, recognised by its trace settings, is therefore left out of the panel channel. The page says so, and the panel shares then cover the first pass only. Any other failure to apply the antennas to a pass is reported as an error, never as an exclusion.
 
-The carrier phase uses one reference delay per link, kept over all frames (LESSONS 7). *Absolute* (the default) uses zero, as `H.npy` does. *LOS delay* uses the line-of-sight distance divided by c, which removes the steep phase ramp over frequency and is the same for every run over that link.
-
-Links that carry `traj` and `step` belong to a walk, and their frames are the stored positions. For such a link the timeline steps through the walk, each step a trace of its own, at 1, 2 or 5 steps per second, and one reference delay holds for the whole walk (the line-of-sight delay of its first step when *LOS delay* is chosen). The read-out gives the distance walked along the steps. Time × frequency then shows the stored channel of every step (`H.npy`, at the run's own RBG grid) and *Over frames* the stored metrics along the walk, both at the run's settings; the SNR there uses each side's noise model over its run's bandwidth.
+The carrier phase uses one reference delay per link, kept over all frames. *Absolute* (the default) uses zero, as `H.npy` does. *LOS delay* uses the line-of-sight distance divided by c, which removes the steep phase ramp over frequency and is the same for every run over that link.
 
 Before a station is used, the viewer checks its pass files against the run: the carrier, the pack format (format 1 or unpacked), the port descriptions, and the row order, by comparing each row's receiver position in the pass sidecar with the link that row is assigned to. A station that fails is refused with the reason, so a misaligned producer cannot show the rays of another user.
 
@@ -39,11 +37,10 @@ The two repositories meet in these places, and each is checked:
 
 | Meeting point | Checked by |
 |---|---|
-| run formats (`campus_rt.rt_run/1`, `/2`, `/4`, `/5`) | the viewer lists only formats it reads and says why it skips a run |
-| the reader `rtlib`, a copy of which travels in every project | the functions the viewer needs are looked up when a project is opened ([PROJECT_FORMAT.md](PROJECT_FORMAT.md#the-rtlib-interface)) |
-| the engine (`src/sionna/rt/sim`: its command line `cli.py` and its data package `data/`) for new simulations and exports | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `tools.py` |
+| run formats, named in `sim/data/formats.py` | the viewer reads what the engine reads, one format for still and one for moving scenes, and says why it skips a run |
+| the reader `sim/data/`, with which `reader.py` opens every run, and the command line `sim/cli.py` for new simulations, exports and trials | `INTERFACE` in `sim/data/exportspec.py` against `NEEDS` in `reader.py` |
 
-The trial server and the files a running simulation writes (`progress.json`, `summary.log`) follow `INTERFACE.md` of the engine, and so does the folder `visual/`.
+A project carries a copy of the reader for Python on other computers. The viewer never imports it, so no code of a project is run. The trial server and the files a running simulation writes (`progress.json`, `summary.log`) follow `INTERFACE.md` of the engine, and so does the folder `visual/`.
 
 A change that the other side must follow raises `INTERFACE` and `NEEDS` together.
 
@@ -61,14 +58,14 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 
 | File | Checks |
 |---|---|
-| `test_engine.py` | the channel equals `rtlib.synth.synthesize` within 3e-6 for other panels, polarisations, orientations, speeds and grids, and equals the stored `H.npy` at the run's settings; a changed station polarisation or orientation leaves the diffuse pass out |
+| `test_engine.py` | the channel equals the engine's `synthesize` within 3e-6 for other panels, polarisations, orientations, speeds and grids, and equals the stored `H.npy` at the run's settings; a changed station polarisation or orientation leaves the diffuse pass out |
 | `test_cases.py` | single answers: empty selections, links without paths, pruning, slant pairs, the SNR against a singular value decomposition, refused settings, runs with damaged files |
 | `test_track.py` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
-| `test_steps.py` | a run solved every half millisecond, curves stored with a run against its blocks, the stored SNR against the metrics |
+| `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
 | `test_bench.py` | Simulation: what the site offers, the job a draft stands for, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU, progress |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
-| `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, versions and tools that do not fit, checks before an export starts |
+| `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
 | `test_dsp.py` | the page's beam-domain code against numpy |
 
 ## Files
@@ -76,14 +73,15 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | File | Content |
 |---|---|
 | `server.py` | HTTP server (standard library): static files, the API, the same-origin rules |
-| `projects.py` | the `.rtviewer` manifest, the per-project rtlib import and its checks, recent projects |
-| `track.py` | tracking runs (`campus_rt.rt_run/4` and `/5`): world poses, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
-| `tools.py` | where the engine is, whether it fits, how its command line is called, and the site folder |
+| `projects.py` | the `.rtviewer` manifest, recent projects |
+| `reader.py` | finds the engine, checks that it fits, and opens runs with its reader |
+| `track.py` | tracking runs: who is where in the world, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
+| `tools.py` | how the command line of the engine is called, and the site folder |
 | `newrun.py` | Simulation: passes the page's job to the engine, reads meshes and worlds for the map, writes the commands |
 | `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
 | `progress.py` | simulations under way in the opened folders |
 | `engine.py` | run discovery and checks, station cache, per-link paths, antenna terms, channel sum, metrics, shares, spectra, drawn paths |
-| `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` for tracking runs and writes static ones itself |
+| `export.py` | exports: plans, trials, jobs; it starts the engine's `cli.py export` and looks after its folder |
 | `VERSION`, `serve.sh`, `deploy.sh`, `start_viewer.cmd` | version, and starting it on a server or on Windows |
 | `static/index.html`, `static/css/app.css` | page layout and style |
 | `static/js/main.js`, `tabs.js`, `run.js`, `state.js` | the start of the page (imported by no other module), its three views, opening a run, and the state all modules share |

@@ -47,6 +47,8 @@ The **Polarisation** card first gives the power between every pair of ports. Cli
 
 The scene draws the same ellipse near the user, across the path.
 
+A wave that comes along the vertical has no up, so the card gives it no tilt. A cross-polar ratio beyond 99 dB is given as a limit.
+
 A diffuse path was traced for one station polarisation and orientation. After you change either of them, the card says *unavailable* in place of the ellipse and the shares, and keeps the cross-polar ratio as traced.
 
 ### Realistic
@@ -121,7 +123,7 @@ The view starts with the link you were looking at and one second from the presen
 
 1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time.
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
-3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and sionna-rt weber.3.
+3. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
 4. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
 
 The page runs a small piece first and shows the time and size of the whole. For *full*, which takes the GPU for about a minute, it waits for *Try now*.
@@ -142,7 +144,7 @@ The page runs a small piece first and shows the time and size of the whole. For 
 | `--cache-gb` | memory for loaded stations, 6 by default |
 | `RTV_ENGINE` | the engine, `src/sionna/rt/sim` of sionna-rt-weber, when it is not next to the viewer |
 | `RTV_SITE` | the site folder for Simulation, when it is not next to the viewer |
-| `RTV_ENGINE_PYTHON` | the Python with sionna-rt weber.3, for the full diffuse pass and for trying an instant |
+| `RTV_ENGINE_PYTHON` | the Python with sionna-rt-weber installed, for the full diffuse pass and for trying an instant |
 
 A page address keeps the run, link, time and view, so it can be sent to a colleague or saved.
 
@@ -153,7 +155,7 @@ A page address keeps the run, link, time and view, so it can be sent to a collea
 ssh <host> '~/rt_viewer/serve.sh <projects_root> 36'  # there: run it for 36 hours
 ```
 
-`serve.sh` makes an access key on its first start. Open `http://<server>:8765/?key=<key>` once and the browser keeps it. The connection is not encrypted, so use it inside a network you trust or through an SSH tunnel. From other machines, projects cannot be opened or closed in the page, because that would run their code.
+`serve.sh` makes an access key on its first start. Open `http://<server>:8765/?key=<key>` once and the browser keeps it. The connection is not encrypted, so use it inside a network you trust or through an SSH tunnel. From other machines, projects cannot be opened or closed in the page.
 
 Without a key the viewer listens on its own computer only. To show runs to anyone who reaches the address, start it with `--host <address> --read-only`. Every view works then, and nothing can be exported, tried, saved, stopped or deleted.
 
@@ -164,6 +166,8 @@ After an update, a viewer that is still running says at the top of the page that
 | The page says | Do |
 |---|---|
 | The viewer on disk is newer than the running one | Close the viewer and start it again |
-| This needs the simulation engine | Clone sionna-rt-weber next to the viewer, or set `RTV_ENGINE` |
+| No run can be read: this viewer reads runs with the simulation engine | Clone sionna-rt-weber next to the viewer, or set `RTV_ENGINE` |
 | The engine is older than this viewer needs | Update sionna-rt-weber |
+| A project has skipped runs | Rest the pointer on it in the Project menu to see why. A run of an earlier format is not read: simulate it again with the present engine |
+| User … is not in the scene at this time | The body that carries the user has left, or has not come yet. Move the time |
 | Cannot listen on port 8765 | A viewer is already running there. Use it, close it or choose another `--port` |

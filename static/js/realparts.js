@@ -5,31 +5,43 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { coverageChain } from './cutout.js';
 
 THREE.Cache.enabled = true;                                        // files that several models share are decoded once
 const loader = new GLTFLoader(), shared = new Map();              // image and its use -> the one texture of it on the card
 
 // The parts of a model: [{geometry, material, name, node}], in scene axes. toScene: Matrix4 from the axes of the files.
 export async function readModel(url, toScene) {
-  const gltf = await loader.loadAsync(url), parts = [];
+  const gltf = await loader.loadAsync(url), parts = [], done = new Set();
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse(o => {
     if (!o.isMesh) return;
     const m = o.material, flat = m.flatShading;                    // the file gives no normals: every triangle is flat
     m.flatShading = false;
-    for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap']) if (m[k]) m[k] = once(m[k], gltf.parser, url);
+    if (!done.has(m)) for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap']) if (m[k]) m[k] = once(m[k], gltf.parser, url, k === 'map' && m.alphaTest > 0);
+    done.add(m);                                                    // several parts may share a material
     parts.push({ geometry: plain(o.geometry, toScene.clone().multiply(o.matrixWorld), flat), material: m, name: o.name, node: o.parent ? o.parent.name : '' });
   });
   return parts;
 }
-// Models may name a common image file; the card then holds it once. Textures inside a model stay its own.
-function once(texture, parser, url) {
+// Models may name a common image file; the card then holds it once, whatever part of it each of them uses. Pictures inside a
+// model stay its own. cut: the alpha cuts out shapes, so its smaller versions are made to keep them (cutout.js).
+function once(texture, parser, url, cut) {
   texture.anisotropy = 8;
   const at = parser.associations.get(texture), image = at && parser.json.images[parser.json.textures[at.textures].source];
-  if (!image || !image.uri) return texture;
-  const key = [url.slice(0, url.lastIndexOf('/')), image.uri, texture.colorSpace, texture.offset.toArray(), texture.repeat.toArray(), texture.rotation].join('|');
-  if (!shared.has(key)) shared.set(key, texture);
-  return shared.get(key);
+  if (!image || !image.uri) return cut ? cutOut(texture) : texture;
+  const key = new URL(image.uri, new URL(url, location.href)).href + texture.colorSpace;
+  if (!shared.has(key)) shared.set(key, cut ? cutOut(texture) : texture);
+  const mine = shared.get(key).clone();                              // the same picture on the card, placed as this material places it
+  for (const k of ['offset', 'repeat', 'center']) mine[k].copy(texture[k]);
+  mine.rotation = texture.rotation; mine.channel = texture.channel; mine.needsUpdate = true;
+  return mine;
+}
+function cutOut(texture) {
+  const { width, height } = texture.image, x = new OffscreenCanvas(width, height).getContext('2d'); x.drawImage(texture.image, 0, 0);
+  const chain = coverageChain(x.getImageData(0, 0, width, height).data, width, height), out = new THREE.DataTexture(chain[0].data, width, height, THREE.RGBAFormat);
+  Object.assign(out, { mipmaps: chain, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: texture.wrapS, wrapT: texture.wrapT, colorSpace: texture.colorSpace, anisotropy: 8 });
+  return out;
 }
 
 // A copy in the scene's axes with attributes of one kind for all models, so that parts can be merged: positions as floats,
@@ -85,11 +97,31 @@ const BOTH_SHADOWS = THREE.ShaderChunk.lights_fragment_begin.replace('RE_Direct(
 \t\tRE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );\n\t}\n\t#pragma unroll_loop_end\n#endif\n#if ( NUM_RECT_AREA_LIGHTS`);
 
 const AROUND = 1.6;                                                // strength of the light that comes from all of the sky and the ground
-export function dress(material, { head = '', vertex = '', light = '', uniforms = {}, key = '' } = {}) {
+// Leaves are cut out by alpha. With several samples in a pixel (SOFT_EDGE) the edge takes as many of them as it covers,
+// so it is soft; three.js r160 would set the alpha back to one before the card can use it.
+const CUT = `#ifdef USE_ALPHATEST
+  #ifdef SOFT_EDGE
+    diffuseColor.a = ( diffuseColor.a - alphaTest ) / max( fwidth( diffuseColor.a ), 1e-4 ) + 0.5; if ( diffuseColor.a <= 0.0 ) discard;
+  #else
+    if ( diffuseColor.a < alphaTest ) discard;
+  #endif
+#endif`, KEEP_ALPHA = `#if defined( USE_ALPHATEST ) && defined( SOFT_EDGE )
+  gl_FragColor = vec4( outgoingLight, min( diffuseColor.a, 1.0 ) );
+#else
+  #include <opaque_fragment>
+#endif`;
+export function softEdges(material, on) {
+  if (!(material.alphaTest > 0) || material.alphaToCoverage === on) return;
+  material.alphaToCoverage = on; material.defines ??= {}; if (on) material.defines.SOFT_EDGE = ''; else delete material.defines.SOFT_EDGE;
+  material.needsUpdate = true;
+}
+
+export function dress(material, { head = '', vertex = '', pixelHead = '', pixel = '', light = '', uniforms = {}, key = '' } = {}) {
   material.onBeforeCompile = s => {
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${head}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${vertex}`);
-    s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', BOTH_SHADOWS + light);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${pixelHead}`).replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${pixel}`)
+      .replace('#include <alphatest_fragment>', CUT).replace('#include <opaque_fragment>', KEEP_ALPHA).replace('#include <lights_fragment_begin>', BOTH_SHADOWS + light);
   };
   material.envMapIntensity = AROUND;
   material.customProgramCacheKey = () => key + material.type;

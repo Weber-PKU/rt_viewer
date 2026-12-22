@@ -24,7 +24,7 @@ A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives th
 
 ## The realistic view
 
-`static/js/realistic.js` and its parts are loaded when the view is first opened, and three.js r160 draws it. What costs time is done once. The shadows of everything that stands are drawn into one large map at the start, materials without a texture are merged, and all trees of one model and level of detail are one draw call. Each frame then only chooses the trees by distance and view, moves the bodies, and draws the bodies' shadows into a second, small map. That map belongs to a second light that gives no light, and every material multiplies both shadows into the sun (`realparts.js`, `dress`). Bodies follow the cubic by which the world itself is stored (`motion.js`), and people walk in the vertex shader in step with the way they have covered.
+`static/js/realistic.js` and its parts are loaded when the view is first opened, and three.js r160 draws it. What costs time is done once. The shadows of everything that stands are drawn into one large map at the start, materials without a texture are merged, and all trees of one model and level of detail are one draw call. Each frame then only chooses the trees by distance and view, moves the bodies, and draws the bodies' shadows into a second, small map. That map belongs to a second light that gives no light, and every material multiplies both shadows into the sun (`realparts.js`, `dress`). Leaves are cut out of a picture by its alpha. Its smaller versions keep the share of each region that is leaf (`cutout.js`), so a sprig neither turns into a blob nor vanishes far away, and at Medium and High an edge covers as many samples of a pixel as it should. Where one level of detail takes over from the next, a tree is drawn in both, each in its share of the pixels. Bodies follow the cubic by which the world itself is stored (`motion.js`), and people walk in the vertex shader in step with the way they have covered.
 
 Nothing is drawn while nothing moves. To measure, open the view in a browser window of its own, because a hidden tab gets only a few frames per second, and run in its console:
 
@@ -95,7 +95,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
 | `static/js/draft.js`, `fields.js`, `trialview.js`, `progressview.js`, `bodies.js` | the draft and its job file, controls made from the engine's field table, one tried instant, runs under way, plain shapes of people and vehicles |
-| `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js` | Rays, Plan or Realistic, and the realistic view |
+| `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js`, `cutout.js` | Rays, Plan or Realistic, and the realistic view |
 | `static/js/motion.js`, `theme.js` | movement between two sent moments, light and dark and every colour |
 | `static/js/scene3d.js` | the 3D scene (three.js) |
 | `static/js/charts.js`, `static/js/util.js` | canvas charts, helpers |

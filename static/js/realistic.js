@@ -12,7 +12,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { color } from './theme.js';
 import { LEVELS, firstLevel } from './realquality.js';
-import { dress, merged, readModel } from './realparts.js';
+import { dress, merged, readModel, softEdges } from './realparts.js';
 import { Trees } from './realtrees.js';
 import { Actors } from './realactors.js';
 
@@ -147,14 +147,15 @@ export class RealisticView {
     this.composer = q.samples || q.occlusion ? this._composer(q) : null;
     for (const [light, size] of [[this.sun, q.still], [this.moving, q.moving]]) { if (light.shadow.map) { light.shadow.map.dispose(); light.shadow.map = null; } light.shadow.mapSize.set(size, size); }
     this.moving.castShadow = q.moving > 0; this.trees.wind.uWind.value = 0;
-    this.scene.traverse(o => { const m = o.material; if (m && m.alphaTest > 0 && m.alphaToCoverage !== q.samples > 0) { m.alphaToCoverage = q.samples > 0; m.needsUpdate = true; } });       // leaves with soft edges
+    this.scene.traverse(o => { if (o.material) softEdges(o.material, q.samples > 0); });
     this._size(); this._shadeOnce(); this.trees.last = null; this.draw();
   }
   _composer(q) {
     const c = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: q.samples }));
     c.addPass(new RenderPass(this.scene, this.camera));
     if (q.occlusion) { const ao = new GTAOPass(this.scene, this.camera, 8, 8); ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1, samples: 12 }); ao.blendIntensity = 0.85; c.addPass(ao); solidOnly(ao); }
-    c.addPass(new OutputPass()); return c;
+    const out = new OutputPass(); out.material.fragmentShader = out.material.fragmentShader.replace(/\}\s*$/, 'gl_FragColor.a = 1.0; }');       // soft edges leave their alpha behind; the page must not shine through
+    c.addPass(out); return c;
   }
   // The shadows of everything that stands, over the whole scene, drawn into the sun's map and kept.
   _shadeOnce() {

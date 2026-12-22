@@ -77,7 +77,7 @@ function blocks(b, server) {
     block('1  Copy engine, site and job to the server', `In ${shell} on this computer. It takes as long as your connection needs for the site; it is done when a line begins with “synced” and the job file has been copied.`, b.copy),
     block('2  Start it', `In the same window. The job runs on ${server.alias}, GPU ${server.gpu}, for ${time}, also when you close the window. Nothing is printed.`, b.start),
     block('3  See how it stands', 'Again and again, as often as you like; it takes a few seconds. The first word is RUNNING while all is well and SOUND when the project is done, and it says what to do if something is not.', b.look),
-    block('4  Bring the project here', `Once block 3 says SOUND. It copies ${much} to ${folder}, checks every file there, and says “fetched to”. Then open the project from there.`, b.fetch)];
+    block('4  Bring the project here', `Once block 3 says SOUND. It copies ${much} to ${folder} and ends with the same word, once every file is checked here as well. Then open the project from there.`, b.fetch)];
 }
 function agent(text) {
   return [note('Next: give this page to an AI agent as its task. It starts the job, watches it and brings back the project.'), block('Page for the agent', 'It holds every command, what may go wrong, and what to do then.', text)];

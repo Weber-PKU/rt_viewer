@@ -13,6 +13,7 @@
 <body>
 <header id="top">
   <div class="brand"><span class="brand-mark"></span><span class="label">RT viewer</span></div>
+  <div class="pills" id="pageMode" title="Explore one link, export the run, or read what the run is"></div>
   <div class="hgroup proj">
     <span class="label dim">Project</span>
     <select id="projSel" class="select" title="Project (a folder with a .rtviewer manifest)"></select>
@@ -28,7 +29,7 @@
     <span class="label dim">Run</span>
     <select id="runA" class="select" title="Run"></select>
   </div>
-  <div class="hgroup">
+  <div class="hgroup explore-only">
     <span class="label dim">Compare</span>
     <button class="btn-text" id="refSave" title="Freeze the current run, parameters and path selection as the reference; then change anything and compare (a tracked run: the same run and tick, with the Parameters frozen now)">Save reference</button>
     <span class="ref-chip" id="refChip" hidden><span class="ref-tag">Ref</span><span id="refText"></span><span class="ref-diff" id="refDiff"></span><button class="btn-round sm" id="refClear" title="Drop the reference"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg></button></span>
@@ -37,7 +38,7 @@
   <span class="tk-badge" id="tkBadge" hidden title="A moving world, every path stored each millisecond">tracking</span>
   <div class="spacer"></div>
   <div id="busy" class="busy" hidden><span class="dot"></span><span id="busyText">computing</span></div>
-  <div class="hgroup">
+  <div class="hgroup explore-only">
     <span class="label dim">Save view</span>
     <button class="btn-round" id="expScene" title="Scene as PNG"><svg viewBox="0 0 16 16"><path d="M2 5.5h2.3l1.2-1.8h5l1.2 1.8H14v7.3H2z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
     <button class="btn-round" id="expCharts" title="Channel views as PNG"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
@@ -50,7 +51,7 @@
   <!-- left column -->
   <aside id="left" class="col">
     <section class="card" id="runCard">
-      <div class="card-head collapsible" data-target="runBody"><span class="label">Run</span><span class="head-val" id="runHead"></span><button class="btn-text sm" id="runPanelBtn" title="Overview, health and export of this run">Overview · Export</button></div>
+      <div class="card-head collapsible" data-target="runBody"><span class="label">Run</span><span class="head-val" id="runHead"></span></div>
       <div id="runBody" class="card-body"></div>
     </section>
     <section class="card grow" id="linkCard">
@@ -75,6 +76,8 @@
       <div id="params" class="card-body"></div>
     </section>
   </aside>
+
+  <aside id="exLeft" class="col export-only"></aside>
 
   <!-- centre -->
   <section id="centre" class="col">
@@ -123,13 +126,15 @@
       </div>
       <div class="tl-main">
         <div class="tl-top"><span class="mono" id="tlNow">t = 0 ms</span><span class="mono dim" id="tlDist"></span><span class="tl-warn" id="tlWarn" hidden></span><span class="spacer"></span><span class="serif-it dim" id="tlNote"></span><label class="tk-tick" id="tickBox" hidden title="Jump to a tick (ms)"><span class="mono dim">tick</span><input id="tickIn" class="input sm num" type="number" step="1"></label></div>
-        <div class="scrub" id="scrub"><div class="scrub-track" id="scrubTrack"></div><div class="scrub-ticks" id="scrubTicks"></div><div class="scrub-knob" id="scrubKnob"></div></div>
+        <div class="scrub" id="scrub"><div class="scrub-track" id="scrubTrack"></div><div class="scrub-range" id="scrubRange" hidden></div><div class="scrub-ticks" id="scrubTicks"></div><div class="scrub-knob" id="scrubKnob"></div></div>
         <div class="tl-labels mono dim" id="tlLabels"></div>
       </div>
     </div>
 
     <div id="charts"></div>
+    <div id="exBelow" class="export-only"></div>
   </section>
+  <aside id="exRight" class="col export-only"></aside>
 
   <!-- right column -->
   <aside id="right" class="col">
@@ -147,6 +152,7 @@
     </section>
   </aside>
 </main>
+<main id="ovPage" hidden></main>
 
 <div id="modal" hidden><div class="modal-card card"><div class="card-head"><span class="label" id="modalTitle"></span><div class="ctl" id="modalCtl"></div><button class="btn-round sm" id="modalClose" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg></button></div><div class="sub-title" id="modalSub"></div><div id="modalBody"><div id="modalPlot" class="plot"></div></div></div></div>
 <div class="tip" id="chartTip" hidden></div>

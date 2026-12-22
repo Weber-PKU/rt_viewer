@@ -54,11 +54,11 @@ export class SceneView {
     this.compare = 'off'; this.split = 0.5;
     this.raycaster = new THREE.Raycaster(); this.raycaster.params.Line2 = { threshold: 6 };
     this.raycaster.params.Points = { threshold: 1 };
-    this.labels = { A: [], B: [] };
+    this.labels = { A: [], B: [], M: [] };                               // M: marks (setMarks)
     this.pathData = { A: null, B: null };
     this.side = { A: {}, B: {} };            // per side: link, station, resolved, ue object
     this.sceneToken = 0;
-    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, rayOpacity: [0.55, 0.95], thickness: 1, pick: 'link' };
+    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, link: true, rayOpacity: [0.55, 0.95], thickness: 1, pick: 'link' };
     new ResizeObserver(() => this.resize()).observe(el);
     this._pointer();
     this.resize();
@@ -142,7 +142,7 @@ export class SceneView {
     const lam = (resolved && resolved.wavelength_m) || this.side[which].lambda || 299792458 / 3.5e9;
     this.side[which].lambda = lam;
     for (const s of stations) {
-      const isA = s.name === active;
+      const isA = s.name === active || active === '*';               // '*': every station in full
       if (!isA && !this.opts.showOther) continue;
       const arr = isA && resolved ? resolved.bs_array : s.panel;
       if (!arr) continue;
@@ -204,7 +204,7 @@ export class SceneView {
     links.forEach((l, i) => {
       m4.makeTranslation(l.position[0], l.position[1], l.position[2]);
       mesh.setMatrixAt(i, m4);
-      mesh.setColorAt(i, col.set(l.los ? 0x5d5d5d : 0xb9b9b6));
+      mesh.setColorAt(i, col.set(l.color ?? (l.los ? 0x5d5d5d : 0xb9b9b6)));
     });
     mesh.instanceColor.needsUpdate = true;
     mesh.visible = this.opts.showUsers;
@@ -244,6 +244,30 @@ export class SceneView {
       sd.ue.position.set(sd.base.x + v[0] * t, sd.base.y + v[1] * t, sd.base.z + v[2] * t);
     }
     this.render();
+  }
+
+  // Text marks that follow points (e.g. users on the plan): [{id, text, pos, dim}]; elements are kept by id.
+  setMarks(list) {
+    const old = new Map(this.labels.M.map(l => [l.id, l]));
+    this.labels.M = list.map(m => {
+      const l = old.get(m.id) || { id: m.id, el: document.createElement('div') };
+      old.delete(m.id);
+      if (!l.el.parentNode) this.el.append(l.el);
+      l.el.className = 'stn-label mark' + (m.dim ? ' dim' : ''); if (l.el.textContent !== m.text) l.el.textContent = m.text;
+      l.pos = new THREE.Vector3(m.pos[0], m.pos[1], m.pos[2]);
+      return l;
+    });
+    for (const l of old.values()) l.el.remove();
+    this.render();
+  }
+
+  // The plan so that all these points fit, with a margin.
+  frameAll(points) {
+    if (!points.length) return;
+    const b = new THREE.Box3().setFromPoints(points.map(p => new THREE.Vector3(p[0], p[1], 0))), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+    const asp = Math.max(0.2, this.el.clientWidth / Math.max(1, this.el.clientHeight));
+    this.ctlO.target.set(c.x, c.y, 0); this.ortho.position.set(c.x, c.y, 1000); this.ortho.zoom = 1;
+    this._orthoHalf = Math.max(20, s.y / 2, s.x / 2 / asp) * 1.12; this.ctlO.update(); this.render();
   }
 
   frameLink() {
@@ -392,13 +416,13 @@ export class SceneView {
     for (const w of SIDES) for (const l of this.labels[w]) l.el.style.display = 'none';
     for (const vp of vps) {
       this._setCam(vp);
-      for (const w of SIDES) { const on = vp.which === w; this.groups[w].visible = on; this.groups['stations' + w].visible = on; this.groups['ue' + w].visible = on; }
-      this.groups.hl.visible = vp.which === (this._hlWhich || 'A');
+      for (const w of SIDES) { const on = vp.which === w; const own = on && this.opts.link; this.groups[w].visible = own; this.groups['stations' + w].visible = on; this.groups['ue' + w].visible = own; }
+      this.groups.hl.visible = this.opts.link && vp.which === (this._hlWhich || 'A');
       const vw = vp.scissor ? vp.full : vp.w, vx = vp.scissor ? 0 : vp.x;
       for (const g of [this.groups.A, this.groups.B, this.groups.hl]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
       r.setViewport(vx, 0, vw, h); r.setScissor(vp.x, 0, vp.w, h);
       r.render(this.scene, cam);
-      for (const l of this.labels[vp.which]) {                         // labels of this side, inside its pane
+      for (const l of [...this.labels[vp.which], ...(vp.which === 'A' ? this.labels.M : [])]) {                         // labels of this side, inside its pane
         const p = l.pos.clone().project(cam);
         const x = vx + (p.x + 1) / 2 * vw, y = (1 - p.y) / 2 * h;
         const vis = p.z < 1 && x >= vp.x - 2 && x <= vp.x + vp.w + 2 && y >= -10 && y <= h + 10;
@@ -437,7 +461,7 @@ export class SceneView {
     const ndc = new THREE.Vector2(((mx - vx) / vw) * 2 - 1, -(my / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera); this.raycaster.camera = this.camera;
     const g = this.groups[vp.which];
-    const lines = g.children.filter(c => c.isLineSegments2);
+    const lines = this.opts.link ? g.children.filter(c => c.isLineSegments2) : [];
     lines.forEach(c => c.material.resolution.set(vw, rect.height));
     let best = null;
     for (const c of lines) {

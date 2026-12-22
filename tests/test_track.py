@@ -110,6 +110,12 @@ def test_bad_requests(svc):
         engine.compute_link(svc.store, RUN, 0)                    # a tracked run needs a tick
 
 
+@pytest.fixture(autouse=True)
+def own_times(tmp_path, monkeypatch):
+    monkeypatch.setattr(export, "TIMES", tmp_path / "times.json")         # the user's experience file stays untouched
+    export._TESTS.clear()
+
+
 def finished(job, seconds=120):
     t0 = time.time()
     while job.status == "running" and time.time() - t0 < seconds:
@@ -129,14 +135,14 @@ def test_export_equals_the_page(svc, tmp_path):
     filters = {"classes": ["los", "specular", "diffuse"], "depths": None, "materials_off": ["brick_wall"]}
     meta = finished(job := export.start(svc.store, {"run": RUN, "name": "t", "links": [3, 40], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
                                                     "diffuse": "preview", "settings": settings, "filters": filters, "device": "cpu"}, tmp_path))
-    assert meta["shape"] == [3, 14, 64] and meta["ticks"]["count"] == 3
+    assert meta["shape"] == [3, 14, 2, 32] and meta["ticks"]["count"] == 3
     for lid in (3, 40):
         H = np.load(job.out / f"H_link{lid}.npy")
         for i, t in enumerate((0, 5, 10)):
             r = engine.compute_link(svc.store, RUN, lid, {**settings, "filters": {**filters, "prune_channel": False}}, tick=t)
             a = dec(r["H0"]).reshape(14, 64, 2)
             a = a[..., 0] + 1j * a[..., 1]
-            assert np.sum(np.abs(a - H[i]) ** 2) <= 1e-9 * np.sum(np.abs(a) ** 2)
+            assert np.sum(np.abs(a - H[i].reshape(14, 64)) ** 2) <= 1e-9 * np.sum(np.abs(a) ** 2)
 
 
 def test_export_dataset_and_path_tables(svc, tmp_path):
@@ -161,6 +167,7 @@ def test_export_dataset_and_path_tables(svc, tmp_path):
 @pytest.mark.parametrize("spec, words", [
     ({"links": []}, "at least one link"), ({"links": [9999]}, "no link 9999"), ({"t1_ms": 10 ** 6}, "inside the run"),
     ({"diffuse": "preview", "settings": {"bs": {"polarization": "cross"}}}, "choose diffuse: full"),
+    ({"user_ports": "all"}, "user_ports"),
     ({"filters": {"classes": []}}, "empty"), ({"layout": "dataset", "freq": "prb"}, "RBG"),
     ({"layout": "dataset", "episode_ms": 5000}, "no whole episode"), ({"wrong": 1}, "unknown field")])
 def test_export_refuses_what_it_cannot_do(svc, spec, words):
@@ -178,16 +185,57 @@ def test_exports_are_listed_from_the_project(svc, tmp_path, monkeypatch):
     assert x["id"].endswith("_a_b") and x["status"] == "done" and x["links"] == 1 and x["request"]["links"] == [1]
 
 
-def test_cancel_leaves_a_record_and_no_data(svc, tmp_path):
-    job = export.start(svc.store, {"run": RUN, "links": "all", "device": "cpu"}, tmp_path)
+def test_stop_continue_and_discard(svc, tmp_path, monkeypatch):
+    """A stopped export goes on from its checkpoint and ends with the files of one that never stopped."""
+    monkeypatch.setenv("EXPORT_CHECKPOINT_S", "0")
+    run = svc.store.run(RUN)
+    monkeypatch.setattr(run.project, "path", tmp_path)
+    spec = {"run": RUN, "links": [0, 1, 2, 3], "t0_ms": 0, "t1_ms": 199, "step_ms": 2, "device": "cpu",
+            "settings": {"bs": {"polarization": "cross"}, "ue": {"polarization": "cross"}}}
+    whole = export.start(svc.store, {**spec, "name": "whole"}, tmp_path)
+    job = export.start(svc.store, {**spec, "name": "cut"}, tmp_path)
     t0 = time.time()
-    while not list(job.out.glob("H_*.npy")) and time.time() - t0 < 60:
+    while not (job.out / "state.json").exists() and time.time() - t0 < 60:
+        time.sleep(0.02)
+    with pytest.raises(engine.BadRequest):
+        export.discard(svc.store, RUN, job.id)                       # not while it runs
+    export.stop(svc.store, RUN, job.id)
+    while job.status == "running" and time.time() - t0 < 60:
+        time.sleep(0.05)
+    x = next(e for e in export.listing(svc.store, RUN) if e["id"] == job.id)
+    assert x["status"] == "stopped" and x["resumable"] and 0 < x["done"] < x["total"] == 400
+    export._JOBS.pop(str(job.out))                                   # as after a restart of the viewer
+    export.resume(svc.store, RUN, job.id)
+    again = export._JOBS[str(job.out)]
+    meta = finished(again)
+    finished(whole)
+    assert meta["sessions"] == 2 and meta["resumed_at"] >= x["done"]
+    for i in range(4):
+        assert np.array_equal(np.load(job.out / f"H_link{i}.npy"), np.load(whole.out / f"H_link{i}.npy"))
+    assert not (job.out / "state.json").exists()
+    with pytest.raises(engine.BadRequest):
+        export.discard(svc.store, RUN, job.id)                       # a finished export is never deleted
+    (job.out / "export.json").write_text(json.dumps({**meta, "status": "stopped"}))
+    export._JOBS.clear()
+    export.discard(svc.store, RUN, job.id)
+    assert not job.out.exists() and whole.out.exists()
+    with pytest.raises(engine.NotFound):
+        export.discard(svc.store, RUN, "../paths")
+
+
+def test_time_from_a_trial_then_from_experience(svc):
+    spec = {"run": RUN, "links": [0, 1], "t0_ms": 0, "t1_ms": 99, "paths": True, "device": "cpu"}
+    p = export.plan(svc.store, spec)
+    assert p["known"] == "typical" and p["bytes_paths"] > 0 and p["facts"]["bandwidth_hz"] == 106 * 180e3
+    export.measure(svc.store, spec)
+    t0 = time.time()
+    while (p := export.plan(svc.store, spec))["test"] == "running" and time.time() - t0 < 60:
         time.sleep(0.1)
-    export.cancel(job.id)
-    while job.status == "running" and time.time() - t0 < 90:
-        time.sleep(0.1)
-    assert job.status == json.loads((job.out / "export.json").read_text())["status"] == "cancelled"
-    assert not list(job.out.glob("*.npy"))
+    assert p["known"] == "test" and p["seconds"] > 0 and len(p["sample"]["db"]) == 14 and len(p["sample"]["db"][0]) == 32
+    wide = export.plan(svc.store, {**spec, "t1_ms": 199})             # another range: the same speed, no new trial
+    assert wide["known"] == "test" and wide["bytes_paths"] == 2 * p["bytes_paths"]
+    other = export.plan(svc.store, {**spec, "settings": {"bs": {"polarization": "cross"}}})
+    assert other["known"] == "earlier" and other["experience"] == 1
 
 
 def test_projects_root_opens_what_arrives(tmp_path):

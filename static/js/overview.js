@@ -1,63 +1,27 @@
-// Run panel: overview, health and export of the open run.
-// Overview: what the run is (window, stations, users, engine) and a top view of stations and user tracks.
-// Health: the run's own records (sizes, time per stage, monitor) and, if present, its acceptance check.
-// Export: exportpanel.js.
-import { $, h, esc, fmt, fmtInt, pct } from './util.js';
-import { exportTab, stopExportTab } from './exportpanel.js';
+// Overview: what the open run is, whether it is sound, and where its stations and users are, on one page.
+import { h, esc, fmtInt, pct } from './util.js';
 
-let ctx = null;          // {getRun, getSettings, getJson, postJson}
-let tab = 'overview';
+let ctx = null, alive = 0;          // {getRun, getJson}
+export function initOverview(c) { ctx = c; }
 
-export function initRunPanel(c) {
-  ctx = c;
-  const panel = h('div', { id: 'runPanel', hidden: true },
-    h('div', { class: 'rp-card card' },
-      h('div', { class: 'card-head' },
-        h('span', { class: 'label', id: 'rpTitle' }, 'Run'),
-        h('div', { class: 'pills', id: 'rpTabs' }),
-        h('button', { class: 'btn-round sm', id: 'rpClose', title: 'Close (Esc)' }, '×')),
-      h('div', { id: 'rpBody', class: 'rp-body' })));
-  document.body.appendChild(panel);
-  $('rpClose').onclick = close;
-  panel.addEventListener('click', e => { if (e.target === panel) close(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.hidden) close(); });
+export function showOverview(page) {
+  const r = ctx.getRun(); if (!r) return;
+  const me = ++alive, box = (title, el) => h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, title)), el);
+  const what = h('div', { class: 'card-body rp-body' }), records = h('div', { class: 'card-body rp-body' }), where = h('div', { class: 'card-body' });
+  page.replaceChildren(h('div', { class: 'ov-col' }, box('Run', what), box('Records and checks', records)), h('div', { class: 'ov-col' }, box('Stations and users', where)));
+  overview(what, r.det);
+  if (r.det.track) where.append(topView(r.det, new Set(r.det.links.map(l => l.ue))));
+  else where.append(topView({ ...r.det, track: { ue_tracks: Object.fromEntries(r.det.links.map(l => [l.point ?? l.id, [l.position]])) } }, new Set(r.det.links.map(l => l.point ?? l.id))));
+  health(records, r.det, () => me === alive);
 }
 
-export function openRunPanel(which = 'overview') {
-  const r = ctx.getRun();
-  if (!r || !r.det) return;
-  tab = which;
-  $('runPanel').hidden = false;
-  $('rpTitle').textContent = r.det.summary.name;
-  renderTabs();
-  render();
-}
-
-function close() { $('runPanel').hidden = true; stopExportTab(); }
-
-function renderTabs() {
-  const t = $('rpTabs'); t.innerHTML = '';
-  for (const [k, name] of [['overview', 'Overview'], ['health', 'Health'], ['export', 'Export']]) {
-    const b = h('button', { class: 'pill' + (k === tab ? ' on' : '') }, name);
-    b.onclick = () => { tab = k; renderTabs(); render(); };
-    t.appendChild(b);
-  }
-}
-
-function render() {
-  stopExportTab();
-  const body = $('rpBody'); body.innerHTML = '';
-  if (tab === 'export') exportTab(body, ctx, topView); else ({ overview, health })[tab](body);
-}
-
-export const kv = rows => h('table', { class: 'rp-kv' }, ...rows.filter(Boolean).map(([k, v]) =>
+const kv = rows => h('table', { class: 'rp-kv' }, ...rows.filter(Boolean).map(([k, v]) =>
   h('tr', {}, h('th', {}, k), h('td', {}, v ?? '—'))));
-export const gb = b => b === null || b === undefined ? '—' : (b >= 2 ** 30 ? (b / 2 ** 30).toFixed(2) + ' GB' : (b / 2 ** 20).toFixed(1) + ' MB');
+const gb = b => b === null || b === undefined ? '—' : (b >= 2 ** 30 ? (b / 2 ** 30).toFixed(2) + ' GB' : (b / 2 ** 20).toFixed(1) + ' MB');
 const hours = s => s === null || s === undefined ? '—' : (s >= 3600 ? (s / 3600).toFixed(2) + ' h' : Math.round(s) + ' s');
 
 // ------------------------------------------------------------------------------------------------ overview
-function overview(body) {
-  const { det } = ctx.getRun();
+function overview(body, det) {
   const i = det.info || {}, s = det.summary, tr = det.track;
   const linked = new Set(det.links.map(l => l.ue));
   body.appendChild(kv([
@@ -71,11 +35,11 @@ function overview(body) {
     ['Created', esc(s.created || '')],
     tr && ['Complete', tr.complete ? 'yes' : 'no (ticks beyond the last block have no paths)'],
   ].map(x => x && [x[0], h('span', { html: String(x[1]) })])));
-  if (tr) body.appendChild(topView(det, linked));
 }
 
-// Stations and user tracks from above. linked: users drawn in full colour; onUser(id): a click on a track.
-function topView(det, linked, onUser = null, H = 400, minW = 520) {
+// Stations and user tracks from above.
+function topView(det, linked) {
+  const H = 560, minW = 420;
   const pad = 28;
   const pts = [];
   det.stations.forEach(b => pts.push(b.position));
@@ -94,11 +58,6 @@ function topView(det, linked, onUser = null, H = 400, minW = 520) {
     const on = linked.has(+id);
     add('polyline', { points: t.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' '), fill: 'none',
       stroke: on ? '#6a4ce2' : '#c9c4dd', 'stroke-width': on ? 2.2 : 1.2 });
-    if (onUser) {                                // a wide transparent stroke is easier to hit than the track
-      const hit = add('polyline', { points: t.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' '), fill: 'none', stroke: 'transparent', 'stroke-width': 12, 'pointer-events': 'stroke', style: 'cursor:pointer' });
-      const tip = document.createElementNS(ns, 'title'); tip.textContent = `UE ${id}: click to ${on ? 'leave out' : 'add'}`; hit.appendChild(tip);
-      hit.addEventListener('click', () => onUser(+id));
-    }
     const p = t[t.length - 1];
     add('circle', { cx: X(p[0]), cy: Y(p[1]), r: on ? 3.2 : 2, fill: on ? '#6a4ce2' : '#c9c4dd' });
     if (on) {                                    // one label per 14 px cell: crowded UEs share it
@@ -106,24 +65,23 @@ function topView(det, linked, onUser = null, H = 400, minW = 520) {
       (labels[key] = labels[key] || { x: X(t[0][0]), y: Y(t[0][1]), ids: [] }).ids.push(id);
     }
   }
-  for (const L of Object.values(labels)) add('text', { x: L.x + 5, y: L.y - 5, 'font-size': 11, fill: '#3b2f78' }, `UE ${L.ids.join(', ')}`);
+  for (const L of Object.values(labels)) add('text', { x: L.x + 5, y: L.y - 5, 'font-size': 11, fill: '#3b2f78' }, `${det.track.time ? 'UE ' : ''}${L.ids.join(', ')}`);
   for (const b of det.stations) {
     add('rect', { x: X(b.position[0]) - 4, y: Y(b.position[1]) - 4, width: 8, height: 8, fill: '#ec4647' });
     add('text', { x: X(b.position[0]) + 6, y: Y(b.position[1]) + 4, 'font-size': 12, 'font-weight': 600, fill: '#a32223' }, b.name);
   }
   add('text', { x: W - pad, y: H - 6, 'font-size': 10, fill: '#888', 'text-anchor': 'end' },
-    onUser ? `${Math.round(x1 - x0)} × ${Math.round(y1 - y0)} m; click a user` : `top view, ${Math.round((x1 - x0))} × ${Math.round(y1 - y0)} m; purple: linked UEs (dot = end), grey: other UEs`);
+    `top view, ${Math.round((x1 - x0))} × ${Math.round(y1 - y0)} m; purple: linked users (dot: the end of the way), grey: others`);
   return h('div', { class: 'rp-topwrap' }, svg);
 }
 
 // ------------------------------------------------------------------------------------------------ health
-async function health(body) {
-  const { det } = ctx.getRun();
+async function health(body, det, wanted) {
   body.appendChild(h('div', { class: 'note' }, 'reading the run\'s records…'));
   let r;
   try { r = await ctx.getJson(`/api/run/health?id=${encodeURIComponent(det.summary.id)}`); }
-  catch (e) { body.innerHTML = ''; body.appendChild(h('div', { class: 'note warn' }, `Cannot read: ${esc(e.message)}`)); return; }
-  if (tab !== 'health') return;
+  catch (e) { body.replaceChildren(h('div', { class: 'note warn' }, `Cannot read: ${e.message}`)); return; }
+  if (!wanted()) return;
   body.innerHTML = '';
   const total = Object.values(r.sizes || {}).reduce((a, b) => a + b, 0);
   body.appendChild(kv([

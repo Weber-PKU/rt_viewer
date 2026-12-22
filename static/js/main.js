@@ -7,7 +7,8 @@ import { $, h, esc, fmt, fmtInt, pct, db10, debounce, decode, download, CLASSES,
 import { heatmap, lines, empty as emptyChart, attachHover } from './charts.js';
 import { antennaGrid, beamDomain, antFreq, binFreq, binRange, isEmpty, nearest, arcLength } from './dsp.js';
 import { SceneView } from './scene3d.js';
-import { initRunPanel, openRunPanel } from './runpanel.js';
+import { initOverview, showOverview } from './overview.js';
+import { initExportView, showExport, hideExport, exportOn, toggleUser, drawWorld } from './exportview.js';
 import * as THREE from 'three';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 
@@ -19,7 +20,7 @@ const S = {
   view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false, pot: 'cls' },
   filt: { bs: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, fps: 5, walkRate: 2, pinned: null, walk: null, pending: false, runGen: 0,
-  tick: 0, trackRate: 100, series: new Map(),      // tracked worlds (campus_rt.rt_run/4): the world time, power-over-time jobs
+  mode: 'explore', tick: 0, trackRate: 100, series: new Map(),      // tracked worlds (campus_rt.rt_run/4): the world time, power-over-time jobs
 };
 // A tracked world run (campus_rt.rt_run/4) reads in the same layout: its timeline is the world time of one window, and a
 // response holds one instant (the link at the current tick).
@@ -95,24 +96,23 @@ function numInput(value, { min, max, step = 1, onChange }) {
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
-  initRunPanel({ getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick,
-    getJson, postJson });
-  $('runPanelBtn').addEventListener('click', e => { e.stopPropagation(); openRunPanel('overview'); });
   scene = new SceneView($('scene'), {
-    onPickUser: l => selectLink(l.id, false, true),          // a click in the scene keeps the view
+    onPickUser: l => S.mode === 'export' ? toggleUser(l) : selectLink(l.id, false, true),          // a click in the scene keeps the view
     onHover: (hit, x, y) => sceneHover(hit, x, y),
     onClickRay: (ray, which) => { S.pinned = ray ? { ray, which } : null; scene.highlight(ray, which || 'A'); renderDetail(); drawPot(); },
   });
   agentGroup = new THREE.Group(); trackGroup = new THREE.Group();
   scene.scene.add(agentGroup, trackGroup);
-  attachHover($('charts'), $('chartTip'));
+  const page = { getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick, setTick, getJson, postJson, scene };
+  initOverview(page); initExportView(page);
+  attachHover($('charts'), $('chartTip')); attachHover($('exBelow'), $('chartTip'));
   attachHover($('modalBody'), $('chartTip'));
   $('refSave').onclick = saveRef; $('refClear').onclick = clearRef;
   pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], '3d', v => scene.setView(v));
   pills($('pickMode'), [['link', 'Link'], ['path', 'Path']], 'link', v => scene.setOpts({ pick: v }));
   setBasisPills();
   buildDrawControls();
-  $('frameBtn').onclick = () => scene.frameLink();
+  $('frameBtn').onclick = () => S.mode === 'export' ? frameRun() : scene.frameLink();
   $('layersBtn').onclick = () => { $('layers').hidden = !$('layers').hidden; $('layersBtn').classList.toggle('on', !$('layers').hidden); };
   buildLayers();
   const clip = $('clipZ'), op = $('opac');
@@ -183,7 +183,7 @@ async function init() {
   fillRunSelects(first);
   if (!first) { showWarn([{ text: 'No project open. Open a folder that holds a .rtviewer manifest (Project +).' }]); return; }
   await loadRun(first, url.get('link') ? +url.get('link') : null, url.get('tick') !== null ? +url.get('tick') : null);
-  if (['overview', 'health', 'export'].includes(url.get('panel'))) openRunPanel(url.get('panel'));   // e.g. &panel=export
+  setMode(['export', 'overview'].includes(url.get('view')) ? url.get('view') : 'explore');
   const cmp = url.get('ref') || url.get('cmp');
   if (cmp && S.runs.some(r => r.id === cmp && !r.track) && !isTrack()) {                 // a reference given in the address: that run, run settings
     const d = await runDetails(cmp);
@@ -191,6 +191,36 @@ async function init() {
     S.det.B = d; S.cmp = ['side', 'split'].includes(url.get('mode')) ? url.get('mode') : 'off';
     renderRefChip(); applyCompare(); renderLinkList(); refresh();
   }
+}
+
+// ------------------------------------------------------------------------------------------- views
+// Explore: one link in detail. Export: the whole run on the plan, with the same scene and timeline. Overview: what the run is.
+function setMode(m) {
+  const was = S.mode; S.mode = m;
+  pills($('pageMode'), [['explore', 'Explore'], ['export', 'Export'], ['overview', 'Overview']], m, setMode);
+  document.body.dataset.view = m;
+  $('app').hidden = m === 'overview'; $('ovPage').hidden = m !== 'overview';
+  if (S.playing && m !== was) togglePlay();
+  if (was === 'export' && m !== 'export') {
+    hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
+    pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], S.shape || '3d', v => scene.setView(v)); scene.setView(S.shape || '3d');
+    if (S.linkId !== null) selectLink(S.linkId);
+    requestAnimationFrame(() => { scene.resize(); renderAll(); });     // what was drawn while hidden had no size
+  }
+  if (m === 'export') {
+    if (was !== 'export') S.shape = scene.mode;
+    scene.setCompare('off'); scene.setOpts({ link: false }); scene.setStations('A', S.det.A.stations, '*', null);
+    pills($('viewMode'), [['3d', '3D'], ['plan', 'Plan']], 'plan', v => scene.setView(v)); scene.setView('plan');
+    requestAnimationFrame(() => { scene.resize(); frameRun(); });
+    if (isTrack()) { colourCarrier(); renderTrackTimeline(); }
+    showExport().then(() => { if (isTrack()) fetchWorld(S.tick); else drawWorld(); });
+  }
+  if (m === 'overview') showOverview($('ovPage'));
+  updateUrl();
+}
+function frameRun() {
+  const d = S.det.A;
+  scene.frameAll([...d.stations.map(s => s.position), ...(d.track ? d.links.flatMap(l => d.track.ue_tracks[l.ue] || []) : d.links.map(l => l.position))]);
 }
 
 function setBasisPills() {
@@ -390,6 +420,7 @@ async function loadRun(id, keepLink, tick = null) {
   buildParams();
   renderLinkList();
   selectLink(S.linkId, true);
+  if (S.mode !== 'explore') setMode(S.mode);
 }
 
 // With a reference the channel views and metrics always compare; Off / Side by side / Split acts on the 3D scene only.
@@ -429,7 +460,7 @@ function renderTrackRunCard(d) {
   ];
   $('runHead').textContent = d.summary.group;
   $('runBody').innerHTML = '';
-  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name), h('div', { class: 'run-note' }, i.note || ''),
+  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name),
     h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
     ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)));
 }
@@ -460,7 +491,7 @@ function renderRunCard(d) {
   ];
   $('runHead').textContent = d.summary.group;
   $('runBody').innerHTML = '';
-  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name), h('div', { class: 'run-note' }, i.note || ''),
+  $('runBody').append(h('div', { class: 'run-title' }, i.name || d.summary.name),
     h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)])),
     ...(d.notes || []).map(n => h('div', { class: 'note warn' }, n)));
 }
@@ -544,7 +575,7 @@ function stepLink(k) {
 }
 
 function updateUrl() {
-  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
+  history.replaceState(null, '', `?run=${encodeURIComponent(S.runA)}${S.mode === 'explore' ? '' : '&view=' + S.mode}&link=${S.linkId}${isTrack() ? '&tick=' + S.tick : ''}${S.ref ? '&ref=' + encodeURIComponent(S.ref.run) + '&mode=' + S.cmp : ''}`);
 }
 
 function currentLink() { return S.det.A && S.det.A.links.find(l => l.id === S.linkId); }
@@ -751,6 +782,7 @@ async function doRefresh(attempt = 0) {
       scene.setStations('B', detB.stations, S.resp.B.link.bs, S.resp.B.resolved);
     } else { scene.setLink('B', null); scene.setStations('B', null); }
     scene.setPaths('A', S.resp.A); scene.setPaths('B', S.resp.B);
+    if (S.mode === 'export') scene.setStations('A', S.det.A.stations, '*', null);
     if (isTrack() && a.track.tick === S.tick) applyWorld(a.track.world);
     rebindPin();
     renderAll();
@@ -997,7 +1029,8 @@ function buildDrawControls() {
 function sceneHover(hit, x, y) {
   if (!hit) { tip.hidden = true; return; }
   tip.innerHTML = '';
-  if (hit.kind === 'user' && isTrack()) {
+  if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, isTrack() ? `UE ${hit.link.ue}` : `Point ${hit.link.point ?? hit.link.id}`), h('div', { class: 'mono' }, 'click: add or leave out its links'));
+  else if (hit.kind === 'user' && isTrack()) {
     const l = hit.link;
     tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), h('div', { class: 'mono' }, `station ${l.bs} · tick ${S.tick} ms`));
   } else if (hit.kind === 'user') {
@@ -1073,6 +1106,7 @@ function renderTrackTimeline() {
   const ticks = $('scrubTicks'), labels = $('tlLabels'); ticks.innerHTML = ''; labels.innerHTML = '';
   if (span / T.preview_ms <= 400) for (let t = T.start_ms; t <= T.stop_ms; t += T.preview_ms) ticks.append(h('i', { style: { left: ((t - T.start_ms) / Math.max(1, span) * 100) + '%' } }));
   for (let k = 0; k <= 4; k++) labels.append(h('span', { style: { left: (k * 25) + '%' } }, `${Math.round(T.start_ms + span * k / 4)}${k === 4 ? ' ms' : ''}`));
+  if (!A) { trackReadout(); return; }                        // no link computed yet (the page opened on another view)
   const d = A.track.preview_distance_ms;
   $('tlNote').textContent = `rays: ${A.track.preview_tick} ms`;
   $('tlNote').title = `The 3D rays come from the preview at ${A.track.preview_tick} ms (${d === 0 ? 'this tick' : Math.abs(d) + ' ms ' + (d < 0 ? 'before' : 'after')}): per-ms paths store no interaction points, so their geometry is drawn from the nearest 100 ms preview. Power, metrics and channel are exact at this tick. Ticks on the scrubber mark the previews.`;
@@ -1095,6 +1129,7 @@ function setTick(t) {
   t = Math.round(+t); if (!isFinite(t)) return;
   t = clamp(t, T.start_ms, T.stop_ms);
   if (t === S.tick && S.resp.A && S.resp.A.track && S.resp.A.track.tick === t) return;
+  if (S.mode === 'export') { S.tick = t; trackReadout(); fetchWorld(t); updateUrl(); return; }
   S.tick = t; trackReadout(); if (!S.playing) fetchWorld(t); drawPot(); updateUrl(); refreshTick();   // playing: the response brings the world
 
 }
@@ -1114,7 +1149,7 @@ let worldBusy = false, worldNext = null;
 async function fetchWorld(t) {                               // cheap: poses only, so that scrubbing is smooth
   if (worldBusy) { worldNext = t; return; }
   worldBusy = true;
-  try { const w = await postJson('/api/track/world', { run: S.runA, tick: t }); if (w.tick === S.tick) applyWorld(w); } catch (e) { /* the link response follows */ }
+  try { const w = await postJson('/api/track/world', { run: S.runA, tick: t }); if (w.tick === S.tick || S.mode === 'export') applyWorld(w); } catch (e) { /* the link response follows */ }
   worldBusy = false;
   if (worldNext !== null) { worldNext = null; fetchWorld(S.tick); }
 }
@@ -1225,7 +1260,7 @@ function togglePlay() {
     const due = now - shown >= 1000 / (S.fps || 5);          // at most S.fps frames per second (default 5)
     if (isTrack()) {                                        // the next tick once the last response has arrived
       acc += (now - last) / 1000 * S.trackRate; last = now;
-      if (!S.pending && due && acc >= 1) { shown = now; const T = TR().time, adv = Math.floor(acc); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
+      if (!(S.mode === 'export' ? worldBusy : S.pending) && due && acc >= 1) { shown = now; const T = TR().time, adv = Math.floor(acc); acc -= adv; setTick(S.tick + adv > T.stop_ms ? T.start_ms : S.tick + adv); }
       else if (S.pending) acc = Math.min(acc, Math.max(50, S.trackRate / (S.fps || 5)));
       playT = requestAnimationFrame(tick); return;
     }
@@ -1544,7 +1579,7 @@ function buildTracks(d) {
   applyTracks();
 }
 function applyTracks() {
-  const sel = isTrack() && currentLink() ? currentLink().ue : null;
+  const sel = isTrack() && S.mode !== 'export' && currentLink() ? currentLink().ue : null;
   for (const [ue, ln] of trackLines) {
     const on = ue === sel;
     ln.material.color.set(on ? 0x6a4ce2 : 0x7a7a7a); ln.material.opacity = on ? 0.95 : 0.4; ln.renderOrder = on ? 3 : 1;
@@ -1552,17 +1587,18 @@ function applyTracks() {
   scene.render();
 }
 function colourCarrier() {
-  const l = currentLink(), ue = l && isTrack() && TR().ues.find(u => u.id === l.ue);
+  const l = S.mode === 'export' ? null : currentLink(), ue = l && isTrack() && TR().ues.find(u => u.id === l.ue);
   for (const [id, g] of agentObjs) for (const m of g.children) m.material.color.set(ue && ue.agent === id ? '#6a4ce2' : (AGENT_COLOR[m.userData.part] || '#999999'));
   scene.render();
 }
 // Agents and users at the poses of one tick; the users are those of the station of the current link.
 function applyWorld(w) {
-  if (!isTrack() || w.tick !== S.tick) return;
+  if (!isTrack() || w.tick !== S.tick && S.mode !== 'export') return;
   S.worldNow = w;
   const shown = new Set(w.agents.id);
   for (const [id, g] of agentObjs) if (!shown.has(id)) g.visible = false;
   w.agents.id.forEach((id, i) => { const g = agentObjs.get(id); if (g) { g.visible = true; g.position.set(w.agents.x[i], w.agents.y[i], 0); g.rotation.z = w.agents.yaw[i]; } });
+  if (S.mode === 'export') { drawWorld({ ...w, run: S.runA }); return; }
   const bs = (currentLink() || {}).bs, pos = new Map(w.ues.id.map((id, i) => [id, w.ues.pos[i]]));
   scene.setUsers(S.det.A.links.filter(l => l.bs === bs && pos.has(l.ue)).map(l => ({ ...l, position: pos.get(l.ue), los: l.id === S.linkId })));
   scene.render();

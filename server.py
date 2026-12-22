@@ -326,15 +326,19 @@ class Handler(BaseHTTPRequestHandler):
             pr = self.store.close_project(self._need(b, "key"))
             projects.forget(pr.path)
             return self._json({"ok": True})
-        if u.path in ("/api/export/plan", "/api/export/start", "/api/export/cancel", "/api/export/server"):
+        if u.path in ("/api/export/stop", "/api/export/resume", "/api/export/discard"):
             import export
-            if u.path == "/api/export/cancel":
-                return self._json(export.cancel(self._need(b, "id")))
+            fn = {"stop": export.stop, "resume": export.resume, "discard": export.discard}[u.path.rsplit("/", 1)[1]]
+            return self._json(fn(self.store, self._need(b, "run"), self._need(b, "id")))
+        if u.path in ("/api/export/plan", "/api/export/start", "/api/export/server", "/api/export/test"):
+            import export
             spec = self._need(b, "spec")
             if not isinstance(spec, dict) or "run" not in spec:
                 raise HttpError(400, "spec must be an object with a run")
             if u.path == "/api/export/plan":
                 return self._json(export.plan(self.store, spec))
+            if u.path == "/api/export/test":
+                return self._json(export.measure(self.store, spec))
             if u.path == "/api/export/server":
                 return self._json(export.server_commands(self.store, spec))
             run = self.store.run(spec["run"])

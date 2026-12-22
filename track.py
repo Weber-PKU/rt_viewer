@@ -346,7 +346,8 @@ class TrackInfo:
                 "project": self.project.summary(), "library": self.lib.describe() if self.lib else None,
                 "notes": self.notes + ([] if self.info.get("complete", True) else
                                        ["This run is not marked complete: ticks beyond the last written block have no paths."]),
-                "track": {"time": self.summary()["time"], "agents": agents, "ues": [{"id": u["id"], "agent": u["agent_id"]} for u in p.ues],
+                "track": {"ue_track_start": {str(u["id"]): int(ticks[np.argmax(tpres[:, k])]) for k, u in enumerate(p.ues)},
+                          "time": self.summary()["time"], "agents": agents, "ues": [{"id": u["id"], "agent": u["agent_id"]} for u in p.ues],
                           "ue_tracks": tracks, "passes": [n for n in TRACKED_PASSES if any(self.has_pass(bs, n) for bs in self.stations)],
                           "orientation_policy": p.policy, "complete": bool(self.info.get("complete", True))}}
 

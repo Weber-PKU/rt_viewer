@@ -1,5 +1,6 @@
 // The chart Over time of a tracking run: curves stored with the run, and those computed on request.
-import { CLASS_COLOR, CLASS_NAME, decode, h } from './util.js';
+import { CLASS_NAME, decode, h } from './util.js';
+import { CLASS_COLOR, paint } from './theme.js';
 import { empty as emptyChart, lines } from './charts.js';
 import { clamp, forLink, frameCount, isTrack, postJson, S, stepMs, TR } from './state.js';
 import { canvasesFor, chartEls, drawChart, drawModal } from './channelviews.js';
@@ -7,10 +8,10 @@ import { setTick } from './timeline.js';
 
 // Curves stored with the run (sim/data/curves.py of the engine): [array, colour, name, factor].
 export const CURVES = {
-  delay: { name: 'delay spread', unit: 'ns', note: 'RMS delay spread', lines: [['delay_ns', '#191919', 'delay spread']] },
-  angle: { name: 'angular spread', unit: 'deg', note: 'circular angular spreads (3GPP TR 38.901)', lines: [['asd_deg', '#e4572e', 'azimuth, station'], ['asa_deg', '#6a4ce2', 'azimuth, user'], ['zsd_deg', '#c9a227', 'zenith, station'], ['zsa_deg', '#17a398', 'zenith, user']] },
-  k: { name: 'K factor', unit: 'dB', signed: true, note: 'line of sight over all other paths; empty without line of sight', lines: [['k_db', '#191919', 'K factor']] },
-  doppler: { name: 'largest Doppler', unit: 'Hz', note: 'largest Doppler shift among the paths within 20 dB of the strongest', lines: [['doppler_hz', '#191919', 'Doppler']] },
+  delay: { name: 'delay spread', unit: 'ns', note: 'RMS delay spread', lines: [['delay_ns', 'ink', 'delay spread']] },
+  angle: { name: 'angular spread', unit: 'deg', note: 'circular angular spreads (3GPP TR 38.901)', lines: [['asd_deg', '#e4572e', 'azimuth, station'], ['asa_deg', 'accent', 'azimuth, user'], ['zsd_deg', '#c9a227', 'zenith, station'], ['zsa_deg', '#17a398', 'zenith, user']] },
+  k: { name: 'K factor', unit: 'dB', signed: true, note: 'line of sight over all other paths; empty without line of sight', lines: [['k_db', 'ink', 'K factor']] },
+  doppler: { name: 'largest Doppler', unit: 'Hz', note: 'largest Doppler shift among the paths within 20 dB of the strongest', lines: [['doppler_hz', 'ink', 'Doppler']] },
   switched: { name: 'power switched', unit: '%', note: 'share of the power that appeared or vanished since the solution before', lines: [['switched', '#e4572e', 'switched', 100]] },
 };
 
@@ -59,11 +60,11 @@ export function drawPotChart(plot, sub) {
   if (S.view.pot === 'snr') {                                  // the Metrics card's SNR, exact, every 10 ms, with the current Parameters
     const set = forLink(S.settings, S.det.A, S.linkId);
     const sn = ensureSeries('snr', JSON.stringify(set), set);
-    const vl = [{ x: S.tick, color: '#6a4ce2', dash: [] }];
+    const vl = [{ x: S.tick, color: 'accent', dash: [] }];
     if (!sn.names.length) { sub.textContent = ''; return emptyChart(cv, sn.error ? sn.error : 'computing the SNR …'); }
     sub.textContent = (sn.status === 'running' ? `computing ${Math.round(sn.done / sn.n * 100)}% · ` : '') + (sn.error ? sn.error + ' · ' : '')
       + `link ${S.linkId} · SNR of the Metrics card (panel, current Parameters), every ${sn.step} ms · click to move the time`;
-    return lines(cv, [{ y: sn.arrays.snr, x0: sn.t0 - sn.step / 2, dx: sn.step, color: '#191919', width: 2, name: 'SNR' }],
+    return lines(cv, [{ y: sn.arrays.snr, x0: sn.t0 - sn.step / 2, dx: sn.step, color: 'ink', width: 2, name: 'SNR' }],
       { x: [T.start_ms, T.stop_ms], vlines: vl, pad: 4, xlabel: 'tick (ms)', ylabel: 'SNR (dB)', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
   }
   if (CURVES[S.view.pot]) {                                     // stored with the run
@@ -71,24 +72,24 @@ export function drawPotChart(plot, sub) {
     if (!cu.names.length || cu.error) { sub.textContent = ''; return emptyChart(cv, cu.error || 'reading …'); }
     c.lines.forEach(([nm, color, name, k]) => add(cu, nm, { y: k ? cu.arrays[nm].map(v => v * k) : cu.arrays[nm], color, width: 1.6, name }));
     const all = ser.flatMap(s => [...s.y]).filter(isFinite), lo = Math.min(0, ...[Math.min(...sample(all))]), hi = Math.max(...sample(all));
-    sub.replaceChildren(what, ...(c.lines.length > 1 ? c.lines.flatMap(([, color, name]) => [' · ', h('span', { style: { color, fontWeight: 600 } }, name)]) : []), ' · click to move the time');
-    return lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: [{ x: S.tick, color: '#6a4ce2', dash: [] }], ylim: all.length ? [c.signed ? lo - 2 : 0, hi * 1.08 + 1e-6] : [0, 1], xlabel: 'time (ms)', ylabel: c.unit, xname: 't', xunit: 'ms', xdigits: stepMs() < 1 ? 3 : 0, ml: POT_ML });
+    sub.replaceChildren(what, ...(c.lines.length > 1 ? c.lines.flatMap(([, color, name]) => [' · ', h('span', { style: { color: paint(color), fontWeight: 600 } }, name)]) : []), ' · click to move the time');
+    return lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: [{ x: S.tick, color: 'accent', dash: [] }], ylim: all.length ? [c.signed ? lo - 2 : 0, hi * 1.08 + 1e-6] : [0, 1], xlabel: 'time (ms)', ylabel: c.unit, xname: 't', xunit: 'ms', xdigits: stepMs() < 1 ? 3 : 0, ml: POT_ML });
   }
   if (S.view.pot === 'cls') {
-    ['los', 'specular', 'diffraction', 'transmission'].forEach(c => add(tot, c, { color: { los: CLASS_COLOR.los, specular: CLASS_COLOR.specular, diffraction: CLASS_COLOR.diffraction, transmission: '#9a55c9' }[c], width: 1.2, name: c === 'transmission' ? 'Transmission' : CLASS_NAME[c] }));
+    ['los', 'specular', 'diffraction', 'transmission'].forEach(c => add(tot, c, { color: { los: CLASS_COLOR.los, specular: CLASS_COLOR.specular, diffraction: CLASS_COLOR.diffraction, transmission: CLASS_COLOR.transmission }[c], width: 1.2, name: c === 'transmission' ? 'Transmission' : CLASS_NAME[c] }));
   } else {
     const ps = ensureSeries('paths', null);
     ps.names.forEach((nm, i) => { const m = ps.meta[i]; add(ps, nm, { color: PATH_COLORS[i % PATH_COLORS.length], width: 1.3, name: `${m.seq || 'LOS'} ${(m.objs || []).map(o => o.replace(/^campus-/, '')).join(' → ')}`.trim() }); });
     if (ps.status === 'running') note = ` · ranking paths (${ps.phase})`;
     if (ps.error) note = ' · ' + ps.error;
   }
-  add(tot, 'strongest', { color: '#8a8a8a', width: 1.2, dash: [4, 3], name: 'strongest path' });
-  add(tot, 'total', { color: '#191919', width: 2, name: 'total' });
+  add(tot, 'strongest', { color: 'ink-3', width: 1.2, dash: [4, 3], name: 'strongest path' });
+  add(tot, 'total', { color: 'ink', width: 2, name: 'total' });
   const p = S.pinned && S.pinned.ray && S.pinned.ray.chain != null ? S.pinned.ray : null;
-  if (p) { const ss = ensureSeries('paths', [[p.pass, p.chain]]); if (ss.names.length) add(ss, ss.names[0], { color: '#6a4ce2', width: 2.4, name: 'pinned path' }); }
-  const vl = [{ x: S.tick, color: '#6a4ce2', dash: [] }];
+  if (p) { const ss = ensureSeries('paths', [[p.pass, p.chain]]); if (ss.names.length) add(ss, ss.names[0], { color: 'accent', width: 2.4, name: 'pinned path' }); }
+  const vl = [{ x: S.tick, color: 'accent', dash: [] }];
   const pt = S.resp.A && S.resp.A.track && S.resp.A.track.preview_tick;
-  if (pt != null) vl.push({ x: pt, color: '#b9b9b9', dash: [2, 3] });
+  if (pt != null) vl.push({ x: pt, color: 'axis', dash: [2, 3] });
   sub.textContent = (tot.status === 'running' ? `reading blocks ${Math.round(tot.done / tot.n * 100)}% · ` : '') + `link ${S.linkId} · path gain, without diffuse · click to move the time${note}`;
   lines(cv, ser, { x: [T.start_ms, T.stop_ms], vlines: vl, range: 70, pad: 4, floorGaps: true, xlabel: 'tick (ms)', ylabel: 'dB', xname: 'tick', xunit: 'ms', xdigits: 0, ml: POT_ML });
 }

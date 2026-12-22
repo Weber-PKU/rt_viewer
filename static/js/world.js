@@ -1,6 +1,7 @@
 // A tracking run in the scene: people, cars and user tracks at the present time.
 import * as THREE from 'three';
 import { $ } from './util.js';
+import { color, paint } from './theme.js';
 import { currentLink, isTrack, postJson, S, scene, TR } from './state.js';
 import { chartEls, CHARTS } from './channelviews.js';
 import { drawWorld } from './exportview.js';
@@ -13,7 +14,8 @@ export function initWorld() {
   agentGroup = new THREE.Group(); trackGroup = new THREE.Group();
   scene.scene.add(agentGroup, trackGroup);
 }
-const AGENT_COLOR = { body: '#6f86a6', rider: '#6f86a6', cycle: '#4d4d4d', shell: '#8d939b', windows: '#a9c9dd', cabin: '#8d939b' };
+const AGENT_COLOR = { body: 'body', rider: 'body', cycle: 'body-3', shell: 'body-2', windows: 'glass-blue', cabin: 'body-2' };      // names of theme.js
+const agentColor = part => paint(AGENT_COLOR[part] || 'body-2');
 export let worldBusy = false, worldNext = null;
 export async function fetchWorld(t) {                               // cheap: poses only, so that scrubbing is smooth
   if (worldBusy) { worldNext = t; return; }
@@ -53,7 +55,7 @@ export async function buildAgents(d) {
     const g = new THREE.Group(); g.visible = false;
     for (const p of a.parts) {
       const geo = partGeo.get(run + p); if (!geo) continue;
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: AGENT_COLOR[p] || '#999999', flatShading: true }));
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: agentColor(p), flatShading: true }));
       m.userData = { part: p }; g.add(m);
     }
     agentObjs.set(a.id, g); agentGroup.add(g);
@@ -68,7 +70,7 @@ export function buildTracks(d) {
   for (const [ue, pts] of Object.entries(d.track.ue_tracks)) {
     if (pts.length < 2) continue;
     const geo = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], 0.15)));
-    const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x7a7a7a, transparent: true, opacity: 0.4 }));
+    const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: color['ink-3'], transparent: true, opacity: 0.4 }));
     trackLines.set(+ue, ln); trackGroup.add(ln);
   }
   applyTracks();
@@ -78,14 +80,14 @@ export function applyTracks() {
   const sel = isTrack() && S.mode !== 'export' && currentLink() ? currentLink().ue : null;
   for (const [ue, ln] of trackLines) {
     const on = ue === sel;
-    ln.material.color.set(on ? 0x6a4ce2 : 0x7a7a7a); ln.material.opacity = on ? 0.95 : 0.4; ln.renderOrder = on ? 3 : 1;
+    ln.material.color.set(on ? color.accent : color['ink-3']); ln.material.opacity = on ? 0.95 : 0.4; ln.renderOrder = on ? 3 : 1;
   }
   scene.render();
 }
 
 export function colourCarrier() {
   const l = S.mode === 'export' ? null : currentLink(), ue = l && isTrack() && TR().ues.find(u => u.id === l.ue);
-  for (const [id, g] of agentObjs) for (const m of g.children) m.material.color.set(ue && ue.agent === id ? '#6a4ce2' : (AGENT_COLOR[m.userData.part] || '#999999'));
+  for (const [id, g] of agentObjs) for (const m of g.children) m.material.color.set(ue && ue.agent === id ? color.accent : agentColor(m.userData.part));
   scene.render();
 }
 

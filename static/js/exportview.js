@@ -4,7 +4,8 @@
 // Every rule lives in the export tool (sim/data/exportspec.py of the engine): the page builds a request and shows what the
 // server says about it (/api/export/plan).
 import * as THREE from 'three';
-import { $, h, fmt, fmtInt, debounce, copyText, hz, CLASSES, CLASS_NAME, ACCENT } from './util.js';
+import { $, h, fmt, fmtInt, debounce, copyText, hz, CLASSES, CLASS_NAME } from './util.js';
+import { color } from './theme.js';
 import { heatmap, empty } from './charts.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
@@ -198,10 +199,10 @@ export function drawWorld(w = null) {
   const pos = new Map();
   if (det.track) { if (!w || w.run !== det.summary.id) return; w.ues.id.forEach((id, i) => pos.set(id, w.ues.pos[i])); } else for (const l of det.links) pos.set(userOf(l) ?? l.id, l.position);
   const key = l => userOf(l) ?? l.id, sel = new Set(chosen().map(key)), one = new Map(det.links.map(l => [key(l), l]));
-  C.scene.setUsers([...one].filter(([k]) => pos.has(k)).map(([k, l]) => ({ ...l, position: pos.get(k), color: sel.has(k) ? 0x6a4ce2 : 0xa9a9a6 })));
+  C.scene.setUsers([...one].filter(([k]) => pos.has(k)).map(([k, l]) => ({ ...l, position: pos.get(k), color: sel.has(k) ? color.accent : color['user-off'] })));
   C.scene.setMarks([...one].filter(([k]) => pos.has(k)).map(([k]) => ({ id: k, text: det.track ? `UE ${k}` : `${k}`, pos: pos.get(k), dim: !sel.has(k) })));
   for (const c of [...marks.children]) { marks.remove(c); c.geometry.dispose(); c.material.dispose(); }
-  const line = (pts, opacity, z = 0) => { const m = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], z || p[2]))), new THREE.LineBasicMaterial({ color: 0x6a4ce2, transparent: true, opacity, depthTest: false })); m.renderOrder = 6; marks.add(m); };
+  const line = (pts, opacity, z = 0) => { const m = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], z || p[2]))), new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity, depthTest: false })); m.renderOrder = 6; marks.add(m); };
   const st = new Map(det.stations.map(s => [s.name, s.position])), n = X.links.size;
   for (const l of chosen()) if (pos.has(key(l))) line([st.get(l.bs), pos.get(key(l))], n > 60 ? 0.2 : n > 16 ? 0.32 : 0.55);
   if (det.track) for (const u of sel) {                      // the way each chosen user goes during the chosen time
@@ -226,14 +227,14 @@ function drawTime() {
   const add = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); return e; };
   const x = t => (t - T.start_ms) / L * W, cur = Object.entries(ov.links).filter(([i]) => X.links.has(+i));
   const v = cur.flatMap(([, s]) => s.db.filter(d => d !== null)), lo = Math.min(...v), hi = Math.max(...v);
-  add('rect', { x: x(X.t0), y: 0, width: Math.max(2, x(X.t1) - x(X.t0)), height: H, fill: 'rgba(106,76,226,0.10)' });
+  add('rect', { x: x(X.t0), y: 0, width: Math.max(2, x(X.t1) - x(X.t0)), height: H, fill: 'var(--accent-soft)' });
   for (const [, s] of cur) {
     let d = '', pen = false;
     s.db.forEach((p, i) => { if (p === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(ov.t_ms[i]).toFixed(1)} ${(6 + (hi - p) / Math.max(hi - lo, 1) * (H - 12)).toFixed(1)}`; pen = true; });
-    add('path', { d, fill: 'none', stroke: ACCENT, 'stroke-width': 1, 'stroke-opacity': cur.length > 8 ? 0.35 : 0.75, 'vector-effect': 'non-scaling-stroke' });
+    add('path', { d, fill: 'none', stroke: color.accent, 'stroke-width': 1, 'stroke-opacity': cur.length > 8 ? 0.35 : 0.75, 'vector-effect': 'non-scaling-stroke' });
   }
-  for (const t of [X.t0, X.t1]) add('line', { x1: x(t), x2: x(t), y1: 0, y2: H, stroke: ACCENT, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' });
-  add('line', { class: 'now', x1: 0, x2: 0, y1: 0, y2: H, stroke: '#191919', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' });
+  for (const t of [X.t0, X.t1]) add('line', { x1: x(t), x2: x(t), y1: 0, y2: H, stroke: color.accent, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' });
+  add('line', { class: 'now', x1: 0, x2: 0, y1: 0, y2: H, stroke: color.ink, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' });
   el.chart.replaceChildren(svg, h('div', { class: 'xp-axis mono dim' }, h('span', {}, `${T.start_ms} ms`), h('span', {}, v.length ? `${fmt(lo, 0)} to ${fmt(hi, 0)} dB · drag: range · click: time` : 'drag: range · click: time'), h('span', {}, `${T.stop_ms} ms`)));
   drawNow();
   const s = $('scrubRange'); s.hidden = false; s.style.left = x(X.t0) / 10 + '%'; s.style.width = (x(X.t1) - x(X.t0)) / 10 + '%';

@@ -30,7 +30,7 @@ export function setRatePills() {
 export function renderTrackTimeline() {
   const T = TR().time, span = T.stop_ms - T.start_ms, A = S.resp.A;
   $('play').disabled = span <= 0;
-  $('scrubTrack').style.background = '#dedcef';
+  $('scrubTrack').style.background = 'var(--track)';
   const ticks = $('scrubTicks'), labels = $('tlLabels'); ticks.innerHTML = ''; labels.innerHTML = '';
   if (span / T.preview_ms <= 400) for (let t = T.start_ms; t <= T.stop_ms; t += T.preview_ms) ticks.append(h('i', { style: { left: ((t - T.start_ms) / Math.max(1, span) * 100) + '%' } }));
   for (let k = 0; k <= 4; k++) labels.append(h('span', { style: { left: (k * 25) + '%' } }, `${Math.round(T.start_ms + span * k / 4)}${k === 4 ? ' ms' : ''}`));
@@ -83,7 +83,7 @@ export function renderTimeline() {
   ticks.innerHTML = ''; labels.innerHTML = '';
   $('play').disabled = T <= 1;
   if (T <= 1) {                                                // a single instant: nothing to scrub or play
-    track.style.background = '#dedcef';
+    track.style.background = 'var(--track)';
     labels.append(h('span', { style: { left: '0%' } }, 'single instant, t = 0'));
     $('tlNote').textContent = 'One frame: set a span in Frames to see the channel evolve';
     setFrame(0, false);
@@ -91,7 +91,7 @@ export function renderTimeline() {
   }
   const tv = r.t_valid_s;
   const frac = tv ? Math.min(1, tv / tEnd) : 1;
-  track.style.background = frac >= 1 ? '#dedcef' : `linear-gradient(90deg, #dedcef 0 ${frac * 100}%, #f6c48f ${frac * 100}% 100%)`;
+  track.style.background = frac >= 1 ? 'var(--track)' : `linear-gradient(90deg, var(--track) 0 ${frac * 100}%, var(--track-off) ${frac * 100}% 100%)`;
   const step = niceStep(tEnd * 1e3, 10);
   for (let t = 0; t <= tEnd * 1e3 + 1e-6; t += step) ticks.append(h('i', { style: { left: (t / (tEnd * 1e3) * 100) + '%' } }));
   labels.append(h('span', { style: { left: '0%' } }, '0 ms'));
@@ -108,7 +108,7 @@ const niceStep = (span, n) => { if (!(span > 0)) return 1; const s0 = span / n, 
 function renderWalkTimeline() {
   const n = S.walk.links.length, i = S.walk.links.indexOf(S.linkId);
   $('play').disabled = n <= 1;
-  $('scrubTrack').style.background = '#dedcef';
+  $('scrubTrack').style.background = 'var(--track)';
   const ticks = $('scrubTicks'); ticks.innerHTML = '';
   const every = Math.max(1, Math.ceil(n / 60));
   for (let k = 0; k < n; k += every) ticks.append(h('i', { style: { left: (k / Math.max(1, n - 1) * 100) + '%' } }));

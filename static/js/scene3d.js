@@ -7,7 +7,8 @@ import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CLASSES, CLASS_COLOR, ACCENT, matColor, GROUND, seq, hexToRgb, drawnRelMin } from './util.js';
+import { CLASSES, GROUND, drawnRelMin } from './util.js';
+import { CLASS_COLOR, color, hexToRgb, matColor, seq } from './theme.js';
 
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
 const SIDES = ['A', 'B'];
@@ -30,7 +31,7 @@ export class SceneView {
     this.el = el; this.cb = cb;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
-    this.renderer.setClearColor(0xffffff, 1);
+    this.renderer.setClearColor(color.sky, 1);
     this.renderer.localClippingEnabled = true;
     el.append(this.renderer.domElement);
     this.scene = new THREE.Scene();
@@ -86,16 +87,16 @@ export class SceneView {
   }
 
   // ------------------------------------------------------------------ buildings
-  // Loads into a fresh group and swaps it in at the end; a newer call makes an older one drop its results.
-  async loadScene(runId, files, materialOf) {
+  // files: [{url, key}], a PLY and its material each. Loads into a fresh group and swaps it in at the end; a newer call makes
+  // an older one drop its results.
+  async loadScene(files) {
     const token = ++this.sceneToken;
     const g = new THREE.Group(), meshes = [];
     const loader = new PLYLoader();
     const box = new THREE.Box3();
-    await Promise.all(files.map(f => new Promise(res => {
-      loader.load(`/api/scene?run=${encodeURIComponent(runId)}&file=${encodeURIComponent(f)}`, geom => {
+    await Promise.all(files.map(({ url, key }) => new Promise(res => {
+      loader.load(url, geom => {
         if (token !== this.sceneToken) { geom.dispose(); res(); return; }
-        const key = materialOf(f);
         const ground = GROUND.has(key);
         geom.computeVertexNormals();
         const mat = new THREE.MeshLambertMaterial({ color: matColor(key), flatShading: true, side: THREE.DoubleSide,
@@ -106,7 +107,7 @@ export class SceneView {
         g.add(mesh); meshes.push(mesh);
         if (!ground && key !== 'tree_wood') {
           const eg = new THREE.EdgesGeometry(geom, 25);
-          const lm = new THREE.LineBasicMaterial({ color: 0x9d9d98, transparent: true, opacity: 0.45 * this.opacity, clippingPlanes: [this.clip], depthWrite: false });
+          const lm = new THREE.LineBasicMaterial({ color: color.edge, transparent: true, opacity: 0.45 * this.opacity, clippingPlanes: [this.clip], depthWrite: false });
           const ls = new THREE.LineSegments(eg, lm); ls.userData = { edge: true }; ls.renderOrder = 2; g.add(ls);
         }
         if (!ground) { geom.computeBoundingBox(); box.union(geom.boundingBox); }
@@ -117,6 +118,13 @@ export class SceneView {
     this.scene.remove(this.groups.buildings); clearGroup(this.groups.buildings);
     this.groups.buildings = g; this.scene.add(g); this.meshes = meshes;
     this.bounds = box;
+    this.render();
+  }
+
+  // The colours of the present theme for what stays in the scene; stations, users and rays take them when drawn again.
+  retheme() {
+    this.renderer.setClearColor(color.sky, 1);
+    for (const c of this.groups.buildings.children) c.material.color.set(c.userData.edge ? color.edge : matColor(c.userData.key));
     this.render();
   }
 
@@ -154,7 +162,7 @@ export class SceneView {
       mast.rotation.x = Math.PI / 2; mast.position.z = -s.position[2] / 2; outer.add(mast);
       const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); outer.add(rot);
       const W = arr.num_cols * arr.horizontal_spacing * lam * PANEL_SCALE, H = arr.num_rows * arr.vertical_spacing * lam * PANEL_SCALE;
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, W, H), new THREE.MeshLambertMaterial({ color: 0x2a2a2a, transparent: !isA, opacity: op }));
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, W, H), new THREE.MeshLambertMaterial({ color: color.board, transparent: !isA, opacity: op }));
       rot.add(board);
       const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(Math.min(W / arr.num_cols, H / arr.num_rows) * 0.26, 10),
         new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: !isA, opacity: op }), arr.num_rows * arr.num_cols);
@@ -166,17 +174,17 @@ export class SceneView {
       }
       rot.add(dots);
       const L = 16;
-      const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), L, isA ? 0x191919 : 0x8a8a8a, 2.0, 1.0);
+      const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), L, isA ? color.ink : color['ink-3'], 2.0, 1.0);
       if (!isA) { arrow.line.material.transparent = true; arrow.line.material.opacity = 0.5; arrow.cone.material.transparent = true; arrow.cone.material.opacity = 0.5; }
       rot.add(arrow);
       if (isA && this.opts.showBeam && arr.pattern === 'tr38901') {
         const Lb = 26, half = 32.5 * Math.PI / 180, R = Lb * Math.tan(half);
         const cg = new THREE.ConeGeometry(R, Lb, 48, 1, true); cg.translate(0, -Lb / 2, 0); cg.rotateZ(Math.PI / 2);
-        const cone = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
+        const cone = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
         rot.add(cone);
         const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 64 }, (_, i) => {
           const a = i / 64 * 2 * Math.PI; return new THREE.Vector3(Lb, R * Math.cos(a), R * Math.sin(a));
-        })), new THREE.LineBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.35 }));
+        })), new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35 }));
         rot.add(ring);
       }
       const lab = document.createElement('div');
@@ -204,7 +212,7 @@ export class SceneView {
     links.forEach((l, i) => {
       m4.makeTranslation(l.position[0], l.position[1], l.position[2]);
       mesh.setMatrixAt(i, m4);
-      mesh.setColorAt(i, col.set(l.color ?? (l.los ? 0x5d5d5d : 0xb9b9b6)));
+      mesh.setColorAt(i, col.set(l.color ?? (l.los ? color.user : color['user-off'])));
     });
     mesh.instanceColor.needsUpdate = true;
     mesh.visible = this.opts.showUsers;
@@ -220,12 +228,12 @@ export class SceneView {
     if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
-    ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.75, 20, 14), new THREE.MeshLambertMaterial({ color: ACCENT })));
+    ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.75, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })));
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 8), new THREE.MeshLambertMaterial({ color: 0x191919 }));
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 8), new THREE.MeshLambertMaterial({ color: color.ink }));
     rod.rotation.x = Math.PI / 2; rot.add(rod);                                    // local z: the axis of a V element
-    rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, 0x191919, 0.8, 0.45));
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.6, 40), new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+    rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, color.ink, 0.8, 0.45));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.6, 40), new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
     ring.position.z = -link.position[2] + 0.05; ue.add(ring);
     if (resolved && resolved.speed_mps > 0) {
       const v = new THREE.Vector3().fromArray(resolved.velocity).normalize();
@@ -369,7 +377,7 @@ export class SceneView {
       const p = ray.pts, pos = [];
       for (let k = 0; k + 5 < p.length; k += 3) pos.push(p[k], p[k + 1], p[k + 2], p[k + 3], p[k + 4], p[k + 5]);
       geo.setPositions(pos);
-      const mat = new LineMaterial({ linewidth: 5, color: 0x191919, worldUnits: false, depthTest: false, transparent: true, opacity: 0.9 });
+      const mat = new LineMaterial({ linewidth: 5, color: color.ink, worldUnits: false, depthTest: false, transparent: true, opacity: 0.9 });
       mat.resolution.set(this.el.clientWidth, this.el.clientHeight);
       const ls = new LineSegments2(geo, mat); ls.renderOrder = 20; g.add(ls);
       const geo2 = new LineSegmentsGeometry(); geo2.setPositions(pos);
@@ -377,7 +385,7 @@ export class SceneView {
       mat2.resolution.set(this.el.clientWidth, this.el.clientHeight);
       const ls2 = new LineSegments2(geo2, mat2); ls2.renderOrder = 21; g.add(ls2);
       const dots = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(p.slice(3, p.length - 3)), 3)),
-        new THREE.PointsMaterial({ size: 8, sizeAttenuation: false, color: 0x191919, depthTest: false }));
+        new THREE.PointsMaterial({ size: 8, sizeAttenuation: false, color: color.ink, depthTest: false }));
       dots.renderOrder = 22; g.add(dots);
     }
     this.render();

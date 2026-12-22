@@ -1,5 +1,6 @@
 // The channel views below the scene: heatmaps, spectra, curves over frames, and the enlarged chart.
-import { $, CLASS_COLOR, CLASS_SHORT, CLASSES, db10, decode, fmt, h, pct } from './util.js';
+import { $, CLASS_SHORT, CLASSES, db10, decode, fmt, h, pct } from './util.js';
+import { CLASS_COLOR } from './theme.js';
 import { pillsEl, selectEl } from './controls.js';
 import { empty as emptyChart, heatmap, lines } from './charts.js';
 import { antennaGrid, antFreq, beamDomain, binFreq, binRange, isEmpty, nearest } from './dsp.js';
@@ -118,7 +119,7 @@ function spectrumSeries(r, key) {
     if (any) out.push({ y, x0, dx, color: CLASS_COLOR[c], name: CLASS_SHORT[c], width: 1.4 });
   });
   const ty = Float32Array.from(tot, v => v > 0 ? db10(v) : -Infinity);
-  out.unshift({ y: ty, x0, dx, fill: 'rgba(25,25,25,0.07)', color: '#191919', name: 'total' });
+  out.unshift({ y: ty, x0, dx, fill: 'line', color: 'ink', name: 'total' });
   let mx = -Infinity; for (const v of ty) if (isFinite(v) && v > mx) mx = v;
   return { series: out, x: [x0, x0 + nb * dx], label: sp.label, max: mx, dx };
 }
@@ -195,17 +196,17 @@ export function drawChart(id, plot, sub) {
     const xs = Array.from({ length: n }, (_, i) => walkDist(i));
     const series = runs().map(([k]) => {
       const isRef = k === 'Ref', det = isRef ? S.det.B : S.det.A, nz = (isRef ? S.ref.settings : S.settings).noise;
-      return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key, det, nz) : NaN; }), color: isRef ? '#191919' : '#6a4ce2', dash: isRef ? [4, 3] : null, width: 1.6, name: isRef ? 'reference' : 'current' };
+      return { x: xs, y: Float32Array.from(S.walk.links, id => { const l = det.links.find(q => q.id === id); return l ? val(l, key, det, nz) : NaN; }), color: isRef ? 'ink' : 'accent', dash: isRef ? [4, 3] : null, width: 1.6, name: isRef ? 'reference' : 'current' };
     });
     let lo = Infinity, hi = -Infinity; for (const sr of series) for (const v of sr.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
     sub.textContent = `stored metrics along the walk (run settings${key === 'snr_db' ? '; SNR with each side\'s noise model' : ''})`;
-    if (isFinite(lo)) lines(cv, series, { x: [0, Math.max(xs[n - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'distance walked (m)', vlines: [{ x: walkDist(S.frame), dash: [], color: '#191919' }], xname: 'd', xunit: 'm', xdigits: 3 });
+    if (isFinite(lo)) lines(cv, series, { x: [0, Math.max(xs[n - 1], 1e-3)], ylim: [lo - pad, hi + pad], xlabel: 'distance walked (m)', vlines: [{ x: walkDist(S.frame), dash: [], color: 'ink' }], xname: 'd', xunit: 'm', xdigits: 3 });
     else emptyChart(cv, 'no stored metrics for this walk');
   } else if (id === 'ser') {
     const [cv] = canvasesFor(plot, 1);
     const key = S.view.series;
-    const series = R.map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? '#191919' : '#6a4ce2', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k === 'Ref' ? 'reference' : 'current' }));
+    const series = R.map(([k, r]) => ({ x: r.resolved.times_s.map(x => x * 1e3), y: Float32Array.from(r.metrics.panel[key] || [], v => v ?? NaN), color: k === 'Ref' ? 'ink' : 'accent', dash: k === 'Ref' ? [4, 3] : null, width: 1.6, name: k === 'Ref' ? 'reference' : 'current' }));
     const unit = { panel_power_db: 'dB', snr_db: 'dB', et2_loss_db: 'dB', spatial_pr: '' }[key];
     let lo = Infinity, hi = -Infinity; for (const s of series) for (const v of s.y) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = Math.max(0.5, (hi - lo) * 0.15);
@@ -213,7 +214,7 @@ export function drawChart(id, plot, sub) {
     const bands = [];                                          // beyond 0.25 m, for each side's own speed
     for (const [k, r] of R) { const tv = r.resolved.t_valid_s; if (tv && tv * 1e3 < tEnd && !bands.some(b => Math.abs(b.x0 - tv * 1e3) < 1e-6)) bands.push({ x0: tv * 1e3, x1: tEnd, color: k === 'Ref' ? 'rgba(25,25,25,0.06)' : 'rgba(246,196,143,0.25)' }); }
     sub.textContent = `per frame · RBG centres${pair ? ' · reference dashed' : ''}`;
-    if (isFinite(lo)) lines(cv, series, { x: [0, tEnd], ylim: [lo - pad, hi + pad], xlabel: 'time (ms)', ylabel: unit, vlines: [{ x: curTime() * 1e3, dash: [], color: '#191919' }], bands, xname: 't', xunit: 'ms' });
+    if (isFinite(lo)) lines(cv, series, { x: [0, tEnd], ylim: [lo - pad, hi + pad], xlabel: 'time (ms)', ylabel: unit, vlines: [{ x: curTime() * 1e3, dash: [], color: 'ink' }], bands, xname: 't', xunit: 'ms' });
     else emptyChart(cv, key === 'et2_loss_db' || key === 'spatial_pr' ? 'needs a 4 × 8 panel with power' : 'no power in the selection');
   }
 }

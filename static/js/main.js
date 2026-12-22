@@ -20,7 +20,8 @@ import { applyCompare, clearRef, renderRefChip, saveRef, setupSplit } from './re
 import { busy, refresh, showWarn } from './request.js';
 import { exportCharts, exportCsv, exportJson, exportScene } from './saveview.js';
 import { renderTrackTimeline, setRatePills, setTick, setupSceneResize, setupScrub, togglePlay, trackReadout } from './timeline.js';
-import { buildAgents, buildTracks, clearWorld, colourCarrier, fetchWorld, initWorld, setTrackMode, trackGroup } from './world.js';
+import { applyTracks, buildAgents, buildTracks, clearWorld, colourCarrier, fetchWorld, initWorld, setTrackMode, trackGroup } from './world.js';
+import { onTheme, toggleTheme } from './theme.js';
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
@@ -75,6 +76,8 @@ async function init() {
     for (const k of PARAM_KEYS) S.settings[k] = clone(S.defaults[k]);
     buildParams(); refresh();
   };
+  $('themeBtn').onclick = toggleTheme;
+  onTheme(() => { scene.retheme(); if (!S.runA) return; applyTracks(); colourCarrier(); refresh(); if (S.mode !== 'explore') setMode(S.mode); });
   $('expScene').onclick = exportScene;
   $('expCharts').onclick = exportCharts;
   $('expJson').onclick = exportJson;
@@ -168,6 +171,12 @@ async function runDetails(id, fresh = false) {
 }
 
 // ------------------------------------------------------------------------------------------- runs
+// The material of a mesh file: that of the object it is named after.
+function materialOfFile(d, file) {
+  const stem = file.replace(/\.ply$/, ''), m = d.materials.find(m => m.objects.some(o => o.name.endsWith(stem)));
+  return m ? m.key : stem;
+}
+
 // A newer call supersedes an older one: its result is dropped, and the scene keeps the newest buildings only.
 export async function loadRun(id, keepLink, tick = null) {
   const gen = ++S.runGen;
@@ -187,8 +196,7 @@ export async function loadRun(id, keepLink, tick = null) {
   if (d.track) trackReadout();
   renderRunCard(d);
   buildLinkFilters(d);
-  const matOf = f => { const stem = f.replace(/\.ply$/, ''); const m = d.materials.find(m => m.objects.some(o => o.name.endsWith(stem))); return m ? m.key : stem; };
-  scene.loadScene(id, d.scene_files, matOf);
+  scene.loadScene(d.scene_files.map(f => ({ url: `/api/scene?run=${encodeURIComponent(id)}&file=${encodeURIComponent(f)}`, key: materialOfFile(d, f) })));
   if (d.track) { buildTracks(d); buildAgents(d); scene.setUsers([]); } else { clearWorld(); scene.setUsers(d.links); }
   const ids = d.links.map(l => l.id);
   S.linkId = ids.includes(keepLink) ? keepLink : (S.linkId !== null && ids.includes(S.linkId) ? S.linkId : ids[0]);

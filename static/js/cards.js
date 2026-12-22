@@ -1,5 +1,6 @@
 // What is said about the link: path gain, run card, metrics, contribution, the selected path, legend, drawing settings.
-import { $, antennaText, CLASS_COLOR, CLASS_NAME, CLASS_SHORT, CLASSES, cssGradient, drawnRelMin, fmt, fmtInt, h, hz, matName, more, pct, SEQ_STOPS, slants, TYPE_NAME } from './util.js';
+import { $, antennaText, CLASS_NAME, CLASS_SHORT, CLASSES, drawnRelMin, fmt, fmtInt, h, hz, matName, more, pct, slants, TYPE_NAME } from './util.js';
+import { CLASS_COLOR, cssGradient, seqStops } from './theme.js';
 import { check, pills, pillsEl, slider, toggle } from './controls.js';
 import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stepMs } from './state.js';
 import { setMode } from './main.js';
@@ -232,7 +233,7 @@ export function renderLegend() {
   if (S.view.colorBy === 'class') for (const c of CLASSES) lg.append(h('div', { class: 'li' }, h('i', { class: 'ln', style: { background: CLASS_COLOR[c] } }), CLASS_NAME[c]));
   else {
     const rel = drawnRelMin(S.resp.A);
-    lg.append(h('div', {}, 'power relative to the strongest'), h('i', { class: 'bar', style: { background: cssGradient(SEQ_STOPS.slice(2)) } }), h('div', { class: 'ends' }, h('span', {}, fmt(rel, 0) + ' dB'), h('span', {}, '0 dB')));
+    lg.append(h('div', {}, 'power relative to the strongest'), h('i', { class: 'bar', style: { background: cssGradient(seqStops().slice(2)) } }), h('div', { class: 'ends' }, h('span', {}, fmt(rel, 0) + ' dB'), h('span', {}, '0 dB')));
   }
   box.append(lg);
 }

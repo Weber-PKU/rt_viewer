@@ -1,5 +1,6 @@
 // Save view: the scene and the charts as images, the numbers as JSON and CSV.
 import { CLASSES, download } from './util.js';
+import { color } from './theme.js';
 import { runs, S, scene, seqText } from './state.js';
 
 // Names and contents follow the responses on screen, not the selection that may already have moved on.
@@ -11,11 +12,11 @@ export function exportCharts() {
   if (!cards.length) return;
   const W = 4, cw = cards[0].clientWidth, ch = cards[0].clientHeight, dpr = window.devicePixelRatio || 1;
   const out = document.createElement('canvas'); out.width = W * cw * dpr; out.height = Math.ceil(cards.length / W) * ch * dpr;
-  const ctx = out.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height); ctx.scale(dpr, dpr);
+  const ctx = out.getContext('2d'); ctx.fillStyle = color.surface; ctx.fillRect(0, 0, out.width, out.height); ctx.scale(dpr, dpr);
   cards.forEach((card, i) => {
     const x0 = (i % W) * cw, y0 = Math.floor(i / W) * ch, rc = card.getBoundingClientRect();
-    ctx.font = '500 10px Inter, sans-serif'; ctx.fillStyle = '#5d5d5d'; ctx.fillText(card.querySelector('.label').textContent.toUpperCase(), x0 + 10, y0 + 18);
-    ctx.font = '10px "JetBrains Mono", monospace'; ctx.fillStyle = '#9b9b9b'; ctx.fillText(card.querySelector('.sub-title').textContent, x0 + 10, y0 + 32);
+    ctx.font = '500 10px Inter, sans-serif'; ctx.fillStyle = color['ink-2']; ctx.fillText(card.querySelector('.label').textContent.toUpperCase(), x0 + 10, y0 + 18);
+    ctx.font = '10px "JetBrains Mono", monospace'; ctx.fillStyle = color['ink-3']; ctx.fillText(card.querySelector('.sub-title').textContent, x0 + 10, y0 + 32);
     for (const cv of card.querySelectorAll('canvas')) { const r = cv.getBoundingClientRect(); ctx.drawImage(cv, x0 + r.left - rc.left, y0 + r.top - rc.top, r.width, r.height); }
   });
   download(stem() + '_views.png', out.toDataURL('image/png'));

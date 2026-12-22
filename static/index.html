@@ -5,6 +5,7 @@
 <title>RT viewer</title>
 <meta name="rtv-version" content="{{version}}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>document.documentElement.dataset.theme = localStorage.getItem('rtv.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');</script>
 <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
 <link rel="stylesheet" href="/static/css/app.css">
 <script type="importmap">
@@ -38,6 +39,7 @@
   </div>
   <div class="spacer"></div>
   <div id="busy" class="busy" hidden><span class="dot"></span><span id="busyText">computing</span></div>
+  <button class="btn-round" id="themeBtn" title="Light or dark"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor"/></svg></button>
   <div class="hgroup explore-only">
     <span class="label dim">Save view</span>
     <button class="btn-round" id="expScene" title="Scene as PNG"><svg viewBox="0 0 16 16"><path d="M2 5.5h2.3l1.2-1.8h5l1.2 1.8H14v7.3H2z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="9" r="2.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
@@ -105,7 +107,7 @@
         <div class="scene-ctl-sub label">Drawing</div>
         <div id="drawCtl"></div>
         </div>
-        <button class="btn-round glass" id="sceneCtlBtn" title="Display: clip, opacity, rays, thickness"><svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h12" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="4.5" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/><circle cx="7" cy="11.5" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.2"/></svg></button>
+        <button class="btn-round glass" id="sceneCtlBtn" title="Display: clip, opacity, rays, thickness"><svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h12" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="4.5" r="1.6" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/><circle cx="10.5" cy="8" r="1.6" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/><circle cx="7" cy="11.5" r="1.6" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/></svg></button>
       </div>
       <div class="ov ov-br" id="legend"></div>
       <div class="ov ov-warn" id="warnBox" hidden></div>

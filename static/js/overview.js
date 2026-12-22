@@ -1,6 +1,7 @@
 // Overview: what the open run is, how it was made and whether it is sound, on one page. Plain words first; the raw records
 // and the versions are folded away below.
 import { h, fmt, fmtInt, pct, matName, more, antennaText, hz } from './util.js';
+import { color } from './theme.js';
 
 let ctx = null, alive = 0;          // {getRun, getJson, open(link, tick)}
 export function initOverview(c) { ctx = c; }
@@ -119,17 +120,17 @@ function topView(det, linked) {
   for (const [id, t] of Object.entries(det.track.ue_tracks)) {
     if (!t.length) continue;
     const on = linked.has(+id), p = t[t.length - 1];
-    add('polyline', { points: t.map(q => `${X(q[0]).toFixed(1)},${Y(q[1]).toFixed(1)}`).join(' '), fill: 'none', stroke: on ? '#6a4ce2' : '#c9c4dd', 'stroke-width': on ? 2.2 : 1.2 });
-    add('circle', { cx: X(p[0]), cy: Y(p[1]), r: on ? 3.2 : 2, fill: on ? '#6a4ce2' : '#c9c4dd' });
+    add('polyline', { points: t.map(q => `${X(q[0]).toFixed(1)},${Y(q[1]).toFixed(1)}`).join(' '), fill: 'none', stroke: on ? color.accent : color.axis, 'stroke-width': on ? 2.2 : 1.2 });
+    add('circle', { cx: X(p[0]), cy: Y(p[1]), r: on ? 3.2 : 2, fill: on ? color.accent : color.axis });
     if (on) {                                    // one label per cell: crowded users share it
       const key = `${Math.round(X(t[0][0]) / 40)},${Math.round(Y(t[0][1]) / 14)}`;
       (labels[key] = labels[key] || { x: X(t[0][0]), y: Y(t[0][1]), ids: [] }).ids.push(id);
     }
   }
-  for (const L of Object.values(labels)) add('text', { x: L.x + 5, y: L.y - 5, 'font-size': 11, fill: '#3b2f78' }, `${det.track.time ? 'UE ' : ''}${L.ids.join(', ')}`);
+  for (const L of Object.values(labels)) add('text', { x: L.x + 5, y: L.y - 5, 'font-size': 11, fill: color.ink }, `${det.track.time ? 'UE ' : ''}${L.ids.join(', ')}`);
   for (const b of det.stations) {
-    add('rect', { x: X(b.position[0]) - 4, y: Y(b.position[1]) - 4, width: 8, height: 8, fill: '#ec4647' });
-    add('text', { x: X(b.position[0]) + 6, y: Y(b.position[1]) + 4, 'font-size': 12, 'font-weight': 600, fill: '#a32223' }, b.name);
+    add('rect', { x: X(b.position[0]) - 4, y: Y(b.position[1]) - 4, width: 8, height: 8, fill: color['c-los'] });
+    add('text', { x: X(b.position[0]) + 6, y: Y(b.position[1]) + 4, 'font-size': 12, 'font-weight': 600, fill: color['c-los'] }, b.name);
   }
   return h('div', {}, h('div', { class: 'rp-topwrap' }, svg), h('div', { class: 'note' }, `${Math.round(x1 - x0)} × ${Math.round(y1 - y0)} m. Red: stations. Purple: users with links${det.track.time ? ', the dot where they end; grey: other users' : ''}.`));
 }

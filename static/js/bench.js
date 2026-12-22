@@ -2,24 +2,25 @@
 // takes always beside it. Nothing about a job is decided here: its fields, limits, risks, hours and disk come from the
 // engine (/api/new/*). The page never starts a simulation; the last step gives the commands that do.
 //
-// This file holds the frame: the steps, the scene, the time strip and the running estimate. What each step contains is in
-// benchsteps.js, the draft and its job in draft.js, the scene in benchscene.js.
+// This file holds the frame: the steps, the scene, the time strip and the running estimate, and what sets a step or everything back.
+// What each step contains is in benchsteps.js, the draft and its job in draft.js, the scene in benchscene.js.
 import { debounce, fmt, h } from './util.js';
 import { Draft } from './draft.js';
-import { Fields } from './fields.js';
+import { BY_HAND, fieldsOf, message, stepOf } from './jobfields.js';
 import { Motion } from './motion.js';
 import { BenchScene } from './benchscene.js';
 import { STEPS } from './benchsteps.js';
 import { pillsEl } from './controls.js';
 import { stopProgress } from './progressview.js';
+import { cancelTrial } from './trialview.js';
 
 export const hours = s => s >= 5400 ? `${fmt(s / 3600, 1)} h` : s >= 90 ? `${Math.round(s / 60)} min` : `${Math.max(1, Math.round(s))} s`;
 export const size = b => b >= 2 ** 30 ? `${fmt(b / 2 ** 30, 1)} GB` : `${Math.max(1, Math.round(b / 2 ** 20))} MB`;
 
-// What the steps work with. told: the engine's last answer about the draft; time: the moment shown, in ms; trial: the last
-// instant tried; server: where the simulation will run (written into the commands only).
-export const B = { ctx: null, options: null, fields: null, draft: null, told: null, step: 'scene', time: 0, picked: null, trial: null, server: null, height: 1.5, scene: null, motion: null };
-let ui = null, asked = 0, opened = 0;
+// What the steps work with. told: the engine's last answer about the draft, its messages as {text, fields}; time: the moment
+// shown, in ms; trial: the last instant tried.
+export const B = { ctx: null, options: null, draft: null, told: null, step: 'scene', time: 0, picked: null, trial: null, height: 1.5, scene: null, motion: null };
+let ui = null, asked = 0, opened = 0, asking = false;                        // asking: whether everything is to be set back
 
 export function initBench(ctx) { B.ctx = ctx; }
 
@@ -31,11 +32,7 @@ export async function showBench(page) {
     return;
   }
   if (me !== opened) return;
-  B.fields = new Fields(B.options.fields);
-  if (!B.draft) {
-    const kept = Draft.restore(B.options);
-    B.draft = kept ? kept.draft : newDraft('tracked'); B.server = { gpu: 0, ...B.options.server, ...(kept && kept.server) };
-  }
+  B.draft ??= Draft.restore(B.options) || newDraft('tracked');
   if (!ui) build(page);
   openStep(B.step); loadWorld(); changed();
 }
@@ -44,12 +41,14 @@ export function newDraft(kind, words = {}) {
   const run = B.ctx.getRun(), w = run && run.det.info && run.det.info.world;
   return new Draft(B.options, kind, { ...words, world: w && w.spec && w.spec.id });
 }
-export function hideBench() { stopProgress(); play(false); }
+// What the draft would be with nothing changed.
+export const fresh = () => newDraft(B.draft.kind);
+export function hideBench() { stopProgress(); play(false); cancelTrial(); }
 
 // ------------------------------------------------------------------------------------------- the frame
 function build(page) {
   const el = h('div', { id: 'benchScene' });
-  ui = { steps: h('div', { class: 'bn-steps' }), cost: h('div', {}), say: h('div', { class: 'bn-say' }), strip: h('div', { class: 'bn-strip' }), hint: h('div', { class: 'bn-hint', hidden: true }), rows: new Map() };
+  ui = { top: h('div', { class: 'bn-top' }), steps: h('div', { class: 'bn-steps' }), cost: h('div', {}), say: h('div', { class: 'bn-say' }), strip: h('div', { class: 'bn-strip' }), hint: h('div', { class: 'bn-hint', hidden: true }), rows: new Map() };
   const shape = pillsEl([['3d', '3D'], ['plan', 'Plan']], '3d', v => B.scene.view.setView(v), 'pills glass'), all = h('button', { class: 'btn-text glass', onclick: () => B.scene.frame() }, 'Show all');
   page.replaceChildren(ui.steps,
     h('div', { class: 'bn-mid' }, h('section', { class: 'card flush bn-scene' }, el, h('div', { class: 'ov ov-tr' }, shape, all), ui.hint), ui.strip),
@@ -63,6 +62,7 @@ function build(page) {
     movePoint: (i, [x, y]) => { B.draft.points[i] = [x, y, B.draft.points[i][2]]; changed(); },
     changed: () => redraw(),
   });
+  ui.steps.append(ui.top);
   for (const s of STEPS) {
     const head = h('button', { class: 'bn-head', onclick: () => openStep(B.step === s.id ? null : s.id) }, h('b', {}, s.title), h('span', { class: 'bn-sum' })), body = h('div', { class: 'bn-body', hidden: true });
     const row = h('section', { class: 'card bn-step', 'data-step': s.id }, head, body);
@@ -94,11 +94,23 @@ export function redraw() {
   for (const s of STEPS) {
     const { row, body, sum } = ui.rows.get(s.id), on = s.id === B.step;
     row.classList.toggle('on', on); body.hidden = !on; sum.textContent = on ? '' : s.sum(B);
-    if (on) body.replaceChildren(...s.body(B), ...next(s)); else body.replaceChildren();
+    if (on) body.replaceChildren(...s.body(B), h('div', { class: 'bn-next' }, ...next(s))); else body.replaceChildren();
   }
-  drawStrip(); drawScene();
+  drawBack(); tellRows(); drawStrip(); drawScene();
 }
-const next = s => { const n = STEPS[STEPS.indexOf(s) + 1]; return n ? [h('div', { class: 'bn-next' }, h('button', { class: 'btn-text', onclick: () => openStep(n.id) }, `Next: ${n.title} →`))] : []; };
+const next = s => { const n = STEPS[STEPS.indexOf(s) + 1]; return [h('span', { class: 'bn-back' }), n ? h('button', { class: 'btn-text', onclick: () => openStep(n.id) }, `Next: ${n.title} →`) : null]; };
+
+// ------------------------------------------------------------------------------------------- back to the recommended settings
+// The button of the open step is there while something in it differs; the one for everything asks once, since it throws work away.
+function drawBack() {
+  const d = B.draft, base = fresh(), differs = step => d.differs(step, fieldsOf(step), base), steps = Object.keys(BY_HAND).filter(s => s !== 'run');
+  const button = (label, onclick, disabled = false) => h('button', { class: 'btn-text', onclick, disabled }, label), then = () => { B.picked = null; loadWorld(); changed(); redraw(); };
+  const slot = ui.steps.querySelector('.bn-back');
+  if (slot) slot.replaceChildren(...(steps.includes(B.step) && differs(B.step) ? [button('Back to recommended', () => { d.setBack(B.step, fieldsOf(B.step), base); then(); })] : []));
+  const answer = yes => () => { asking = false; if (yes) { B.draft = newDraft(d.kind, { name: d.name, note: d.note }); then(); } else drawBack(); };
+  ui.top.replaceChildren(...(asking ? [h('span', {}, 'Set everything back? Stations, users, time and all settings are lost; name, note and server stay.'), button('Set back', answer(true)), button('Keep', answer(false))]
+    : [button('Back to the recommended settings', () => { asking = true; drawBack(); }, !steps.some(differs))]));
+}
 export function drawScene() {
   const d = B.draft, told = B.told || {};
   B.scene.show({ stations: d.stations, picked: B.picked, panel: panelOf(d), step: B.step, users: d.users || new Set(), window: d.kind === 'tracked' ? d.window : [0, 0],
@@ -128,13 +140,13 @@ function drawStrip() {
   const put = () => { const [x, y] = d.window; win.style.left = left.style.left = pc(x); win.style.width = pc(y - x); right.style.left = pc(y); knob.style.left = pc(B.time); text.textContent = `${sec(B.time)} s · simulated ${sec(x)}–${sec(y)} s of ${sec(T)} s`; };
   const button = h('button', { class: 'btn-play sm', title: 'Play the world', onclick: () => play(!playing) }, h('span', { html: playing ? '<svg viewBox="0 0 16 16"><path d="M4.5 3.5h2.5v9H4.5zM9 3.5h2.5v9H9z" fill="currentColor"/></svg>' : '<svg viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/></svg>' }));
   ui.strip.replaceChildren(button, bar, text); ui.stripPut = put; put();
-  const at = e => { const r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * T; }, grid = 100, snap = t => Math.round(t / grid) * grid;
+  const at = e => { const r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * T; }, least = 100;                                              // the strip changes the stretch by about so many ms
   const drag = (el, start) => { el.onpointerdown = e => { e.stopPropagation(); bar.setPointerCapture(e.pointerId); const move = start(at(e)); move(at(e)); bar.onpointermove = ev => move(at(ev)); }; };
   bar.onpointerup = bar.onpointercancel = () => { const w = bar.onpointermove; bar.onpointermove = null; if (w) drawScene(); };
-  const set = (x, y) => { d.window = [Math.max(0, snap(x)), Math.min(T, snap(y))]; put(); changed(); };
+  const set = (x, y) => { d.setWindow(x, y, least); put(); changed(); };
   drag(bar, () => t => { B.time = Math.round(t); put(); B.scene.setTime(B.time); });
   drag(win, t0 => { const [x, y] = d.window; return t => { const k = Math.max(-x, Math.min(T - y, t - t0)); set(x + k, y + k); }; });
-  drag(left, () => t => set(Math.min(t, d.window[1] - grid), d.window[1])); drag(right, () => t => set(d.window[0], Math.max(t, d.window[0] + grid)));
+  drag(left, () => t => set(Math.min(t, d.window[1] - least), d.window[1])); drag(right, () => t => set(d.window[0], Math.max(t, d.window[0] + least)));
 }
 function play(on) {
   cancelAnimationFrame(playing); playing = null;
@@ -156,16 +168,15 @@ export async function loadWorld() {
 
 // ------------------------------------------------------------------------------------------- what it takes
 // After every change the draft is kept, and the engine says what it means.
-export function changed() { B.draft.keep(B.server); describe(); }
+export function changed() { B.draft.keep(); describe(); drawBack(); if (ui.stripPut) ui.stripPut(); }
 const describe = debounce(async () => {
   const me = ++asked, d = B.draft, j = d.job(), missing = d.missing();
   let told;
   try { told = await B.ctx.postJson('/api/new/describe', { job: { ...j, name: j.name || 'unnamed' } }); } catch (e) { told = { problems: [e.message], advice: [], estimate: null }; }
   if (me !== asked) return;
-  B.told = told;
-  if (missing) told.problems = [missing];
+  B.told = { ...told, problems: (missing ? [missing] : told.problems).map(message), advice: told.advice.map(message) };
   if (told.meshes && told.meshes.length) B.scene.setMeshes(told.meshes); else if (!B.scene.meshKey) B.scene.setMeshes(B.options.meshes);   // a job with problems shows no scene: the last one stays
-  drawCost(); drawScene();
+  drawCost(); tellRows(); drawScene();
   for (const s of STEPS) if (s.id !== B.step) ui.rows.get(s.id).sum.textContent = s.sum(B); else if (s.told) s.told(B);
 }, 160);
 
@@ -174,6 +185,20 @@ function drawCost() {
   ui.cost.replaceChildren(...(ok ? [h('div', { class: 'bn-big' }, h('div', {}, h('b', {}, hours(e.seconds)), h('span', {}, 'on one GPU')), h('div', {}, h('b', {}, size(e.bytes)), h('span', {}, 'on disk'))),
     h('div', { class: 'bn-parts' }, ...Object.entries(e.parts).filter(([, s]) => s > 0).flatMap(([k, s]) => [h('span', {}, k), h('i', {}, h('u', { style: { width: `${s / e.seconds * 100}%` } })), h('span', { class: 'mono' }, hours(s))])),
     h('div', { class: 'note' }, `${links ? `${links.toLocaleString('en-US')} links. ` : ''}Estimated from speeds measured on ${e.on}, good to about a third.`)] : []));
-  ui.say.replaceChildren(...problems.map(p => h('div', { class: 'bad' }, p)), ...(ok ? advice : []).map(p => h('div', { class: 'risky' }, h('b', {}, 'Risky: '), p)), ...(ok && !advice.length ? [h('div', { class: 'good' }, 'Nothing risky.')] : []));
+  ui.say.replaceChildren(...problems.map(p => h('div', { class: 'bad' }, p.text, goTo(p))), ...(ok ? advice : []).map(p => h('div', { class: 'risky' }, h('b', {}, 'Risky: '), p.text, goTo(p))), ...(ok && !advice.length ? [h('div', { class: 'good' }, 'Nothing risky.')] : []));
+}
+// A way to the step where a message can be dealt with.
+function goTo({ fields }) {
+  const id = fields.map(stepOf).find(Boolean), step = STEPS.find(s => s.id === id);
+  return step ? h('div', {}, h('button', { class: 'btn-text sm', onclick: () => openStep(id) }, `Go to ${step.title}`)) : null;
+}
+// The open step says it beside the control as well: at the first field of the message that has a row there.
+function tellRows() {
+  const rows = [...ui.steps.querySelectorAll('[data-path]')], slot = r => r.querySelector(':scope > .fd-wrong, :scope > div > .fd-wrong');
+  for (const r of rows) slot(r).replaceChildren();
+  for (const p of B.told ? B.told.problems : []) {
+    const at = p.fields.map(f => rows.find(r => r.dataset.path === f)).find(Boolean), time = p.fields.some(f => f.startsWith('window.'));
+    if (at) slot(at).append(h('div', {}, p.text, time ? h('button', { class: 'btn-text sm', onclick: () => { B.draft.window = B.draft.window; changed(); redraw(); } }, 'Round the time') : null));
+  }
 }
 export { ui as benchUi };

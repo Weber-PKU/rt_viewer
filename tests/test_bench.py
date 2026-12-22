@@ -1,12 +1,15 @@
-"""The Simulation page: what the site offers and what a job means (newrun.py), the draft and its job file (draft.js), the
-movement between two sent moments (motion.js), one tried instant (trial.py, with fake_trial.py in place of the GPU) and the runs
-under way (progress.py)."""
+"""The Simulation page: what the site offers, what a job means and the commands that run it (newrun.py), where each field of a job
+stands (jobfields.js), the draft and its job file (draft.js), the movement between two sent moments (motion.js), one tried instant
+(trial.py, with fake_trial.py in place of the GPU) and the runs under way (progress.py)."""
 from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +19,7 @@ import pytest
 import engine
 import newrun
 import progress
+import reader
 import tools
 import track
 import trial
@@ -126,7 +130,7 @@ def test_the_page_names_no_file_outside_the_site(site, offered, outside, named):
     """Neither by a path nor through a link; nothing of such a job is opened, saved, tried or served afterwards."""
     fill = lambda v: {k: fill(x) for k, x in v.items()} if isinstance(v, dict) else v.replace("OUTSIDE", outside.as_posix())
     job, known = {**offered["tracked"], "name": "far", "world": {"id": "w"}, **fill(named)}, set(newrun._FOLDERS)
-    for ask in (lambda: newrun.describe(job), lambda: newrun.save(engine.Store((), 0.1), job, {}), lambda: newrun.checked(job)):
+    for ask in (lambda: newrun.describe(job), lambda: newrun.save(job), lambda: newrun.checked(job)):
         with pytest.raises(engine.BadRequest, match="outside the site"):
             ask()
     assert newrun._FOLDERS == known and not (site / "jobs/track/far.json").exists()
@@ -160,12 +164,143 @@ def test_a_job_is_described_saved_and_refused(site, offered):
     assert not d["problems"], d["problems"]
     assert d["job"]["preview_ms"] % d["job"]["diffuse_discovery_ms"] == 0 and len(d["advice"]) == 1 and d["estimate"]["seconds"] > 60
     assert d["links"] == 32 and [s["name"] for s in d["stations"]] == ["A", "B"] and len(d["meshes"]) == 2
-    r = newrun.save(engine.Store((), 0.1), job, {"alias": "host", "projects": "/data/p", "gpu": 1})
-    assert json.loads(Path(r["path"]).read_text(encoding="utf-8"))["solve_ms"] == 2
-    assert "sionna-rt-weber/scripts/pipeline.sh jobs/track/mine.json /data/p 1" in r["commands"] and "ssh host" in r["commands"] and "summary.log" in r["commands"]
+    r = newrun.save(job)
+    assert json.loads(Path(r["path"]).read_text(encoding="utf-8"))["solve_ms"] == 2 and r["job"] == "jobs/track/mine.json"
     with pytest.raises(engine.BadRequest, match="exists"):
-        newrun.save(engine.Store((), 0.1), job, {})
+        newrun.save(job)
     assert "divide" in " ".join(newrun.describe({**job, "solve_ms": 3})["problems"])
+
+
+# ------------------------------------------------------------------------------------------- the commands of a saved job
+@pytest.fixture
+def saved(site):
+    f = site / "jobs/track/night run.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("{}")
+    yield "jobs/track/night run.json"
+    f.unlink()
+
+
+def test_the_commands_come_in_blocks_that_can_be_pasted_alone(site, saved):
+    b = newrun.commands(saved, {"alias": "me@host-1", "projects": "~/rt_projects", "gpu": 1})
+    assert list(b) == ["copy", "start", "look", "fetch"] and all("\n" not in x and "SERVER" not in x for x in b.values())
+    assert b["copy"].startswith("cd ") and "sync_server.sh me@host-1 && scp 'jobs/track/night run.json' 'me@host-1:mysite/jobs/track/night run.json'" in b["copy"]
+    host, start = shlex.split(b["start"])[1:]
+    assert host == "me@host-1" and start == "cd ~/mysite && { setsid nohup bash ~/sionna-rt-weber/scripts/pipeline.sh 'jobs/track/night run.json' ~/rt_projects 1 > /dev/null 2>&1 < /dev/null & }"
+    assert shlex.split(b["look"])[2] == "~/sionna-rt-weber/scripts/sim doctor ~/'rt_projects/night run'"
+
+
+def test_the_home_of_the_server_is_not_taken_for_the_one_here(site, saved):
+    """fetch_project.sh hands the folder on to the server, whose shell fills in the ~; the shell on this computer must leave it alone."""
+    fetch = newrun.commands(saved, {"alias": "host", "projects": "~/rt_projects"})["fetch"]
+    assert fetch.endswith("fetch_project.sh host '~/rt_projects/night run'")
+
+
+@pytest.mark.parametrize("server, says", [({}, "Name the server"), ({"alias": "-oProxyCommand=x"}, "Name the server"), ({"alias": "a b"}, "Name the server"),
+                                          ({"alias": "host", "projects": ""}, "folder for the projects"), ({"alias": "host", "projects": "/p", "gpu": -1}, "GPU")])
+def test_no_command_without_a_server(site, saved, server, says):
+    for ask in (newrun.commands, newrun.brief):
+        with pytest.raises(engine.BadRequest, match=says):
+            ask(saved, server)
+
+
+def test_only_saved_jobs_have_commands(site):
+    for rel in ("jobs/track/none.json", "../outside/x.json", "jobs/../../outside.json", 3):
+        with pytest.raises((engine.NotFound, engine.BadRequest)):
+            newrun.commands(rel, {"alias": "host", "projects": "/p"})
+
+
+@pytest.mark.parametrize("system", ["posix", "nt"])
+def test_this_computer_needs_one_command(site, saved, monkeypatch, system):
+    monkeypatch.setattr(newrun, "os", type("os", (), {"name": system, "environ": os.environ}))
+    b = newrun.commands(saved, {"here": True, "alias": "ignored", "projects": "/data/p", "gpu": 2})
+    assert list(b) == ["run"] and "ssh" not in b["run"] and "\n" not in b["run"]
+    if system == "posix":
+        assert shlex.split(b["run"])[-4:] == [(reader.SIM.parents[3] / "scripts/pipeline.sh").as_posix(), "jobs/track/night run.json", "/data/p", "2"]
+    else:
+        assert "CUDA_VISIBLE_DEVICES=2" in b["run"] and [w for w in ("run", "check", "pack") if f"cli.py {w} " in b["run"]] == ["run", "check", "pack"]
+
+
+def test_the_brief_is_the_engines(site, offered):
+    job = {**offered["tracked"], "name": "briefed"}
+    job["world"]["id"] = "w"
+    text = newrun.brief(newrun.save(job)["job"], {"alias": "host", "projects": "~/rt_projects", "gpu": 1})
+    assert text.startswith("# ") and "`briefed`" in text and "`host`, card 1" in text and "doctor" in text
+
+
+def test_names_of_servers_come_from_the_ssh_configuration(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert newrun._ssh_names() == []
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/config").write_text("Host one two\n  HostName 10.0.0.1\n  User me\nHost *\nhost web-* three one\n")
+    assert newrun._ssh_names() == ["one", "two", "three"]
+
+
+# ------------------------------------------------------------------------------------------- the fields of a job
+PLAN = """const paths = given.fields.map(f => f.path), steps = Object.keys(M.BY_HAND);
+    return paths.map(p => ({path: p, steps: steps.filter(s => M.fieldsOf(s).includes(p)), out: M.reasonLeftOut(p), goes: M.stepOf(p)})).concat(
+        {listed: steps.flatMap(M.fieldsOf).concat(Object.keys(M.LEFT_OUT))});"""
+
+
+@needs_node
+def test_every_field_is_on_the_page_or_left_out_for_a_reason(offered):
+    """A field that the engine adds fails here until somebody gives it a place in jobfields.js, or a reason why it has none."""
+    *found, last = run_js("jobfields.js", PLAN, offered)
+    for f in found:
+        assert (len(f["steps"]) == 1) != bool(f["out"]), f"{f['path']} stands in {f['steps']} and is left out because {f['out']}"
+        assert f["goes"] == (f["steps"] or [None])[0], f
+    known = {p.rsplit(".", k)[0] for p in (f["path"] for f in found) for k in range(p.count(".") + 1)}
+    assert set(last["listed"]) <= known, "the page lists fields that the engine does not have"
+    assert len(found) > 100 and sum(bool(f["steps"]) for f in found) > 80
+
+
+@needs_node
+def test_only_what_shapes_the_paths_is_chosen_before_a_run(offered):
+    *found, _ = run_js("jobfields.js", PLAN, offered)
+    on_page = {f["path"] for f in found if f["steps"]}
+    assert {p for p in on_page if p.startswith("system.")} == {"system.carrier_hz", "system.panel.polarization"}
+    assert {"pass1.los", "pass1.specular_reflection", "pass1.diffraction", "pass2.diffuse_reflection", "pass3.refraction", "foliage.model", "blockage"} <= on_page
+
+
+@needs_node
+def test_no_text_about_a_field_names_a_field(offered):
+    *found, _ = run_js("jobfields.js", PLAN, offered)
+    shown = {f["path"] for f in found if f["steps"]}
+    names = re.compile("|".join(re.escape(f["path"]) for f in found if "_" in f["path"] or "." in f["path"]) + r"|\b[a-z]+_ms\b")
+    for f in offered["fields"]:
+        if f["path"] in shown:
+            assert f["label"] and f["what"] and not names.search(" ".join([f["label"], f["what"], f["risk"], *(f["words"] or [])])), f["path"]
+
+
+@needs_node
+def test_a_message_is_taken_apart(offered):
+    out = run_js("jobfields.js", "return given.map(t => ({...M.message(t), step: M.message(t).fields.map(M.stepOf)}))",
+                 ["Take 5 or 10 ms, or 1.001 s. [discovery_ms, window.stop_ms]", "Each with its position [x, y, z] in metres. [points]", "The site is gone: [Errno 2]", "All is off. [pass1, pass2]", "Raise it. [stations]", "x [system.ue.num_rows]"])
+    assert [o["text"] for o in out] == ["Take 5 or 10 ms, or 1.001 s.", "Each with its position [x, y, z] in metres.", "The site is gone: [Errno 2]", "All is off.", "Raise it.", "x"]
+    assert [o["step"] for o in out] == [["cost", "users"], ["users"], [], ["ways", "ways"], ["stations"], [None]]
+
+
+PAGE = """class El { constructor(t) { this.tag = t; this.kids = []; this.style = {setProperty() {}}; this.classList = {add() {}, remove() {}, toggle() {}}; this.dataset = {}; }
+      append(...k) { this.kids.push(...k); } replaceChildren(...k) { this.kids = k; } setAttribute(k, v) { this[k] = v; } addEventListener() {} setPointerCapture() {}
+      getBoundingClientRect() { return {left: 0, width: 100}; } get nodeType() { return 1; } find(c) { return this.className === c ? this : this.kids.map(k => k.find && k.find(c)).find(Boolean); } }
+    globalThis.document = {createElement: t => new El(t), createTextNode: t => ({nodeType: 3, text: t})};"""
+
+
+@needs_node
+def test_a_slider_is_red_only_while_its_value_is_risky(offered):
+    f = {f["path"]: f for f in offered["fields"]}
+    out = run_js("fields.js", PAGE + """const red = (f, v) => { const b = M.band(f, v, () => {}); const e = b.el.find('fd-risky'), first = !e.hidden; b.put(v); return [first, !e.hidden]; };
+        return [red(given.rays, 256e6), red(given.rays, 64e6), red(given.every, 10), red(given.every, 40), red(given.depth, 6), red(given.depth, 3)];""",
+                 {"rays": f["pass1.samples_per_src"], "every": f["discovery_ms"], "depth": f["pass1.max_depth"]})
+    assert out == [[False, False], [True, True]] * 3
+
+
+@needs_node
+def test_a_slider_takes_only_what_fits(offered):
+    f = next(f for f in offered["fields"] if f["path"] == "discovery_ms")
+    got = run_js("fields.js", PAGE + """const got = [], b = M.band(given, 10, v => got.push(v), () => [1, 2, 4, 5, 10, 20]); b.el.onpointerdown({pointerId: 1, clientX: 0});
+        for (let x = 0; x <= 100; x += 2) b.el.onpointermove({clientX: x}); return [...new Set(got)];""", f)
+    assert got == [1, 2, 4, 5, 10, 20]
 
 
 # ------------------------------------------------------------------------------------------- the draft
@@ -210,16 +345,70 @@ def test_a_still_scene_takes_a_file_or_placed_users(offered):
 @needs_node
 def test_a_draft_survives_a_reload_of_its_own_site_only(offered):
     out = run_js("draft.js", """
-        const d = new M.Draft(given, 'tracked', {name: 'kept'}); d.users.delete(0); d.station('A').on = false; d.settings.discovery_ms = 5; d.keep({alias: 'h'});
-        const k = M.Draft.restore(given); return [k.draft.job(), d.job(), k.server, M.Draft.restore({...given, site: 'other'})];""", offered)
-    assert out[0] == out[1] and out[2] == {"alias": "h"} and out[3] is None
+        const d = new M.Draft(given, 'tracked', {name: 'kept'}); d.users.delete(0); d.station('A').on = false; d.settings.discovery_ms = 5; d.turn('diffraction', false); d.keep();
+        return [M.Draft.restore(given).job(), d.job(), M.Draft.restore({...given, site: 'other'})];""", offered)
+    assert out[0] == out[1] and out[1]["pass1"]["diffraction"] is False and out[2] is None
 
 
 @needs_node
 def test_a_value_is_rated_by_the_fields_own_limits(offered):
     f = next(f for f in offered["fields"] if f["path"] == "discovery_ms")
     lo, hi = f["good"]
-    assert run_js("fields.js", "return given.v.map(v => M.rate(given.f, v))", {"f": f, "v": [lo, hi, hi + 1, f["risky_above"] + 1, None]}) == ["good", "good", "", "risky", ""]
+    assert run_js("jobfields.js", "return given.v.map(v => M.rate(given.f, v))", {"f": f, "v": [lo, hi, hi + 1, f["risky_above"] + 1, None]}) == ["good", "good", "", "risky", ""]
+
+
+@needs_node
+@pytest.mark.parametrize("kind", ["tracked", "static"])
+def test_what_is_switched_off_is_nowhere_in_the_run(offered, kind):
+    """A switch sets its flag in every pass that has it. The engine takes every job that has a way left, and refuses the one that has none."""
+    ways = ["los", "specular_reflection", "diffraction", "diffuse_reflection", "refraction"]
+    jobs = run_js("draft.js", f"""const jobs = {{}}, make = (name, f) => {{ const d = new M.Draft(given, '{kind}', {{name}}); f(d); jobs[name] = d.job(); }};
+        make('plain', () => {{}}); for (const w of {json.dumps(ways)}) {{ make('no_' + w, d => {{ d.turn('refraction', true); d.turn(w, false); }}); make('only_' + w, d => {{ for (const x of {json.dumps(ways)}) d.turn(x, x === w); }}); }}
+        make('later', d => {{ d.turn('specular_reflection', false); d.turn('diffuse_reflection', false); d.turn('diffuse_reflection', true); d.turn('refraction', true); }});
+        make('again', d => {{ for (const x of {json.dumps(ways)}) d.turn(x, false); for (const x of {json.dumps(ways[:4])}) d.turn(x, true); }}); return jobs;""", offered)
+    passes = lambda j: [j[p] for p in ("pass1", "pass2", "pass3") if j.get(p)]
+    for flag in ways[:3]:
+        assert not any(p[flag] for p in passes(jobs[f"no_{flag}"])) and len(passes(jobs[f"no_{flag}"])) == 3
+    assert not any(p["specular_reflection"] or p.get("specular_suffixes") for name in ("no_specular_reflection", "later", "only_diffuse_reflection") for p in passes(jobs[name]))
+    assert "pass2" not in jobs["no_diffuse_reflection"] and "pass3" not in jobs["no_refraction"] and "pass1" not in jobs["only_diffuse_reflection"]
+    assert jobs["no_los"]["pass3"]["transmit_entries"] == ["glass_shelter", "vehicle_glass"] and jobs["no_los"]["pass1"]["diffraction"]
+    assert {k: v for k, v in jobs["again"].items() if k != "name"} == {k: v for k, v in jobs["plain"].items() if k != "name"}
+    for name, job in jobs.items():
+        job.get("world", {}).update({"id": "w"} if kind == "tracked" else {})
+        problems = newrun.describe(job)["problems"]
+        assert problems == [] if name != "only_refraction" else "Every way for waves to travel is off" in problems[0], (name, problems)
+
+
+@needs_node
+def test_the_times_fit_each_other(offered):
+    """A stretch is moved to where launches fit it, and every time that a slider offers is one that the engine takes."""
+    out = run_js("draft.js", """
+        const d = new M.Draft(given, 'tracked', {name: 't'}), jobs = [], T = d.world.duration_ms, take = () => { d.window = d.window; for (const s of d.timeSteps()) { d.settings.solve_ms = s; jobs.push(d.job()); } };
+        const windows = [[137, 1137], [0, 995], [-50, 900], [T - 30, T + 500], [500, 1500]].map(w => { d.window = w; return d.window; });
+        d.window = [1000, 2000]; const offered = d.launchTimes(); for (const e of offered) { d.settings.discovery_ms = e; take(); }
+        d.window = [0, 1000]; d.settings.discovery_ms = 7; const steps = d.timeSteps(); take(); return {windows, offered, steps, jobs, T};""", offered)
+    T = out["T"]
+    assert out["windows"][:3] == [[100, 1140], [0, 1000], [0, 900]] and out["windows"][3][1] <= T and out["windows"][3][0] < out["windows"][3][1] and out["windows"][4] == [500, 1500]
+    assert out["offered"] == [1, 2, 4, 5, 10, 20] and out["steps"] == [0.05, 0.1, 0.125, 0.2, 0.25, 0.5, 1]
+    assert out["jobs"][-1]["window"] == {"start_ms": 0, "stop_ms": 1001}
+    check = reader.load().module("jobspec").Job
+    for job in out["jobs"]:
+        assert check(job).fitted().mistakes(files=False) == [], job
+    assert newrun.describe(out["jobs"][-1])["problems"] == []
+
+
+@needs_node
+def test_a_step_can_be_set_back_alone(offered):
+    out = run_js("draft.js", """
+        const fresh = new M.Draft(given.options, 'tracked', {}), d = new M.Draft(given.options, 'tracked', {name: 'mine', note: 'n'}), state = () => Object.keys(given.plan).filter(s => d.differs(s, given.plan[s], fresh)), seen = [state()];
+        d.station('B').position = [60, 1, 10]; d.addStation([1, 2, 3]); seen.push(state()); d.users.delete(3); d.window = [500, 900]; seen.push(state());
+        d.turn('diffuse_reflection', false); d.turn('refraction', true); d.settings.foliage = {model: 'crowns', season: 'leaf'}; d.settings.system.panel = {polarization: 'V'}; seen.push(state());
+        d.settings.discovery_ms = 5; d.settings.scene.clutter = false; seen.push(state()); const all = state(); for (const s of ['ways', 'stations', 'cost', 'users', 'scene']) { d.setBack(s, given.plan[s], fresh); seen.push(state()); }
+        const a = d.job(), b = new M.Draft(given.options, 'tracked', {name: 'mine', note: 'n'}).job(); delete a.system.panel; return {seen, same: JSON.stringify(a) === JSON.stringify(b), a, b};""",
+                 {"options": offered, "plan": run_js("jobfields.js", "return Object.fromEntries(Object.keys(M.BY_HAND).filter(s => s !== 'run').map(s => [s, M.fieldsOf(s)]))")})
+    assert out["seen"] == [[], ["stations"], ["stations", "users"], ["stations", "users", "ways"], ["scene", "stations", "users", "ways", "cost"], ["scene", "stations", "users", "cost"], ["scene", "users", "cost"],
+                           ["scene", "users"], ["scene"], []]                     # without diffuse paths their rays do not count as changed, and a step brings back only its own
+    assert out["a"] == out["b"] and out["a"]["name"] == "mine"
 
 
 # ------------------------------------------------------------------------------------------- movement
@@ -273,7 +462,7 @@ def test_an_instant_is_tried_and_shown_like_a_run(server):
 def test_a_trial_that_fails_says_why_and_the_next_one_works(server):
     store = engine.Store((), 0.5)
     ask = lambda name, **k: trial.run(store, {"name": name}, 0, k.get("rays", 1e7), k.get("links", [["J", 0]]))
-    with pytest.raises(engine.BadRequest, match="inside a building"):
+    with pytest.raises(engine.BadRequest, match="inside the building hall"):
         ask("broken")
     with pytest.raises(engine.DataError, match="no memory left"):
         ask("leaves")
@@ -286,23 +475,97 @@ def test_a_trial_that_fails_says_why_and_the_next_one_works(server):
             ask("x", **bad)
 
 
+def until(found, seconds=8.0):
+    """What found() gives, as soon as it gives something."""
+    end = time.monotonic() + seconds
+    while not (x := found()) and time.monotonic() < end:
+        time.sleep(0.02)
+    return x
+
+
+def test_a_trial_that_nobody_wants_any_more_ends_with_its_process(server):
+    """While it traces nothing else can stop it. The next one starts a new process and is answered."""
+    store, wanted, told = engine.Store((), 0.1), threading.Event(), []
+
+    def ask():
+        with pytest.raises(engine.Cancelled):
+            trial.run(store, {"name": "slow"}, 0, 1e7, [["J", 0]], "page-1", wanted.is_set)
+        told.append("cancelled")
+    t = threading.Thread(target=ask)
+    t.start()
+    assert until(lambda: server.stage("page-1") == "tracing from station N (1 of 3)") and server.stage("page-2") == "waiting for another trial on this card"
+    process = server.process
+    with pytest.raises(engine.Cancelled):                                      # somebody else gives up while waiting: the first one goes on
+        trial.run(store, {"name": "x"}, 0, 1e7, [["J", 0]], "page-2", lambda: True)
+    assert process.poll() is None and not told
+    wanted.set()
+    t.join(5)
+    assert told and process.poll() is not None and server.process is None
+    assert trial.run(store, {"name": "x"}, 0, 1e7, [["J", 0]])["links"] and server.process.pid != process.pid
+
+
+def test_the_page_gives_up_a_trial_by_closing_its_request(server, monkeypatch):
+    """Cancel and leaving the page do the same: the browser closes the connection."""
+    import http.client
+
+    import server as web
+    monkeypatch.setattr(newrun, "checked", lambda job: job)
+    httpd = web.make_server(engine.Store((), 0.1), "127.0.0.1", 0)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.request("POST", "/api/new/trial", body=json.dumps({"job": {"name": "slow"}, "rays": 1e7, "links": [["J", 0]], "tag": "me"}), headers={"Content-Type": "application/json"})
+        look = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+
+        def stage():
+            look.request("GET", "/api/new/trial?tag=me")
+            return json.loads(look.getresponse().read())["stage"].startswith("tracing from station")
+        assert until(stage)
+        process = server.process
+        c.close()
+        assert until(lambda: process.poll() is not None)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize("visible, name", [(None, "Card A"), ("0", "Card A"), ("1", "Card B"), ("1,0", "Card B"), ("GPU-bbb", "Card B"), ("-1", None), ("", None), ("5", None)])
+def test_the_card_is_the_one_a_trial_gets(monkeypatch, visible, name):
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False) if visible is None else monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+    monkeypatch.setattr(trial.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "0, GPU-aaaa-1, Card A\n1, GPU-bbbb-2, Card B\n", ""))
+    assert trial.card() == name and (name is not None or "no NVIDIA graphics card" in trial.problem())
+
+
 # ------------------------------------------------------------------------------------------- runs under way
-def test_progress_of_the_runs_in_the_opened_folders(tmp_path):
-    store = engine.Store((), 0.1)
+def test_how_a_run_stands_is_the_word_of_the_doctor(tmp_path, monkeypatch):
+    store, asked = engine.Store((), 0.1), []
     store.roots = [tmp_path]
-    def put(name, status, told=None, log=""):
+
+    def put(name, status=None, packed=False):
         d = tmp_path / name / "runs" / "s" / name
         d.mkdir(parents=True)
-        (tmp_path / name / "STATUS").write_text(status)
-        if told is not None:
-            (d / "progress.json").write_text(told if isinstance(told, str) else json.dumps(told))
-            (d / "summary.log").write_text(log)
-    put("going", "RUNNING 2026-12-22", {"state": "running", "done_ms": 760, "total_ms": 2000, "left_s": 2700, "warnings": ["w"]}, "\n".join(f"line {i}" for i in range(500)))
-    put("half", "RUNNING 2026-12-22", '{"state": "runn')                        # read while it is being replaced
-    put("broke", "FAILED rc=1", {"state": "running", "done_ms": 1, "total_ms": 2})
-    put("old", "DONE check pass", {"state": "done"})
+        (d / "progress.json").write_text(json.dumps({"state": "running", "done": 760, "total": 2000, "unit": "ms"}))
+        if status:
+            (tmp_path / name / "STATUS").write_text(status)
+        if packed:
+            (tmp_path / name / ".rtviewer").write_text("{}")
+    put("going", "RUNNING 2026-12-22"), put("alone"), put("ready", "DONE check pass"), put("here", packed=True), put("old", "DONE check pass")
+    (tmp_path / "no_run").mkdir()
     os.utime(tmp_path / "old" / "STATUS", (time.time() - 80 * 3600,) * 2)
-    r = {x["name"]: x for x in progress.runs(store)}
-    assert set(r) == {"going", "half", "broke"}
-    assert r["going"]["left_s"] == 2700 and r["going"]["log"][-1] == "line 499" and len(r["going"]["log"]) == progress.LOG_LINES
-    assert r["half"]["state"] == "running" and r["broke"]["state"] == "failed"
+    runs = {r["name"]: r for r in progress.runs(store)}
+    assert set(runs) == {"going", "alone", "ready", "here"}
+    said = progress.judge(store, runs["going"]["path"])                       # the engine itself: nobody writes this run
+    assert said["verdict"] == "FAILED" and said["next"] and {"what", "state", "says", "do"} <= set(said["points"][0])
+    monkeypatch.setattr(tools, "judge", lambda folder: asked.append(folder.name) or {"verdict": "SOUND"})
+    for _ in range(2):
+        for name in ("going", "ready", "here"):
+            progress.judge(store, runs[name]["path"])
+    assert sorted(asked) == ["going", "going", "here", "ready"]                 # what is done is judged once
+    with pytest.raises(engine.NotFound):
+        progress.judge(store, str(tmp_path / "old"))
+
+
+def test_a_folder_without_a_run_is_told_in_a_sentence(tmp_path):
+    with pytest.raises(engine.DataError, match="neither"):
+        tools.judge(tmp_path)

@@ -1,26 +1,32 @@
-// Step "Try one instant": the paths of the draft at one moment, traced on the GPU of the machine this viewer runs on. Each
-// link of the answer can be picked, and its rays are drawn in the scene. A trial says whether stations and users see each
+// Step "Try one instant": the paths of the draft at one moment, traced on the graphics card of the computer this viewer runs on.
+// Each link of the answer can be picked, and its rays are drawn in the scene. A trial says whether stations and users see each
 // other as intended, and what share of the power a launch with these rays misses; it is not a part of the simulation.
+//
+// It ends when it is cancelled and when the page is left: the request is given up, and the viewer then ends the process that
+// traces (trial.py).
 import { fmt, fmtInt, h, pct } from './util.js';
 import { numInput, selectEl } from './controls.js';
+import { mini, note, row } from './benchrows.js';
+import { message } from './jobfields.js';
 import { B, redraw } from './bench.js';
 
-const MAX_RAYS = 256e6, MAX_LINKS = 128;
-let busy = null, rays = 64e6, failed = '', picked = null;
+const MAX_RAYS = 256e6, MAX_LINKS = 128, LOOK_MS = 700, TIMES = 'The first one takes about a minute, the next ones a few seconds.';
+let busy = null, rays = 64e6, failed = '', picked = null;                       // busy: {since, stage, tag, stop: AbortController, timer} of the one under way
 
-export const trySum = ({ trial }) => trial ? `${trial.links.length} links at ${fmt(trial.t / 1000, 2)} s${stale() ? ' (the job has changed since)' : ''}` : 'optional';
+export const trySum = ({ trial }) => busy ? 'tracing…' : trial ? `${trial.links.length} links at ${fmt(trial.t / 1000, 2)} s${stale() ? ' (the job has changed since)' : ''}` : 'optional';
 const stale = () => B.trial && B.trial.job !== JSON.stringify(B.draft.job());
 
 export function tryBody({ draft: d, options, trial }) {
-  const why = options.trial.problem, moving = d.kind === 'tracked';
-  if (why) return [h('div', { class: 'note' }, `Not available here: ${why}. It works in a viewer that runs on the machine with the GPU.`), h('div', { class: 'note' }, 'This step is optional. The commands of step 6 run the whole simulation there.')];
-  const pairs = wanted(d), go = h('button', { class: 'xp-go', disabled: !!busy || !pairs.length || pairs.length > MAX_LINKS }, busy ? 'Tracing…' : 'Try this instant');
-  go.onclick = () => run(d, pairs);
+  const { problem, computer, card } = options.trial, moving = d.kind === 'tracked';
+  if (problem) return [note(`Not available here: ${problem}. It works in a viewer that runs on the computer with the graphics card.`), note('This step is optional. Step 7 gives the commands for the whole simulation.')];
+  const pairs = wanted(d), many = pairs.length > MAX_LINKS;
   const count = selectEl([[16e6, '16 million'], [64e6, '64 million'], [128e6, '128 million'], [MAX_RAYS, '256 million, as in a run']], rays, v => { rays = +v; });
-  return [moving ? h('div', { class: 'fd-row' }, h('span', { class: 'fd-l' }, 'Moment'), h('div', { class: 'fd-c' }, numInput(+(B.time / 1000).toFixed(2), { min: 0, max: d.world.duration_ms / 1000, step: 0.1, onChange: v => { B.time = v * 1000; redraw(); } }), h('span', { class: 'mini' }, 's, or drag the marker below the map'))) : null,
-    h('div', { class: 'fd-row' }, h('span', { class: 'fd-l' }, 'Rays'), h('div', { class: 'fd-c' }, count, h('span', { class: 'mini' }, 'per station'))),
-    h('div', { class: 'xp-act' }, go, h('span', { class: 'mini tr-wait' }, busy ? '' : pairs.length > MAX_LINKS ? `${fmtInt(pairs.length)} links are too many for a trial (${MAX_LINKS} at most): leave out stations or users.` : `${pairs.length} links; some seconds, the first time about a minute`)),
-    failed ? h('div', { class: 'note warn' }, failed) : null, ...(trial ? result(trial) : [])].filter(Boolean);
+  return [moving ? row('Moment', numInput(+(B.time / 1000).toFixed(2), { min: 0, max: d.world.duration_ms / 1000, step: 0.1, onChange: v => { B.time = v * 1000; redraw(); } }), mini('s, or drag the marker below the map')) : null,
+    row('Rays', count, mini('per station')), note(`It runs on ${computer}, ${card}. ${TIMES}`),
+    busy ? h('div', { class: 'tr-busy' }, h('span', { class: 'tr-stage' }, doing()), h('button', { class: 'btn-text', onclick: cancelTrial }, 'Cancel'))
+      : h('div', { class: 'xp-act' }, h('button', { class: 'xp-go', disabled: !pairs.length || many, onclick: () => run(d, pairs) }, 'Try this instant'),
+        mini(many ? `${fmtInt(pairs.length)} links are too many for a trial (${MAX_LINKS} at most): leave out stations or users.` : `${pairs.length} links`)),
+    ...failed.split('\n').filter(Boolean).map(line => h('div', { class: 'note warn' }, message(line.replace(/^\s*- /, '')).text)), ...(trial && !busy ? result(trial) : [])].filter(Boolean);
 }
 // Every chosen station with every chosen user.
 function wanted(d) {
@@ -28,16 +34,24 @@ function wanted(d) {
   return d.stations.filter(s => s.on).flatMap(s => users.map(u => [s.name, u]));
 }
 
+// ------------------------------------------------------------------------------------------- one trial
+const doing = () => `${busy.stage[0].toUpperCase()}${busy.stage.slice(1)}… ${Math.round((performance.now() - busy.since) / 1000)} s`;
+// The viewer knows what the process is doing; the page asks it while it waits.
+async function look() {
+  const me = busy;
+  try { const { stage } = await B.ctx.getJson(`/api/new/trial?tag=${me.tag}`); if (stage) me.stage = stage; } catch { /* asked again soon */ }
+  const el = document.querySelector('.tr-stage'); if (el && busy === me) el.textContent = doing();
+}
+export function cancelTrial() { if (busy) busy.stop.abort(); }
+
 async function run(d, links) {
-  const job = d.job(), t = d.kind === 'tracked' ? Math.round(B.time) : 0, t0 = performance.now();
-  failed = '';
-  busy = setInterval(() => { const w = document.querySelector('.tr-wait'); if (w) w.textContent = `${Math.round((performance.now() - t0) / 1000)} s`; }, 500);
-  redraw();
+  const job = d.job(), t = d.kind === 'tracked' ? Math.round(B.time) : 0, me = busy = { since: performance.now(), stage: 'starting', tag: Math.random().toString(36).slice(2), stop: new AbortController() };
+  failed = ''; me.timer = setInterval(look, LOOK_MS); redraw();
   try {
-    const r = await B.ctx.postJson('/api/new/trial', { job: { ...job, name: job.name || 'trial' }, t_ms: t, rays, links });
+    const r = await B.ctx.postJson('/api/new/trial', { job: { ...job, name: job.name || 'trial' }, t_ms: t, rays, links, tag: me.tag }, me.stop.signal);
     B.trial = { ...r, t, job: JSON.stringify(job) }; picked = null;
-  } catch (e) { failed = e.message; }
-  clearInterval(busy); busy = null; redraw();
+  } catch (e) { failed = me.stop.signal.aborted ? 'Cancelled. The next one starts anew and takes about a minute again.' : e.message; }
+  clearInterval(me.timer); busy = null; redraw();
   if (B.trial && !failed) show([...B.trial.links].sort((a, b) => (b.gain_db ?? -999) - (a.gain_db ?? -999))[0]);
 }
 

@@ -1,62 +1,53 @@
-"""Simulations under way in the folders this viewer opens, from what the engine writes beside them: progress.json, replaced at
-every summary, and summary.log, one line per summary ("What a running simulation tells others" in the engine's manual,
-https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/developing.md).
-The viewer sees them when it runs beside the simulation, or when the folder is on a shared disk. It only reads.
+"""Simulations under way, and those that ended lately, in the folders this viewer opens. How a run stands is the engine's to say: its
+doctor (tools.judge) looks at a project and tells in one word whether all is well, why, and what to do.
+
+The viewer sees runs when it is beside the simulation, or when the folder is on a shared disk. It only reads.
 """
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
-LOG_LINES = 6                                            # newest lines of summary.log that are sent
+import engine
+import tools
+
 DONE_FOR_S = 48 * 3600                                   # a finished run stays in the list for this long
-FIELDS = ("state", "stage", "done_ms", "total_ms", "elapsed_s", "left_s", "bytes", "warnings", "updated", "sessions")
+_JUDGED: dict[Path, tuple[float, dict]] = {}             # finished projects do not change: (time they were done, verdict)
 
 
 def runs(store) -> list[dict]:
-    """The runs under way and those that ended lately, newest first."""
-    out = []
-    for root in store.roots:
-        for status in Path(root).glob("*/STATUS"):
-            item = _run(status)
-            if item:
-                item["project"] = next((p.key for p in store.snapshot()[0] if p.path == status.parent), None)
-                out.append(item)
-    return sorted(out, key=lambda x: x.pop("changed"), reverse=True)
+    """[{name, path, project: its key if it is open}], the one that changed last first."""
+    opened, found = {p.path: p.key for p in store.snapshot()[0]}, []
+    for folder in {f for root in store.roots for f in _simulated(Path(root))}:
+        done, changed = _is_done(folder)
+        if not done or time.time() - changed < DONE_FOR_S:
+            found.append((changed, {"name": folder.name, "path": str(folder), "project": opened.get(folder)}))
+    return [item for _, item in sorted(found, key=lambda x: -x[0])]
 
 
-def _run(status: Path) -> dict | None:
-    folder = status.parent
+def judge(store, path: str) -> dict:
+    """The doctor's verdict on one of these projects."""
+    folder = next((Path(r["path"]) for r in runs(store) if r["path"] == path), None)
+    if folder is None:
+        raise engine.NotFound("no such run in the folders this viewer opens")
+    done, changed = _is_done(folder)
+    if done and _JUDGED.get(folder, (None,))[0] == changed:
+        return _JUDGED[folder][1]
+    said = tools.judge(folder)
+    if done:
+        _JUDGED[folder] = (changed, said)
+    return said
+
+
+def _simulated(root: Path) -> list[Path]:
+    """Projects made by scripts/pipeline.sh, which writes STATUS, or by `sim run` alone, which writes progress.json."""
+    return [*(f.parent for f in root.glob("*/STATUS")), *(f.parents[3] for f in root.glob("*/runs/*/*/progress.json"))]
+
+
+def _is_done(folder: Path) -> tuple[bool, float]:
+    """Whether nothing more happens to a project, and since when it stands as it does. Packing is the last step of `sim run` alone."""
+    status, packed = folder / "STATUS", folder / ".rtviewer"
     try:
-        line, changed = status.read_text(encoding="utf-8").strip(), status.stat().st_mtime
-    except OSError:
-        return None
-    word = line.split(" ")[0]
-    if word == "DONE" and time.time() - changed > DONE_FOR_S:
-        return None
-    file = next(iter(folder.glob("runs/*/*/progress.json")), None)
-    told = _json(file) if file else {}
-    item = {"name": folder.name, "path": str(folder), "status": line, **{k: told.get(k) for k in FIELDS}, "log": _tail(file.with_name("summary.log")) if file else []}
-    # STATUS is written by what drives the run and is right when the run itself can no longer say so
-    if word in ("DONE", "FAILED"):
-        item["state"] = word.lower()
-    item["state"] = item["state"] or word.lower()
-    item["changed"] = max(changed, file.stat().st_mtime if file else 0)
-    return item
-
-
-def _json(f: Path) -> dict:
-    try:
-        return json.loads(f.read_text(encoding="utf-8"))
-    except (OSError, ValueError):                         # being replaced
-        return {}
-
-
-def _tail(f: Path) -> list[str]:
-    try:
-        with open(f, "rb") as h:
-            h.seek(max(0, f.stat().st_size - 4096))
-            return h.read().decode("utf-8", "replace").splitlines()[-LOG_LINES:]
-    except OSError:
-        return []
+        return (status.read_text(encoding="utf-8").startswith("DONE"), status.stat().st_mtime) if status.exists() else (packed.exists(), (packed if packed.exists() else folder).stat().st_mtime)
+    except OSError:                                       # being replaced
+        return False, time.time()

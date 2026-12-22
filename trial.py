@@ -5,6 +5,9 @@ The engine's `cli.py trial --serve` keeps the scene on the GPU and answers one r
 of rays and the links wanted. Its answer names a folder with that one instant in the format of a still run. The viewer opens
 that folder with the engine's reader, outside every project, and then shows it like any other run.
 
+Before the answer the engine says what it is doing, and the page shows it. A trial that nobody waits for any more is ended with its
+process, since a launch cannot be stopped in any other way; the next one starts a new process.
+
 A trial takes the GPU for some seconds, so it is offered only to who may use this computer: on localhost, or with the access
 key (server.py). A full simulation is never started from here.
 """
@@ -12,10 +15,13 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import queue
+import socket
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,21 +33,29 @@ import tools
 
 MAX_RAYS = 256_000_000                                   # of one trial, as the engine allows
 WAIT_S = 600                                              # the first trial also loads the scene and compiles
+LOOK_S = 0.3                                              # how often a waiting request looks whether anybody still wants it
 KEEP = 4                                                  # answers that stay open, the newest ones
 
 
 def problem() -> str | None:
     """Why this computer cannot try an instant (None: it can)."""
-    if not _has_gpu():
-        return "this computer has no NVIDIA GPU"
-    return tools.tracer_problem()
+    return tools.tracer_problem() if card() else "this computer has no NVIDIA graphics card, or the viewer was started without it"
 
 
-def _has_gpu() -> bool:
+def where() -> dict:
+    """What a trial runs on: {computer, card}."""
+    return {"computer": socket.gethostname(), "card": card()}
+
+
+def card() -> str | None:
+    """The name of the graphics card that a trial gets: the first one this viewer may use (CUDA_VISIBLE_DEVICES), None without any."""
     try:
-        return subprocess.run(["nvidia-smi", "-L"], capture_output=True, timeout=10).returncode == 0
+        told = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,name", "--format=csv,noheader"], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
+    cards = [line.split(", ", 2) for line in told.splitlines() if line.count(", ") >= 2]
+    first = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0].strip()
+    return next((name for index, uuid, name in cards if first == index or len(first) > 4 and uuid.startswith(first)), None)
 
 
 class Server:
@@ -52,11 +66,19 @@ class Server:
         self.process = None
         self.answers: queue.Queue = queue.Queue()
         self.log = None
+        self.now = ("", "")                               # who asked for the trial under way, and what is being done
+
+    def stage(self, tag: str) -> str:
+        """What is being done for the page that calls itself `tag`."""
+        who, doing = self.now
+        return doing if who == tag else "waiting for another trial on this card"
 
     def _start(self):
+        self.now = (self.now[0], "starting")
         self.answers = queue.Queue()
         self.log = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
-        self.process = subprocess.Popen(tools.command("trial", "--serve", tracing=True), cwd=tools.site(), env=tools.site_environment(),
+        self.process = subprocess.Popen(tools.command("trial", "--serve", tracing=True), cwd=tools.site(),
+                                        env={**tools.site_environment(), "CUDA_DEVICE_ORDER": "PCI_BUS_ID"},          # cards counted as nvidia-smi does
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8", bufsize=1)
         threading.Thread(target=self._read, args=(self.process, self.answers), daemon=True).start()
 
@@ -82,20 +104,40 @@ class Server:
                 if fresh:
                     raise engine.DataError(f"the trial did not start: {self._last_words()}") from None
 
-    def ask(self, request: dict) -> dict:
-        with self.lock:
+    def ask(self, request: dict, tag: str = "", unwanted=lambda: False) -> dict:
+        """The answer to a request. unwanted(): whether nobody waits for it any more; the process then ends (engine.Cancelled)."""
+        while not self.lock.acquire(timeout=LOOK_S):
+            if unwanted():
+                raise engine.Cancelled()
+        try:
+            self.now = (tag, "tracing")
             self._send(json.dumps(request) + "\n")
-            while True:
-                try:
-                    answer = self.answers.get(timeout=WAIT_S)
-                except queue.Empty:
+            return self._answer(request["id"], unwanted)
+        finally:
+            self.now = ("", "")
+            self.lock.release()
+
+    def _answer(self, number: int, unwanted) -> dict:
+        until = time.monotonic() + WAIT_S
+        while True:
+            try:
+                answer = self.answers.get(timeout=LOOK_S)
+            except queue.Empty:
+                if unwanted():
+                    self.stop()
+                    raise engine.Cancelled() from None
+                if time.monotonic() > until:
                     self.stop()
                     raise engine.DataError(f"the trial did not answer within {WAIT_S // 60} minutes and was stopped") from None
-                if answer is None:
-                    self.stop()                           # its output has ended; wait until it is gone, so that the next request starts it anew
-                    raise engine.DataError(f"the trial ended without an answer: {self._last_words()}")
-                if answer.get("id") == request["id"]:     # not the answer of a request that was given up
-                    return answer
+                continue
+            if answer is None:
+                self.stop()                               # its output has ended; wait until it is gone, so that the next request starts it anew
+                raise engine.DataError(f"the trial ended without an answer: {self._last_words()}")
+            if answer.get("id") != number:                # lines about nothing we asked
+                continue
+            if "stage" not in answer:
+                return answer
+            self.now = (self.now[0], answer["stage"])
 
     def _last_words(self) -> str:
         self.log.seek(0)
@@ -113,15 +155,16 @@ SERVER = Server()
 _IDS = itertools.count(1)
 
 
-def run(store: engine.Store, job: dict, t_ms: float, rays: int, links: list) -> dict:
-    """Try one instant and open the answer: {run: the id to ask /api/link for, links, seconds, missing_share, warnings}."""
+def run(store: engine.Store, job: dict, t_ms: float, rays: int, links: list, tag: str = "", unwanted=lambda: False) -> dict:
+    """Try one instant and open the answer: {run: the id to ask /api/link for, links, seconds, missing_share, warnings}. tag, unwanted:
+    see Server."""
     if why := problem():
         raise engine.BadRequest(why)
     job = newrun.checked(job)
     if not isinstance(links, list) or not links or not all(isinstance(x, list) and len(x) == 2 for x in links):
         raise engine.BadRequest("links must be a list of [station, user]")
     rays = engine._num(rays, "rays", 1e4, MAX_RAYS, integer=True)
-    answer = SERVER.ask({"id": next(_IDS), "job": job, "t_ms": engine._num(t_ms, "t_ms", 0), "rays": rays, "links": links})
+    answer = SERVER.ask({"id": next(_IDS), "job": job, "t_ms": engine._num(t_ms, "t_ms", 0), "rays": rays, "links": links}, tag, unwanted)
     if not answer.get("ok"):
         raise engine.BadRequest(str(answer.get("error") or "the trial failed"))
     r = _open(store, Path(answer["run"]))

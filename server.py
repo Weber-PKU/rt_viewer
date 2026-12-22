@@ -54,9 +54,9 @@ REFUSALS = 16                     # told so at the same time; beyond that a conn
 WORKERS = 8                       # of the requests, how many may compute, load data or run the engine's tools at the same time
 TURN_S = 60                       # how long a request waits for one of these places
 COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
-          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/save"}
+          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/save", "/api/new/brief", "/api/new/doctor"}
 # What changes files, takes the GPU for work of its own, or runs code: only for someone at this computer, or with the access key.
-WRITES = {"/api/new/save", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
+WRITES = {"/api/new/save", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
           "/api/export/discard", "/api/projects/open", "/api/projects/close"}
 READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
 LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -412,7 +412,10 @@ class Handler(BaseHTTPRequestHandler):
     def _new_get(self, what: str, q: dict):
         import newrun
         if what == "options":
-            return self._json({**newrun.options(self.store), "trial": {"problem": self._trial_problem()}})
+            return self._json(self._options())
+        if what == "trial":                                  # what the trial that a page has asked for is doing
+            import trial
+            return self._json({"stage": trial.SERVER.stage(self._need(q, "tag"))})
         if what == "world":                                  # the movement of a world
             return self._json(newrun.world(self._need(q, "id")))
         if what == "mesh":                                   # one mesh of a scene of the site
@@ -422,21 +425,37 @@ class Handler(BaseHTTPRequestHandler):
         if what == "progress":
             import progress
             return self._json({"runs": progress.runs(self.store)})
+        if what == "doctor":                                 # how one of these runs stands
+            import progress
+            return self._json(progress.judge(self.store, self._need(q, "path")))
         raise HttpError(404, "not found")
 
     def _new_post(self, what: str, b: dict):
         import newrun
-        job = self._need(b, "job")
+        job = self._need(b, "job")                           # the job itself or, once it is saved, its place in the site
         if what == "describe":
             return self._json(newrun.describe(job))
         if what == "save":
-            return self._json(newrun.save(self.store, job, b.get("server") or {}))
+            return self._json(newrun.save(job))
+        if what == "commands":
+            return self._json({"blocks": newrun.commands(job, b.get("server"))})
+        if what == "brief":
+            return self._json({"text": newrun.brief(job, b.get("server"))})
         if what == "trial":
             import trial
             if why := self._trial_problem():
                 raise HttpError(403, why)
-            return self._json(trial.run(self.store, job, b.get("t_ms") or 0, self._need(b, "rays"), self._need(b, "links")))
+            return self._json(trial.run(self.store, job, b.get("t_ms") or 0, self._need(b, "rays"), self._need(b, "links"), str(b.get("tag") or ""), self._client_gone))
         raise HttpError(404, "not found")
+
+    def _options(self) -> dict:
+        """What a new simulation can choose from. Names of computers are for those who may use them."""
+        import newrun
+        import trial
+        out, why = newrun.options(self.store), self._trial_problem()
+        if not self._trusted():
+            out["servers"] = {**out["servers"], "last": {"alias": "", "projects": newrun.SERVER_PROJECTS}, "names": []}
+        return {**out, "trial": {"problem": why, **({} if why else trial.where())}}
 
     def _trusted(self) -> bool:
         """Whether whoever asks may write jobs and use the GPU: someone at this computer, or with the access key."""

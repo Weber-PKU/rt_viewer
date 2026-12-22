@@ -75,11 +75,11 @@ def site_environment(required: bool = True) -> dict:
     return {**os.environ, "PYTHONIOENCODING": "utf-8", **({"RT_SITE_ROOT": str(root)} if root else {})}
 
 
-def ask(*args: str, job: dict | None = None) -> str:
+def ask(*args: str, job: dict | None = None, timeout: float = 60) -> str:
     """What a quick command of the engine prints, run in the site folder; the job, if any, goes in on stdin."""
     reader.load()                                              # no engine, or one too old: say so
     r = subprocess.run(command(*args), cwd=site(), env=site_environment(), encoding="utf-8",
-                       input=None if job is None else json.dumps(job), capture_output=True, timeout=60)
+                       input=None if job is None else json.dumps(job), capture_output=True, timeout=timeout)
     if r.returncode:
         raise engine.BadRequest((r.stderr or r.stdout).strip()[-1500:] or f"sim/cli.py {args[0]} failed")
     return r.stdout

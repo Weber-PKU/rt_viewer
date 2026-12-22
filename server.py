@@ -54,10 +54,10 @@ REFUSALS = 16                     # told so at the same time; beyond that a conn
 WORKERS = 8                       # of the requests, how many may compute, load data or run the engine's tools at the same time
 TURN_S = 60                       # how long a request waits for one of these places
 COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
-          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/save", "/api/new/brief"}
+          "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/more", "/api/new/drop", "/api/new/save", "/api/new/brief"}
 # What changes files, takes a GPU for work of its own, runs code or reaches another computer: only for someone at this computer, or with the
 # access key.
-WRITES = {"/api/new/save", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
+WRITES = {"/api/new/save", "/api/new/more", "/api/new/drop", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
           "/api/export/discard", "/api/projects/open", "/api/projects/close", "/api/sim/cards", "/api/sim/start", "/api/sim/prepare", "/api/sim/task", "/api/sim/cancel",
           "/api/sim/pause", "/api/sim/resume", "/api/sim/stop", "/api/sim/fetch", "/api/sim/keep"}
 READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
@@ -434,9 +434,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _new_post(self, what: str, b: dict):
         import newrun
+        if what == "more":                                   # a world with more people and cars in it
+            return self._json(newrun.new_world(self._need(b, "name"), self._need(b, "from"), self._need(b, "add")))
+        if what == "drop":                                   # a file of users, drawn by the rule of TR 38.901
+            return self._json(newrun.drop_users(self._need(b, "count"), b.get("indoor", 0.8), b.get("seed", 0)))
         job = self._need(b, "job")                           # the job itself or, once it is saved, its place in the site
         if what == "describe":
-            return self._json(newrun.describe(job))
+            return self._json(newrun.describe(job, b.get("cards", 0)))
         if what == "save":
             return self._json(newrun.save(job))
         if what == "commands":

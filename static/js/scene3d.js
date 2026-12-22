@@ -7,12 +7,14 @@ import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { House, kindCovers } from './house.js';
 import { CLASSES, GROUND, drawnRelMin } from './util.js';
 import { FOV, MAX_POLAR, middleOf, TAN, walk } from './camera.js';
 import { CLASS_COLOR, color, hexToRgb, matColor, seq } from './theme.js';
 
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
 const SIDES = ['A', 'B'];
+const BESIDE = new Set(['tree_wood', 'street_clutter_metal']);     // what stands near a building and is no part of it
 
 function euler(o) { return new THREE.Euler(o[2], o[1], o[0], 'ZYX'); }   // Sionna R = Rz(yaw) Ry(pitch) Rx(roll)
 
@@ -54,7 +56,6 @@ export class SceneView {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
     this.renderer.setClearColor(color.sky, 1);
-    this.renderer.localClippingEnabled = true;
     el.append(this.renderer.domElement);
     this.scene = new THREE.Scene();
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0xd8d8d4, 2.2));
@@ -70,10 +71,10 @@ export class SceneView {
     for (const c of [this.ctlP, this.ctlO]) { c.addEventListener('change', () => this.render()); c.zoomSpeed = 1.2; }
     this.ctlP.maxPolarAngle = MAX_POLAR;
     this.mode = '3d'; this.setView('3d');
-    this.clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 14);
+    this.house = new House(); this.house.clip = this.clip = 14; this.scene.add(this.house.group);
     this.opacity = 0.85;
     this.groups = {};
-    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
+    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse', 'kinds']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
     this.compare = 'off'; this.split = 0.5;
     this.raycaster = new THREE.Raycaster(); this.raycaster.params.Line2 = { threshold: 6 };
     this.raycaster.params.Points = { threshold: 1 };
@@ -124,27 +125,29 @@ export class SceneView {
   }
 
   // ------------------------------------------------------------------ buildings
-  // files: [{url, key}], a PLY and its material each. Loads into a fresh group and swaps it in at the end; a newer call makes
+  // files: [{url, key}], a PLY and its material each; where a run made buildings that hold users objects of their own, -house<k> follows the
+  // material. Loads into a fresh group and swaps it in at the end; a newer call makes
   // an older one drop its results.
   async loadScene(files) {
     const token = ++this.sceneToken;
     const g = new THREE.Group(), meshes = [];
     const loader = new PLYLoader();
-    const box = new THREE.Box3();
-    await Promise.all(files.map(({ url, key }) => new Promise(res => {
+    const box = new THREE.Box3(), split = files.some(f => /-house\d+$/.test(f.key));
+    await Promise.all(files.filter(f => f.key !== 'floor_of_houses').map(({ url, key: name }) => new Promise(res => {
       loader.load(url, geom => {
         if (token !== this.sceneToken) { geom.dispose(); res(); return; }
-        const ground = GROUND.has(key);
+        const [, stuff, k] = /^(.*?)(?:-house(\d+))?$/.exec(name), key = stuff, ground = GROUND.has(key), piece = k !== undefined ? +k : split || BESIDE.has(key) ? -1 : undefined;
         geom.computeVertexNormals();
-        const mat = new THREE.MeshLambertMaterial({ color: matColor(key), flatShading: true, side: THREE.DoubleSide,
-          clippingPlanes: ground ? [] : [this.clip], transparent: !ground, opacity: ground ? 1 : this.opacity,
+        const mat = new THREE.MeshLambertMaterial({ color: matColor(key), flatShading: true, side: THREE.DoubleSide, transparent: !ground, opacity: ground ? 1 : this.opacity,
           depthWrite: ground || this.opacity > 0.98, polygonOffset: true, polygonOffsetFactor: ground ? 2 : 1, polygonOffsetUnits: 1 });
+        if (!ground) this.house.cut(mat, piece);
         const mesh = new THREE.Mesh(geom, mat); mesh.userData = { key, ground };
         mesh.renderOrder = ground ? 0 : 1;
         g.add(mesh); meshes.push(mesh);
         if (!ground && key !== 'tree_wood') {
           const eg = new THREE.EdgesGeometry(geom, 25);
-          const lm = new THREE.LineBasicMaterial({ color: color.edge, transparent: true, opacity: 0.45 * this.opacity, clippingPlanes: [this.clip], depthWrite: false });
+          const lm = new THREE.LineBasicMaterial({ color: color.edge, transparent: true, opacity: 0.45 * this.opacity, depthWrite: false });
+          this.house.cut(lm, piece);
           const ls = new THREE.LineSegments(eg, lm); ls.userData = { edge: true }; ls.renderOrder = 2; g.add(ls);
         }
         if (!ground) { geom.computeBoundingBox(); box.union(geom.boundingBox); }
@@ -162,10 +165,19 @@ export class SceneView {
   retheme() {
     this.renderer.setClearColor(color.sky, 1);
     for (const c of this.groups.buildings.children) c.material.color.set(c.userData.edge ? color.edge : matColor(c.userData.key));
+    const b = this.house.at; if (b) { this.setHouse(null); this.setHouse(b); } this._covers();
     this.render();
   }
 
-  setClip(z) { this.clip.constant = z; this.render(); }
+  setClip(z) { this.house.clip = this.clip = z; this._covers(); this.render(); }
+  // Look into a building down to one of its floors, or null (house.js).
+  setHouse(b) {
+    if (!this.house.open(b, () => new THREE.MeshLambertMaterial({ color: color.room, transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide }))) return;
+    this.house.lines(); this.render();
+  }
+  // All buildings in the colour of their walls, or null: [{boxes, walls}].
+  setKinds(buildings) { const key = JSON.stringify(buildings && buildings.map(b => [b.boxes, b.walls])); if (key === this.kindsKey) return; this.kindsKey = key; this.kinds = buildings; this._covers(); this.render(); }
+  _covers() { clearGroup(this.groups.kinds); const m = this.kinds && kindCovers(this.kinds, this.clip); if (m) this.groups.kinds.add(m); }
   setOpacity(o) {
     this.opacity = o;
     for (const c of this.groups.buildings.children) {
@@ -488,7 +500,7 @@ export class SceneView {
       this.groups.hl.visible = this.opts.link && vp.which === (this._hlWhich || 'A');
       this.groups.ellipse.visible = this.opts.link && vp.which === this._ellipseWhich;
       const vw = vp.scissor ? vp.full : vp.w, vx = vp.scissor ? 0 : vp.x;
-      for (const g of [this.groups.A, this.groups.B, this.groups.hl, this.groups.ellipse, this.groups['stations' + vp.which], this.groups['ue' + vp.which]]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
+      for (const g of [this.groups.A, this.groups.B, this.groups.hl, this.groups.ellipse, this.house.group, this.groups['stations' + vp.which], this.groups['ue' + vp.which]]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
       r.setViewport(vx, 0, vw, h); r.setScissor(vp.x, 0, vp.w, h);
       r.render(this.scene, cam);
       for (const l of [...this.labels[vp.which], ...(vp.which === 'A' ? this.labels.M : [])]) {                         // labels of this side, inside its pane
@@ -508,16 +520,16 @@ export class SceneView {
     const v = new THREE.Vector3(p[0], p[1], p[2]).project(this.camera);
     return { x: (v.x + 1) / 2 * this.el.clientWidth, y: (1 - v.y) / 2 * this.el.clientHeight, seen: v.z < 1 };
   }
-  // The point at height z under a place of the view, or null; and the height of the ground or roof there.
+  // The point at height z under a place of the view, or null; and the ground or roof there, as far as buildings are drawn.
   toPlane(clientX, clientY, z) {
     const hit = new THREE.Vector3();
-    return this._rayAt(clientX, clientY).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), hit) ? hit.toArray() : null;
+    return this.rayAt(clientX, clientY).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), hit) ? hit.toArray() : null;
   }
   surfaceAt(clientX, clientY) {
-    const hit = this._rayAt(clientX, clientY).intersectObjects(this.meshes || [], false)[0];
+    const hit = this.rayAt(clientX, clientY).intersectObjects(this.meshes || [], false).find(x => x.object.userData.ground || x.point.z <= this.clip);
     return hit ? hit.point.toArray() : this.toPlane(clientX, clientY, 0);
   }
-  _rayAt(clientX, clientY) {
+  rayAt(clientX, clientY) {
     const r = this.el.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2), this.camera);
     return ray;

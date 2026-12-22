@@ -3,7 +3,7 @@
 import { h, more } from './util.js';
 import { pillsEl } from './controls.js';
 import { mini, note, row } from './benchrows.js';
-import { B, openStep, whileOpen } from './bench.js';
+import { B, changed, openStep, whileOpen } from './bench.js';
 import { S } from './state.js';
 import { stepsOf, follow } from './taskview.js';
 
@@ -54,7 +54,7 @@ function content(r, again) {
   if (r.problem) return [h('div', { class: 'note warn' }, `A run cannot be started here: ${r.problem}.`)];
   if (!r.ready) return [h('div', { class: 'note' }, `${place().alias} has ${r.engine ? 'an older engine' : 'no engine'} in ${place().remote ? `~/${place().remote}` : 'its home'}. Copy it there to see the graphics cards, or start the job, which does it as well.`), bring()];
   const there = r.cards || [], kept = place().cards.filter(k => there.some(c => c.index === k));
-  if (there.length && kept.length < place().cards.length) { put({ cards: kept.length ? kept : [[...there].sort((a, b) => b.free - a.free)[0].index] }); again(); }      // chosen on another computer
+  if (there.length && kept.length < place().cards.length) { put({ cards: kept.length ? kept : [[...there].sort((a, b) => b.free - a.free)[0].index] }); changed(); again(); }      // chosen on another computer
   const rows = there.map(c => card(c, again));
   return [r.error ? h('div', { class: 'note warn' }, r.error) : null, ...(rows.length ? rows : [r.error || !r.cards ? null : h('div', { class: 'note warn' }, 'It has no NVIDIA graphics card, or no driver for one.')]), rows.length ? null : byNumber(again)];
 }
@@ -71,7 +71,7 @@ function card(c, again) {
   tick.onchange = () => {
     const rest = place().cards.filter(k => k !== c.index), next = tick.checked ? [...rest, c.index] : rest;
     if (!next.length) { tick.checked = true; return; }
-    put({ cards: next.sort((a, b) => a - b) }); again();
+    put({ cards: next.sort((a, b) => a - b) }); changed(); again();
   };
   const free = c.free / c.total, runs = c.runs.map(r => r.name).join(', ');
   return h('label', { class: 'pc-card' }, tick, h('span', { class: 'mono' }, String(c.index)), h('span', { class: 'pc-name' }, c.name.replace(/^NVIDIA (GeForce )?/, ''), runs ? h('span', { class: 'mini' }, ` · ${runs}`) : null),
@@ -80,6 +80,6 @@ function card(c, again) {
 // While the cards cannot be seen, their numbers can be typed: the commands need them too.
 function byNumber(again) {
   const i = h('input', { class: 'input', value: place().cards.join(','), style: { width: '74px' } });
-  i.onchange = () => { const n = [...new Set(i.value.split(/[ ,]+/).filter(Boolean).map(Number))]; if (n.length && n.every(k => Number.isInteger(k) && k >= 0 && k < 64)) { put({ cards: n }); again(); } else i.value = place().cards.join(','); };
+  i.onchange = () => { const n = [...new Set(i.value.split(/[ ,]+/).filter(Boolean).map(Number))]; if (n.length && n.every(k => Number.isInteger(k) && k >= 0 && k < 64)) { put({ cards: n }); changed(); again(); } else i.value = place().cards.join(','); };
   return row('Cards', i, mini('as nvidia-smi counts, for example 0 or 0,1'));
 }

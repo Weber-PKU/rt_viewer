@@ -18,10 +18,10 @@ export async function runDetails(id, fresh = false) {
   return S.detCache[id];
 }
 
-// The material of a mesh file: that of the object it is named after.
+// The material of a mesh file: that of the object it is named after. A part of a building that holds users keeps its number (scene3d.js).
 function materialOfFile(d, file) {
   const stem = file.replace(/\.ply$/, ''), m = d.materials.find(m => m.objects.some(o => o.name.endsWith(stem)));
-  return m ? m.key : stem;
+  return m ? m.key + (/-house\d+$/.exec(stem) || [''])[0] : stem;
 }
 
 // A newer call supersedes an older one: its result is dropped, and the scene keeps the newest buildings only.

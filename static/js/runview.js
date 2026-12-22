@@ -3,6 +3,7 @@
 import { copyText, h } from './util.js';
 import { pillsEl } from './controls.js';
 import { note, row } from './benchrows.js';
+import { inCars } from './benchusers.js';
 import { inWords } from './draft.js';
 import { B, changed, hours, openStep, redraw, size, whileOpen } from './bench.js';
 import { computer, named, place, placeWords, where } from './placeview.js';
@@ -26,14 +27,14 @@ export const saveStep = {
 };
 const isSaved = () => !!saved && saved.name === B.draft.name.trim();
 const taken = name => B.options.names.includes(name.trim());
-const savable = () => { const n = B.draft.name.trim(); return !S.readOnly && !!n && !taken(n) && !!B.told && !B.told.problems.length; };
+const savable = () => { const n = B.draft.name.trim(); return !S.readOnly && !!n && !taken(n) && !!B.current() && !B.told.problems.length; };
 async function save() {
   const name = B.draft.name.trim();
   saved = { name, ...await B.ctx.postJson('/api/new/save', { job: B.draft.job() }) }; B.options.names.push(name);
 }
-function words({ draft: d, told }) {
+function words({ draft: d }) {
   const other = taken(d.name) && !isSaved();
-  return h('div', { class: 'bn-words kv' }, ...inWords(d, told, hours, size).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)]), ...(other ? [h('span', { class: 'k' }, 'Name'), h('span', { class: 'v bad' }, 'There is a job of this name; choose another.')] : []));
+  return h('div', { class: 'bn-words kv' }, ...inWords(d, B.current(), hours, size, inCars(d)).flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', { class: 'v' }, v)]), ...(other ? [h('span', { class: 'k' }, 'Name'), h('span', { class: 'v bad' }, 'There is a job of this name; choose another.')] : []));
 }
 
 // ------------------------------------------------------------------------------------------- the three ways
@@ -79,7 +80,7 @@ function block(title, says, text) {
 }
 const LOOK = 'Again and again, as often as you like; it takes a few seconds. The first word is RUNNING while all is well and SOUND when the project is done, and it says what to do if something is not. Step 8 shows the same.';
 function blocks(b) {
-  const { shell, fetched_to: folder } = B.options.servers, e = B.told && B.told.estimate, time = e ? `about ${hours(e.seconds)}` : 'some time', much = e ? `about ${size(e.bytes)}` : 'the project';
+  const { shell, fetched_to: folder } = B.options.servers, e = B.current() && B.told.estimate, time = e ? `about ${hours(e.seconds)}` : 'some time', much = e ? `about ${size(e.bytes)}` : 'the project';
   if (b.run) return [note(`Next: copy the first block into ${shell}.`), block('1  Start it', `On this computer, in ${shell}. The doctor looks at the job, and it runs for ${time}, also when you close the window.`, b.run), block('2  See how it stands', LOOK, b.look)];
   return [note(`Next: copy the first block into ${shell}.`),
     block('1  Copy engine, site and job to the server', `In ${shell} on this computer. It takes as long as your connection needs for the site; it is done when a line says “synced site” and the job file has been copied.`, b.copy),

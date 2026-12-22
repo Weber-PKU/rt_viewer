@@ -19,11 +19,14 @@ const SHAPE = {
 const COLOR = { pedestrian: 'body', standing: 'body', cyclist: 'body-3', car: 'body-2' };
 
 export class Bodies {
-  constructor(agents) {                                               // agents: [{class}]; poses are given in the same order
+  // agents: [{class, asset}]; poses are given in the same order. cars: the engine's list of cars with their size, [length, width, height].
+  constructor(agents, cars = []) {
     this.group = new THREE.Group(); this.m = new THREE.Matrix4(); this.sets = [];
-    for (const cls of new Set(agents.map(a => a.class))) {
-      const rows = agents.flatMap((a, k) => a.class === cls ? [k] : []);
-      const mesh = new THREE.InstancedMesh((SHAPE[cls] || SHAPE.pedestrian)(), new THREE.MeshLambertMaterial({ color: 0xffffff }), rows.length);
+    const size = a => a.class === 'car' && cars.find(c => c.id === a.asset), kind = a => size(a) ? a.asset : a.class;
+    for (const one of new Set(agents.map(kind))) {
+      const rows = agents.flatMap((a, k) => kind(a) === one ? [k] : []), { class: cls } = agents[rows[0]], shape = (SHAPE[cls] || SHAPE.pedestrian)(), s = size(agents[rows[0]]);
+      if (s) shape.scale(s.size[0] / 4.4, s.size[1] / 1.78, s.size[2] / 1.42);
+      const mesh = new THREE.InstancedMesh(shape, new THREE.MeshLambertMaterial({ color: 0xffffff }), rows.length);
       mesh.frustumCulled = false; this.sets.push({ cls, rows, mesh }); this.group.add(mesh);
     }
     this.paint(new Set());

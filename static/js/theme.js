@@ -2,7 +2,7 @@
 // them here. The page follows the computer's setting until one is chosen with the button in the header.
 import { GROUND } from './util.js';
 
-const NAMES = ['page', 'surface', 'line', 'ink', 'ink-2', 'ink-3', 'grid', 'axis', 'accent', 'track', 'track-off', 'c-los', 'c-spec', 'c-diffr', 'c-diffuse', 'c-transm', 'sky', 'edge', 'body', 'body-2', 'body-3', 'glass-blue', 'user', 'user-off', 'board', 'port-1', 'port-2', 'good', 'bad'];
+const NAMES = ['page', 'surface', 'line', 'ink', 'ink-2', 'ink-3', 'grid', 'axis', 'accent', 'track', 'track-off', 'c-los', 'c-spec', 'c-diffr', 'c-diffuse', 'c-transm', 'sky', 'edge', 'body', 'body-2', 'body-3', 'glass-blue', 'user', 'user-off', 'board', 'port-1', 'port-2', 'wall-low', 'wall-high', 'room', 'good', 'bad'];
 export const color = {};                                 // name -> colour now, e.g. color.ink, color['ink-2']
 const listeners = [];
 const system = matchMedia('(prefers-color-scheme: dark)');

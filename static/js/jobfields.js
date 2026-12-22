@@ -7,16 +7,16 @@
 export const BY_HAND = {
   scene: ['scene.detail', 'scene.clutter'],
   stations: ['stations', 'system.carrier_hz'],
-  users: ['world.id', 'window.start_ms', 'window.stop_ms', 'ues', 'probes', 'points', 'part'],
+  users: ['world.id', 'window.start_ms', 'window.stop_ms', 'ues', 'probes', 'points', 'part', 'buildings.high_loss_share', 'buildings.walls', 'buildings.seed'],
   ways: ['pass1.los', 'pass1.specular_reflection', 'pass1.diffraction', 'pass2.diffuse_reflection', 'system.panel.polarization', 'pass3.refraction', 'pass3.transmit_entries',
     'foliage.model', 'foliage.season', 'blockage'],
-  cost: ['discovery_ms', 'launch_max', 'solve_ms', 'pass1.samples_per_src', 'pass1.max_depth', 'pass2.samples_per_src', 'pass2.max_depth', 'pass3.samples_per_src', 'pass3.max_depth'],
+  cost: ['discovery_ms', 'launch_max', 'user_launches', 'solve_ms', 'pass1.samples_per_src', 'pass1.max_depth', 'pass2.samples_per_src', 'pass2.max_depth', 'pass3.samples_per_src', 'pass3.max_depth'],
   run: ['name', 'note', 'server_alias'],
 };
 const edges = pass => [`${pass}.edge_diffraction`, `${pass}.diffraction_lit_region`];
 export const ADVANCED = {
   scene: { '': ['scene.version', 'scene.rt_dir', 'library_version', 'material_overrides'] },
-  users: { '': ['world.ue_orientation', 'max_users'] },
+  users: { '': ['world.ue_orientation', 'max_users'], Buildings: ['buildings.storey_m', 'buildings.spread'] },
   ways: {
     'Main paths': edges('pass1'),
     'Diffuse paths': ['pass2.specular_suffixes', 'pass2.specular_reflection', 'pass2.diffraction', ...edges('pass2')],

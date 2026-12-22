@@ -115,7 +115,7 @@ class World:
     def motion(self, start_ms: int = 0, stop_ms: int | None = None, step_ms: int = MOTION_STEP_MS) -> dict:
         """The movement for the page, which interpolates it to its own frame rate (motion.js): `state`, float32 [steps, rows, 8]
         with x, y, z, yaw and their rates per second every step_ms from start_ms on, and `present` [steps, rows]. The rows are
-        the bodies (`agents`: id, class, asset), then the users without one. `users` names the row of each and where it is on it."""
+        the bodies (`agents`: told()), then the users without one. `users` names the row of each and where it is on it."""
         end = self.bodies.duration_ms if self.bodies else stop_ms
         stop_ms = end if stop_ms is None else min(stop_ms, end)
         t = np.arange(start_ms, stop_ms + step_ms, step_ms)
@@ -131,7 +131,12 @@ class World:
             present = np.ones(state.shape[:2], bool)
             users = [{"id": k, "row": i, "mount": [0, 0, 0]} for i, k in enumerate(seen[0].ids)]
         return {"start_ms": start_ms, "stop_ms": stop_ms, "step_ms": step_ms, "steps": len(t), "state": engine.b64(state), "present": engine.b64(present),
-                "agents": [{"id": a["id"], "class": a["class"], "asset": a["asset_id"]} for a in self.agents], "users": users}
+                "agents": [self.told(a) for a in self.agents], "users": users}
+
+    @staticmethod
+    def told(a: dict) -> dict:
+        """A body for the page; one inside a building has its name and the floor, 1 for the ground floor."""
+        return {"id": a["id"], "class": a["class"], "asset": a["asset_id"], **{k: a[k] for k in ("building", "floor") if k in a}}
 
 
 # ----------------------------------------------------------------------------------------------- the run
@@ -276,7 +281,7 @@ class TrackInfo(engine.RunIndex):
         for o in self.objects.values():
             if o.get("agent") is not None:
                 parts.setdefault(int(o["agent"]), []).append(o.get("part"))
-        agents = [{"id": a["id"], "class": a["class"], "asset": a["asset_id"], "parts": sorted(set(parts.get(a["id"], [])))} for a in self.world().agents]
+        agents = [{**World.told(a), "parts": sorted(set(parts.get(a["id"], [])))} for a in self.world().agents]
         ways = {k: self.seen(k) for k in sorted({l["ue"] for l in self.links})}
         mats = {}
         for oid, o in sorted(self.objects.items()):
@@ -528,13 +533,13 @@ class Service:
     def world(self, info: TrackInfo, tick: int) -> dict:
         """The bodies and the users that are in the scene at a tick."""
         w, u = info.world(), info.world().users(tick)
-        out = {"tick": tick, "agents": {"id": [], "x": [], "y": [], "yaw": []},
+        out = {"tick": tick, "agents": {"id": [], "x": [], "y": [], "z": [], "yaw": []},
                "ues": {"id": u.ids, "pos": np.round(u.position, 3).tolist(), "ort": np.round(u.orientation, 4).tolist()}}
         if w.bodies:
             p = w.bodies.pose(tick)
             here = np.flatnonzero(p.present)
             out["agents"] = {"id": [w.agents[k]["id"] for k in here], "x": np.round(p.position[here, 0], 3).tolist(),
-                             "y": np.round(p.position[here, 1], 3).tolist(), "yaw": np.round(p.yaw[here], 4).tolist()}
+                             "y": np.round(p.position[here, 1], 3).tolist(), "z": np.round(p.position[here, 2], 3).tolist(), "yaw": np.round(p.yaw[here], 4).tolist()}
         return out
 
     def world_at(self, run_id: str, tick) -> dict:

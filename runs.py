@@ -318,7 +318,6 @@ def fetch(c: Computer, folder: str) -> Task:
     computers._check(p["folder"], computers.FOLDER, "The folder of a project that is fetched begins with ~/ or /")
     into = newrun.fetched_to().resolve()
     place = into / _last(p["folder"])
-    there = "/" + p["folder"]                             # the script takes a path that begins with the home of this computer for one below the server's home; not so with two strokes
 
     def work(t: Task):
         parts = into / f".fetching_{t.id}"                # it takes its place once it is whole and checked
@@ -329,7 +328,7 @@ def fetch(c: Computer, folder: str) -> Task:
                 stop = threading.Event()
                 threading.Thread(target=_measure, args=(s, parts, p["bytes"], stop), daemon=True).start()
                 try:
-                    code, lines = t.run(s, [computers.bash(), _script("fetch_project.sh"), c.alias, there], {"RT_PROJECTS": parts.as_posix()})
+                    code, lines = t.run(s, [computers.bash(), _script("fetch_project.sh"), c.alias, p["folder"]], {"RT_PROJECTS": parts.as_posix()})
                 finally:
                     stop.set()
                 at = next((k for k, line in enumerate(lines) if line.startswith("fetched to ")), None)

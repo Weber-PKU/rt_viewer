@@ -7,7 +7,7 @@ export const S = {
   settings: null, defaults: null,
   resp: { A: null, B: null }, refState: null,
   readOnly: null,                                      // why this page may only look (the server's words), null where it may start and save
-  view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false, pot: 'cls' },
+  view: { beamO: 1, thickness: 1, colorBy: 'class', widthByPower: true, basis: 'panel', ant: 'mag', angle: 'aod_az', series: 'panel_power_db', plan: false, pot: 'cls', inside: true },
   filt: { station: 'all', los: 'all', road: 'all', id: '', dmin: 0, dmax: 1000, sort: 'id' },
   frame: 0, playing: false, rate: 50, fps: 5, pinned: null, pending: false, runGen: 0,
   mode: 'explore', shape: '3d', tick: 0, trackRate: 100, realRate: 1000, series: new Map(),      // moving scenes: the world time, power-over-time jobs

@@ -10,6 +10,7 @@
   --grid: #ececea; --axis: #c9c9c6; --track: #dedcef; --track-off: #f6c48f; --shadow: rgba(0, 0, 0, 0.10);
   --port-1: #6a4ce2; --port-2: #c72f8c;                                                                  /* the two polarisations of an antenna */
   --sky: #ffffff; --edge: #9d9d98; --board: #2a2a2a; --user: #5d5d5d; --user-off: #b9b9b6;                                  /* the 3D scene */
+  --wall-low: #2f8fa8; --wall-high: #c2553d; --room: #f3efe6;                                                       /* the two kinds of outer walls, and a floor inside */
   --body: #6f86a6; --body-2: #8d939b; --body-3: #4d4d4d; --glass-blue: #a9c9dd;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -26,6 +27,7 @@
   --grid: #26292e; --axis: #474b52; --track: #3b3760; --track-off: #6b4c25; --shadow: rgba(0, 0, 0, 0.45);
   --port-1: #9d8bf7; --port-2: #f27fc3;
   --sky: #15171b; --edge: #5b6068; --board: #565c66; --user: #c9cacd; --user-off: #6d7178;
+  --wall-low: #57b6cf; --wall-high: #ee8a70; --room: #3a3c42;
   --body: #7f98bb; --body-2: #8d939b; --body-3: #9a9da3; --glass-blue: #6f94ad;
 }
 * { box-sizing: border-box; }
@@ -528,3 +530,11 @@ button.fo-head { width: 100%; border: 0; background: none; padding: 0; cursor: p
 .real-load { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px; font-size: 12px; }
 .chart, #modalBody { position: relative; } .pot-now { position: absolute; width: 1.5px; margin-left: -0.75px; background: var(--accent); pointer-events: none; }
 .fd-group { margin: 12px 0 2px; }
+
+/* ------------------------------------------------------------------ users inside buildings and in cars */
+.us-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; font-size: 11.5px; } .us-row { display: flex; align-items: baseline; gap: 7px; } .us-no { flex: none; min-width: 20px; text-align: center; font: 500 10px/15px var(--mono); border-radius: 999px; background: var(--accent); color: var(--on-accent); padding: 0 4px; }
+.us-no.fresh, .bh.user.fresh { background: var(--surface); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); } .us-say { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 1px 0; color: var(--ink); } button.us-say { cursor: pointer; } button.us-say:hover { color: var(--accent); } .us-x { border: 0; background: none; cursor: pointer; color: var(--ink-3); font-size: 14px; line-height: 1; } .us-x:hover { color: var(--bad); }
+.us-name { width: 130px; } .us-house { background: var(--fill); border-radius: 8px; padding: 6px 8px 8px; margin: 4px 0; } .us-kinds { display: flex; gap: 16px; font-size: 11px; color: var(--ink-2); margin: 3px 0; } .us-kind { display: inline-flex; align-items: center; gap: 5px; } .us-kind i { width: 10px; height: 10px; border-radius: 3px; background: var(--wall-low); } .us-kind.high_loss i { background: var(--wall-high); }
+.fp-box { margin: 6px 0; } .fp { display: block; width: 100%; background: var(--surface); border-radius: 6px; user-select: none; } .fp.pick { cursor: crosshair; } .fp-floor { fill: var(--room); } .fp-wall { stroke: var(--ink-2); stroke-width: 2.5; stroke-linecap: square; } .fp.low_loss .fp-wall { stroke: var(--wall-low); } .fp.high_loss .fp-wall { stroke: var(--wall-high); } .fp-lower { stroke: var(--ink-3); stroke-dasharray: 3 3; stroke-width: 1; }
+.fp-user circle { fill: var(--accent); } .fp-user text { fill: var(--on-accent); font: 500 9px var(--mono); text-anchor: middle; } .fp-user.fresh circle { fill: var(--surface); stroke: var(--accent); stroke-width: 1.5; } .fp-user.fresh text { fill: var(--accent); } .fp-bar { stroke: var(--ink-2); stroke-width: 1.5; } .fp-say { fill: var(--ink-2); font: 10px var(--mono); } .fp-say.end { text-anchor: end; } .fp-here { fill: var(--accent); opacity: .6; pointer-events: none; }
+.old { opacity: .35; } .btn-round.inside.on { background: var(--ink); color: var(--on-ink); }

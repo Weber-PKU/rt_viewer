@@ -14,7 +14,7 @@ const ARM = 16;                                                       // length 
 const MAX_HANDLES = 200;                                              // more users than this are drawn as dots only
 
 export class BenchScene {
-  // on: {pickStation(name), moveStation(name, [x, y]), turnStation(name, azimuth), toggleUser(id), pickGround([x, y, z]), movePoint(i, [x, y]), changed()};
+  // on: {pickStation(name), moveStation(name, [x, y]), turnStation(name, azimuth), toggleUser(id), pickGround([x, y, z]), clickMap(clientX, clientY), movePoint(i, [x, y]), changed()};
   // the move calls come while dragging, `changed` once at the end.
   constructor(el, on) {
     this.el = el; this.on = on; this.handles = []; this.adding = null;
@@ -23,7 +23,7 @@ export class BenchScene {
     this.layer = h('div', { class: 'bh-layer' }); el.append(this.layer);
     this.extra = new THREE.Group(); this.view.scene.add(this.extra);         // tracks and crowns
     this.motion = null; this.bodies = null; this.time = 0; this.state = null; this.framed = false;
-    el.addEventListener('click', e => { if (this.adding && e.target.tagName === 'CANVAS' && !this._moved(e)) on.pickGround(this.view.surfaceAt(e.clientX, e.clientY)); });
+    el.addEventListener('click', e => { if (e.target.tagName !== 'CANVAS' || this._moved(e)) return; if (this.adding) on.pickGround(this.view.surfaceAt(e.clientX, e.clientY)); else if (this.state && this.state.step === 'users') on.clickMap(e.clientX, e.clientY); });
     el.addEventListener('pointerdown', e => { this.down = [e.clientX, e.clientY]; }, true);
     onTheme(() => { this.view.retheme(); if (this.state) this.show(this.state); });
   }
@@ -34,18 +34,19 @@ export class BenchScene {
     if (key === this.meshKey) return;
     this.meshKey = key; await this.view.loadScene(files);
   }
-  setMotion(motion) {
+  setMotion(motion, cars) {
     if (this.bodies) this.bodies.dispose();
-    this.motion = motion; this.bodies = motion ? new Bodies(motion.agents) : null;
+    this.motion = motion; this.bodies = motion ? new Bodies(motion.agents, cars) : null;
     if (this.bodies) this.view.scene.add(this.bodies.group);
   }
-  // Click on the ground to place something ('station' or 'user'), or null.
+  // Click on the ground to place something ('station', 'user' or 'car'), or null.
   setAdding(what) { this.adding = what; this.el.classList.toggle('adding', !!what); }
 
-  // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns}
+  // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns, house: the building that is
+  // looked into with its floor, kinds: buildings to be shown in the colour of their walls, more: [{at, text}] of whoever is still to be added}
   show(s) {
     this.state = s;
-    this.drawStations();
+    this.drawStations(); this.view.setHouse(s.house || null); this.view.setKinds(s.kinds && s.kinds.length ? s.kinds : null);
     this.view.setUsers((s.dots || []).map((p, i) => ({ id: i, position: p, los: true, color: color.accent })));
     this._lines(s); this._handles(s);
     if (this.bodies) this.bodies.paint(new Set(this.motion.users.filter(u => s.users.has(u.id)).map(u => u.row)));
@@ -63,6 +64,22 @@ export class BenchScene {
     const ball = new THREE.Box3().setFromPoints(pts.map(p => new THREE.Vector3(...p))).getBoundingSphere(new THREE.Sphere()), v = this.view, narrow = Math.min(1, this.el.clientWidth / this.el.clientHeight);
     const d = Math.max(60, ball.radius) / Math.sin(v.persp.fov * Math.PI / 360) / narrow;                                    // seen from the south, half from above
     v.ctlP.target.set(ball.center.x, ball.center.y, 0); v.persp.position.set(ball.center.x - 0.2 * d, ball.center.y - 0.6 * d, 0.77 * d); v.ctlP.update(); v.frameAll(pts); v.tie();
+  }
+  // The building that a place of the picture shows, as high as it is drawn, or null.
+  buildingAt(clientX, clientY, buildings, opened) {
+    const ray = this.view.rayAt(clientX, clientY).ray, hit = new THREE.Vector3(); let best = null, near = Infinity;
+    for (const b of buildings) for (const [x0, x1, y0, y1, height] of b.boxes) {
+      const top = opened && opened.name === b.name ? opened.floor * opened.storey_m : this.view.clip;
+      if (!ray.intersectBox(new THREE.Box3(new THREE.Vector3(x0, y0, 0), new THREE.Vector3(x1, y1, Math.min(height, top))), hit)) continue;
+      const d = hit.distanceTo(ray.origin); if (d < near) { near = d; best = b; }
+    }
+    return best;
+  }
+  // Comes to a building, from the side the camera is on.
+  lookAt(b) {
+    const box = new THREE.Box3(); for (const [x0, x1, y0, y1] of b.boxes) box.expandByPoint(new THREE.Vector3(x0, y0, 0)).expandByPoint(new THREE.Vector3(x1, y1, 0));
+    const c = box.getCenter(new THREE.Vector3()), v = this.view, d = v.persp.position.clone().sub(v.ctlP.target).normalize().multiplyScalar(1.9 * box.getSize(new THREE.Vector3()).length());
+    if (v.mode === 'plan') v.frameAll([box.min.toArray(), box.max.toArray()]); else v.lookFrom(c.clone().add(d), c);
   }
   setTime(t) {
     this.time = t;
@@ -100,6 +117,7 @@ export class BenchScene {
       }
     }
     if (this.motion && s.step !== 'stations' && s.step !== 'scene') for (const u of this.motion.users) add([0, 0, 0], { class: 'bh user' + (s.users.has(u.id) ? ' on' : ''), title: `User ${u.id}: click to take it or leave it out`, onclick: () => this.on.toggleUser(u.id) }, String(u.id), { user: u.id });
+    for (const m of s.more || []) add(m.at, { class: 'bh user fresh', title: 'Not in the world yet' }, m.text);
     if (s.points && s.points.length <= MAX_HANDLES) s.points.forEach((p, i) => { const g = add(p, { class: 'bh user on', title: 'Drag to move this user' }, String(i + 1)); this._drag(g, p[2], q => { this.on.movePoint(i, q); g.at = [...q, p[2]]; }); });
   }
   // Moves a handle in the horizontal plane of its point; `move` gets [x, y].

@@ -12,7 +12,7 @@ export const note = (...t) => h('div', { class: 'note' }, ...t);
 // Whether a field matters in this draft: its pass is made, there are tree crowns, and the mechanism it is about is on.
 function matters(d, path) {
   const whole = path.split('.')[0];
-  if (/^(pass[23]|foliage)$/.test(whole) && !d.settings[whole]) return false;
+  if (/^(pass[23]|foliage|buildings)$/.test(whole) && !d.settings[whole]) return false;
   return /edge_diffraction|lit_region|diffraction_sampling/.test(path) ? d.has('diffraction') : /suffixes/.test(path) ? d.settings[whole].specular_reflection : true;
 }
 // Rows for these fields, as far as they are of this kind of simulation and matter. how: {path: options of

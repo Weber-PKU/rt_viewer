@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
+import shutil
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -28,10 +30,10 @@ def options(store) -> dict:
     return {**out, "servers": _servers(store), "meshes": _meshes(out.get("scene_folder"))}
 
 
-def describe(job) -> dict:
-    """What a job means and takes: problems, advice, estimate, its stations, users and links, and the meshes of its scene.
-    A job with problems shows no scene, so that nothing it names is opened."""
-    out = json.loads(tools.ask("describe", "-", "--fit", job=checked(job)))
+def describe(job, gpus=0) -> dict:
+    """What a job means and takes: problems, advice, estimate on the graphics cards `gpus`, its stations, users, buildings and links, and the
+    meshes of its scene. A job with problems shows no scene, so that nothing it names is opened."""
+    out = json.loads(tools.ask("describe", "-", "--fit", "--gpu", ",".join(map(str, cards(gpus))), job=checked(job)))
     if out["problems"]:
         out["scene_folder"] = None
     return {**out, "meshes": _meshes(out["scene_folder"])}
@@ -43,6 +45,48 @@ def world(name: str) -> dict:
     if w is None:
         raise engine.NotFound(f"the site has no world {name!r}")
     return track.World.generated(_ours(w["folder"], f"World {name}")).motion()
+
+
+# ----------------------------------------------------------------------------------------------- users that are not there yet
+_NAME, MOST_BODIES, MOST_USERS = re.compile(r"[A-Za-z0-9][\w-]{0,59}", re.ASCII), 50, 2000
+
+
+def new_world(name, based_on, bodies) -> dict:
+    """Make a world with everything that the world `based_on` has and more `bodies`, each as the engine's `world --add` takes it: {id}.
+    What the engine cannot make, such as a body that touches another one, leaves nothing behind."""
+    if not isinstance(bodies, list) or not 0 < len(bodies) <= MOST_BODIES or not all(isinstance(b, dict) for b in bodies):
+        raise engine.BadRequest(f"Add 1 to {MOST_BODIES} bodies to the world.")
+    worlds = tools.site() / "channels" / _about_site()["site"] / "worlds"
+    name, based_on = _new_name(name, "world"), _new_name(based_on, "world")
+    file, data = worlds / f"{name}.yaml", worlds / name
+    _ours(worlds, "The worlds of the site")
+    if file.exists() or data.exists():
+        raise engine.BadRequest(f"There is a world {name} already: choose another name.")
+    if not (worlds / f"{based_on}.yaml").is_file():
+        raise engine.BadRequest(f"The world {based_on} came without its description ({based_on}.yaml), so nobody can be added to it. Take another one.")
+    try:
+        tools.ask("world", name, "--from", based_on, *(f"--add={json.dumps(b)}" for b in bodies), timeout=600)
+    except BaseException:
+        file.unlink(missing_ok=True)
+        shutil.rmtree(data, ignore_errors=True)
+        raise
+    return {"id": name}
+
+
+def drop_users(count, indoor, seed) -> dict:
+    """Make a users file of `count` users that the engine draws by the rule of 3GPP TR 38.901, the share `indoor` of them inside: {file}."""
+    count = engine._num(count, "the number of users", 1, MOST_USERS, integer=True)
+    indoor, seed = engine._num(indoor, "the share of users inside", 0, 1), engine._num(seed, "the draw", 0, 2 ** 31, integer=True)
+    file = f"channels/{_about_site()['site']}/drop_{count}_{round(100 * indoor)}in_{seed}.json"                 # the same numbers draw the same users
+    if not (tools.site() / file).exists():
+        tools.ask("users", "--drop", str(count), "--indoor", str(indoor), "--seed", str(seed), "--out", file, timeout=600)
+    return {"file": file}
+
+
+def _new_name(name, what: str) -> str:
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
+        raise engine.BadRequest(f"The name of the {what} may hold letters, digits, - and _.")
+    return name
 
 
 # ----------------------------------------------------------------------------------------------- what a page may name

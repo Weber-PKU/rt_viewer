@@ -36,3 +36,8 @@ For worker B to merge. Each entry says what, on what evidence, and what to do.
 
 - **Evidence.** With the near plane at 0.3 m, 24 bits of depth resolve 3 cm at 380 m, and on the campus lanes lie 2.5 to 4.3 cm and pavement 0.1 to 5.8 cm above the ground. From the first camera, 267 m up, most of the crossing had vanished in the pavement.
 - **Do.** Let the near plane grow with the height of the camera above the highest thing in the scene.
+
+## Switching one mechanism off can make another one dearer
+
+- **Evidence.** A wall sends a ray on as a mirror or scatters it. With specular reflection off it can only scatter, so the diffuse launch of 4 million rays found 5.1 million paths for two users instead of 0.4 million, and took 14 s instead of 0.3 s (campus, one station, second launch). The first trial of diffuse scattering alone gave no answer for three minutes.
+- **Do.** Try every combination that the page offers with the real engine once, not only the usual one. Here the page takes 1 million rays for this combination, and the engine says why.

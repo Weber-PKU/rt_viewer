@@ -76,7 +76,7 @@ function stillBody(d) {
 const trial = { id: 'try', title: '5  Try one instant', sum: trySum, body: tryBody };
 const cost = {
   id: 'cost', title: '6  Accuracy and cost',
-  sum: ({ draft: d, told }) => `${d.kind === 'tracked' ? `launch every ${d.settings.discovery_ms} ms, step ${d.settings.solve_ms} ms · ` : ''}${told && told.estimate ? hours(told.estimate.seconds) : ''}`,
+  sum: ({ draft: d, told }) => [d.kind === 'tracked' ? `launch every ${d.settings.discovery_ms} ms, step ${d.settings.solve_ms} ms` : '', told && told.estimate ? hours(told.estimate.seconds) : ''].filter(Boolean).join(' · '),
   body: ({ draft: d }) => {
     // The job counts launches, the page repeats: one launch is none repeated.
     const repeat = change => [mini('while it finds new paths, at most'), numInput(d.value('launch_max') - 1, { min: 0, max: d.fields.get('launch_max').max - 1, onChange: n => change(Math.round(n) + 1) }), mini('times')];

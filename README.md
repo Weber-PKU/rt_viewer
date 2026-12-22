@@ -6,7 +6,7 @@ The viewer is a program of its own and keeps no data. It opens *projects*: folde
 - a *site folder* such as `../campus_rt`, whose `.rtviewer` reads its runs with the current rtflow;
 - a *packed project* (`rt_projects/<name>/`, written by rtflow's `pack_project.py` for each tracked run), which carries its own copy of `rtlib` and opens the same way years later.
 
-Current version: **v1.4.0** (2026-12-20). It reads `campus_rt.rt_run/1` to `/4` and goes with sionna-rt-weber `weber/main`; see the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
+Current version: **v1.5.0** (2026-12-21). It opens two kinds of project: **tracking** (a moving world, every path stored each millisecond) and **static** (fixed positions, one snapshot), and goes with sionna-rt-weber `weber/main`; see the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
 
 ## Showcase
 
@@ -31,10 +31,10 @@ Current version: **v1.4.0** (2026-12-20). It reads `campus_rt.rt_run/1` to `/4` 
 From this folder, with the `eiwmac` environment (numpy, torch with CUDA, mitsuba, sionna-rt):
 
 ```
-python -s server.py --project ../campus_rt --port 8765
+python -s server.py --projects-root ../rt_projects --project ../campus_rt --port 8765
 ```
 
-Then open <http://localhost:8765/>. Without `--project` the server reopens the projects of the last session (`~/.rtviewer/recent.json`), else `../campus_rt`. Further projects can be opened from the page (Project, +, then the folder path). Options: `--project` (repeatable), `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`, `--allow-remote-projects`.
+Then open <http://localhost:8765/>. `--projects-root` opens every project in a folder, and those that arrive later when the page is reloaded; `start_viewer.cmd` starts it this way. Without either option the server reopens the projects of the last session (`~/.rtviewer/recent.json`). Further projects can be opened from the page (Project, +, then the folder path). Options: `--project` (repeatable), `--cache-gb` (memory for loaded stations, default 6), `--host`, `--no-warmup`, `--allow-remote-projects`.
 
 Opening a project imports its rtlib, which then runs with your permissions, so open only folders you trust. The server answers the page itself and nothing else: it listens on this computer, accepts only a `localhost` host name, refuses requests from other web origins, and takes JSON bodies only. From the page it opens projects whose rtlib lies inside the project folder; an rtlib elsewhere needs the project on the command line. With `--host` set beyond this computer, opening and closing projects from the page is off unless `--allow-remote-projects` is given.
 
@@ -94,7 +94,14 @@ A `/4` run holds one world window in which every path is tracked at 1 ms ([RUN_F
 - **Diffuse.** Per-ms diffuse paths are not stored. The diffuse paths are the preview's strongest ones, at the preview tick. Their count carries a short label, "500 (preview, 57%)", with the share from `kept_power_share`; the tooltip explains that the metrics include only these diffuse paths. The counts of the other mechanisms are the complete per-ms counts.
 - **Power over time.** A chart with the total power, the power per class and the strongest path of the selected link against time over the whole window, with a marker at the tick; a click or drag on it moves the time. *Strongest paths* shows the five paths with the most energy, and a pinned path adds its own curve. *SNR* shows the SNR of the Metrics card over the window, computed exactly (the same synthesis through the panel, with the current Parameters) every 10 ms in the background; it fills in about a minute for an 8 s window. The server reads the link's blocks in a background thread, so the chart fills while it works; the first view of a link costs one decode per block (about 1 s per 1 s block), later views come from the cache. *Time × frequency* and *Over frames* are not shown, because a response holds one instant.
 
-**Run panel** (*Overview · Export* in the Run card; `&panel=overview|health|export` in the address). *Overview*: the window, files, agents and UEs, and a top view of the stations and UE tracks. *Health*: sizes, time per stage, sessions, GPU peak, the run's monitor and its acceptance check (`check/SUMMARY.md`), and progress while a run is still being written. *Export*: the channel `H[tick, frequency, port]` and, optionally, the per-ms path tables of chosen links and ticks, with the current Parameters or the run's own; the diffuse pass left out, taken from the previews, or re-solved in full. A full re-solve runs rtflow's `tools/track_export.py` in an environment with sionna-rt 2.2.1+weber.3 and a GPU (`RTV_WEBER3_PYTHON`, `RTV_RTFLOW` for the tools, `RTV_CAMPUS_RT` for the site folder holding the scene); *Server commands* writes the same export as commands for the server that holds the run. The script and the viewer give the same H (bit-identical for the stored passes; `tests/test_track.py`).
+**Run panel** (*Overview · Export* in the Run card; `&panel=overview|health|export` in the address). *Overview*: the window, agents and users, and a top view of the stations and user tracks. *Health*: sizes, time per stage, the monitor and the acceptance check.
+
+*Export* shows the whole run and lets you tick what to write:
+- **Links**: a table of users and stations with the mean power of every link. Tick single links, a whole user or a whole station, or click a user on the map.
+- **Time** (tracking): the power of the chosen links over the run; drag a range or type it.
+- **What to write**: channels per RBG or PRB, path tables, the diffuse pass (none, the stored preview, or solved again in full), the antennas of station and user, one file per link or a training dataset for eiw_mac.
+
+The line at the bottom gives the size and the time, or says why a choice cannot work and what would. *Commands for the server* gives the same export for the server that made the project. The list below holds the project's exports; *Same settings* fills the form from one of them. Tracking runs are exported by rtflow's `tools/track_export.py` only ([EXPORT_FORMAT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/EXPORT_FORMAT.md)); set `RTV_RTFLOW` and `RTV_WEBER3_PYTHON` if rtflow or the Python with sionna-rt weber.3 are elsewhere.
 
 Memory. A block holds one station's links for `block_ms`. The server decodes it once per link, pass and block and keeps it compactly (about 100 bytes per path and tick) in a cache of 1.5 GiB, so stepping through a block stays fast.
 

@@ -3,12 +3,15 @@ test project and is skipped when it is absent."""
 from __future__ import annotations
 
 import base64
+import json
 import time
 
 import numpy as np
 import pytest
 
 import engine
+import export
+import server
 import track
 from conftest import PROJECT
 
@@ -107,54 +110,84 @@ def test_bad_requests(svc):
         engine.compute_link(svc.store, RUN, 0)                    # a tracked run needs a tick
 
 
-def test_health_and_export_of_a_tracked_run(svc, tmp_path):
-    """The Run panel's records (server.run_health) and an export writes H [tick, RBG, port] and the path tables."""
-    import json
-    import export
-    import server
-    store = svc.store
-    run = store.run(RUN)
-    h = server.run_health(run)
-    assert h["format"] == "campus_rt.rt_run/4" and h["sizes"]["paths"] > 0 and "monitor" in h
-    est = export.estimate(store, {"run": RUN, "links": [0, 1], "t0_ms": 0, "t1_ms": 10, "step_ms": 5})
-    assert (est["ticks"], est["links"], est["F"], est["K"]) == (3, 2, 14, 32)
-    job = export.start(store, {"run": RUN, "name": "t", "links": [1], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
-                               "paths": True}, tmp_path)
-    for _ in range(600):
-        if job.status in ("done", "error"):
-            break
+def finished(job, seconds=120):
+    t0 = time.time()
+    while job.status == "running" and time.time() - t0 < seconds:
         time.sleep(0.1)
     assert job.status == "done", job.error
-    H = np.load(job.out / "H_link1.npy")
-    meta = json.loads((job.out / "export.json").read_text())
-    assert H.shape == (3, 14, 32) and np.isfinite(H).all() and meta["ticks_ms"] == [0, 5, 10]
-    z = np.load(job.out / "paths_link1.npz")
-    assert set(np.unique(z["tick"])) <= {0, 5, 10} and len(z["chain"]) > 0
+    return json.loads((job.out / "export.json").read_text())
 
 
-def test_campus_rt_export_script_equals_the_viewer(svc, tmp_path):
-    """rtflow's tools/track_export.py (rtlib.synth) gives the viewer's H for the stored passes and the preview, so
-    its full-diffuse exports are on the same footing; server_commands names the script."""
-    import json
-    import subprocess
-    import sys
-    import export
-    store = svc.store
-    run = store.run(RUN)
-    for d in ("none", "preview"):
-        spec = {"run": RUN, "name": d, "links": [3, 40], "t0_ms": 0, "t1_ms": 10, "step_ms": 5, "diffuse": d}
-        job = export.start(store, spec, tmp_path / "v")
-        for _ in range(600):
-            if job.status in ("done", "error"):
-                break
-            time.sleep(0.1)
-        assert job.status == "done", job.error
-        sp = tmp_path / f"spec_{d}.json"
-        sp.write_text(json.dumps({**export.script_spec(spec, [0, 5, 10], [3, 40]), "device": "cpu"}))
-        r = subprocess.run([sys.executable, "-s", str(export.RTFLOW / "tools" / "track_export.py"), str(run.path), str(sp),
-                            str(tmp_path / f"s_{d}")], capture_output=True, text=True, cwd=str(export.CAMPUS_RT))
-        assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
-        for lid in (3, 40):
-            a = np.load(job.out / f"H_link{lid}.npy"); b = np.load(tmp_path / f"s_{d}" / f"H_link{lid}.npy")
-            assert np.sum(np.abs(a - b) ** 2) <= 1e-10 * np.sum(np.abs(a) ** 2)
-    assert "track_export.py" in export.server_commands(store, {"run": RUN, "links": [3]})["text"]
+def test_health_of_a_tracked_run(svc):
+    h = server.run_health(svc.store.run(RUN))
+    assert h["format"] == "campus_rt.rt_run/4" and h["sizes"]["paths"] > 0 and "monitor" in h
+
+
+def test_export_equals_the_page(svc, tmp_path):
+    """An export (rtflow's tool, rtlib.synth) gives the channel the page shows, for the same antennas and path selection."""
+    settings = {"bs": {"polarization": "V"}, "ue": {"polarization": "VH"}}
+    filters = {"classes": ["los", "specular", "diffuse"], "depths": None, "materials_off": ["brick_wall"]}
+    meta = finished(job := export.start(svc.store, {"run": RUN, "name": "t", "links": [3, 40], "t0_ms": 0, "t1_ms": 10, "step_ms": 5,
+                                                    "diffuse": "preview", "settings": settings, "filters": filters, "device": "cpu"}, tmp_path))
+    assert meta["shape"] == [3, 14, 64] and meta["ticks"]["count"] == 3
+    for lid in (3, 40):
+        H = np.load(job.out / f"H_link{lid}.npy")
+        for i, t in enumerate((0, 5, 10)):
+            r = engine.compute_link(svc.store, RUN, lid, {**settings, "filters": {**filters, "prune_channel": False}}, tick=t)
+            a = dec(r["H0"]).reshape(14, 64, 2)
+            a = a[..., 0] + 1j * a[..., 1]
+            assert np.sum(np.abs(a - H[i]) ** 2) <= 1e-9 * np.sum(np.abs(a) ** 2)
+
+
+def test_export_dataset_and_path_tables(svc, tmp_path):
+    spec = {"run": RUN, "name": "d", "t0_ms": 0, "t1_ms": 19, "step_ms": 5, "layout": "dataset", "episode_ms": 10, "split": "val",
+            "settings": {"bs": {"polarization": "cross"}, "ue": {"polarization": "cross"}}, "links": [0, 1, 16, 17], "device": "cpu"}
+    run = svc.store.run(RUN)
+    stations = {run.link[i]["station"] for i in spec["links"]}
+    meta = finished(job := export.start(svc.store, spec, tmp_path))
+    import torch
+    d = torch.load(job.out / "val.pt")
+    assert list(d["H"].shape) == meta["shape"] == [2 * len(stations), 2, 4 // len(stations), 14, 64]
+    assert d["speed_kmh"].shape[0] == d["H"].shape[0] and (d["H"].abs() > 0).any()
+    m = json.loads((job.out / "val_meta.json").read_text())[0]
+    assert (m["num_prb"], m["rbg_size"]) == (106, 8) and len(m["episodes"]) == d["H"].shape[0]
+
+    job = export.start(svc.store, {"run": RUN, "links": [1], "t0_ms": 0, "t1_ms": 5, "step_ms": 5, "channels": False, "paths": True}, tmp_path)
+    meta = finished(job)
+    z = np.load(job.out / meta["files"]["paths"]["1"][0])
+    assert set(np.unique(z["p1_tick"])) == {0, 5} and len(z["p1_chain"]) == len(z["p1_types"]) and not list(job.out.glob("H_*"))
+
+
+@pytest.mark.parametrize("spec, words", [
+    ({"links": []}, "at least one link"), ({"links": [9999]}, "no link 9999"), ({"t1_ms": 10 ** 6}, "inside the run"),
+    ({"diffuse": "preview", "settings": {"bs": {"polarization": "cross"}}}, "choose diffuse: full"),
+    ({"filters": {"classes": []}}, "empty"), ({"layout": "dataset", "freq": "prb"}, "RBG"),
+    ({"layout": "dataset", "episode_ms": 5000}, "no whole episode"), ({"wrong": 1}, "unknown field")])
+def test_export_refuses_what_it_cannot_do(svc, spec, words):
+    with pytest.raises(engine.BadRequest, match=words):
+        export.plan(svc.store, {"run": RUN, **spec})
+
+
+def test_exports_are_listed_from_the_project(svc, tmp_path, monkeypatch):
+    run = svc.store.run(RUN)
+    monkeypatch.setattr(run.project, "path", tmp_path)
+    job = export.start(svc.store, {"run": RUN, "name": "a b", "links": [1], "t0_ms": 0, "t1_ms": 0}, tmp_path)
+    finished(job)
+    export._JOBS.clear()                                            # as after a restart of the viewer
+    (x,) = export.listing(svc.store, RUN)
+    assert x["id"].endswith("_a_b") and x["status"] == "done" and x["links"] == 1 and x["request"]["links"] == [1]
+
+
+def test_projects_root_opens_what_arrives(tmp_path):
+    import shutil
+    store = engine.Store((), 0.5)
+    store.roots = [tmp_path]
+    assert store.open_roots() == []
+    d = tmp_path / "p"
+    d.mkdir()
+    shutil.copytree(export.RTFLOW / "rtlib", d / "rtlib", ignore=shutil.ignore_patterns("__pycache__"))
+    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "p", "kind": "tracked", "runs": ["."], "library": {"rtlib": "."}}))
+    (pr,) = store.open_roots()
+    assert pr.summary()["kind"] == "tracked" and store.open_roots() == []
+    store.close_project(pr.key)
+    assert store.open_roots() == []                                  # closed by the user: stays closed

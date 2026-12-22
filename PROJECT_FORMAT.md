@@ -28,6 +28,8 @@ The viewer opens projects. A project is a folder that holds RT runs and a manife
 | `name` | no | string | Shown in the Project menu and used as the project key in run ids. Default: the folder name. |
 | `description`, `maintainer` | no | string | What the project holds, and who answers questions about the data. |
 | `default_run` | no | string | The run opened first, as a path relative to a runs folder. |
+| `kind` | no | `tracked` or `static` | Shown next to the project's name. Without it the viewer looks at the runs. |
+| `layout` | no | 1 | The project follows the standard layout of rtflow ([PROJECT.md](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/rtflow/docs/PROJECT.md)); `tools/pack_project.py` writes it, `tools/check_project.py` checks it. |
 
 A manifest with a missing or mistyped field is refused with the field named.
 

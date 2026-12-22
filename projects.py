@@ -138,9 +138,15 @@ class Project:
     def run_roots(self) -> list[Path]:
         return [(self.path / r).resolve() for r in self.manifest.get("runs", ["."])]
 
+    @property
+    def kind(self) -> str:
+        """"tracked", "static" or, for a site folder that holds both, "mixed"."""
+        kinds = {"tracked" if getattr(r, "kind", None) == "track" else "static" for r in self.runs.values()}
+        return self.manifest.get("kind") or (kinds.pop() if len(kinds) == 1 else "mixed" if kinds else "empty")
+
     def summary(self) -> dict:
         fm = self.manifest.get("formats", {})
-        return {"key": self.key, "name": self.name, "path": str(self.path), "description": self.manifest.get("description", ""),
+        return {"key": self.key, "name": self.name, "kind": self.kind, "path": str(self.path), "description": self.manifest.get("description", ""),
                 "maintainer": self.manifest.get("maintainer"), "formats": fm,
                 "supported": [f for f in fm if f in SUPPORTED_FORMATS], "runs": len(self.runs),
                 "default_run": self.manifest.get("default_run"), "library": self.lib.describe() if self.lib else None,

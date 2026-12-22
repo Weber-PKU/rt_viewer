@@ -1,28 +1,26 @@
-"""Export of a run's channels and paths (the project panel's Export tab).
+"""Exports of a run (the Run panel's Export tab).
 
-An export runs in a background thread of the viewer process and writes one folder under the project:
-<project>/exports/<YYYYmmdd-HHMMSS>_<name>/ with
-    export.json          what was asked and what was done: run, links, ticks, settings as resolved, frequency grid,
-                         port order, diffuse handling, code versions, timing
-    H_link<id>.npy       complex64 [T, F, K]: the panel channel of a link at each exported tick (T), frequency (F: RBG
-                         or PRB centres) and port (K: UE slant major, then base-station slant, then element), the same
-                         synthesis as the viewer's channel views (engine.channel_sums)
-    paths_link<id>.npz   (tracked runs, optional) the stored per-ms paths of the link at each exported tick: tick,
-                         pass, chain, a, tau, fd, k_t, k_r, types, objects
-Diffuse paths: "none" leaves the diffuse pass out; "preview" uses the paths the run stores for viewing (tracked runs:
-the preview at the nearest preview tick, which is not the full diffuse pass); "full" re-solves the diffuse pass from
-the run's scatterer set at every exported tick with rtflow's tools/track_export.py (sionna-rt-weber; RTV_RTFLOW,
-default ../sionna_rt_weber/rtflow), run here as a subprocess in an environment with sionna-rt 2.2.1+weber.3 and a GPU
-(RTV_WEBER3_PYTHON, default the venv sionna_weber3) inside the site folder that holds the scene and world
-(RTV_CAMPUS_RT, default ../campus_rt). That script synthesises every pass with rtlib.synth, which
-gives the same H as this viewer (bit-identical for the stored passes). server_commands() writes the same export as
-commands for a server.
+Tracked runs are exported by one tool, rtflow's tools/track_export.py (sionna-rt-weber): here the request is checked
+with the tool's own rules (rtlib/exportspec.py), the tool is started as a subprocess, and its progress is reported. The
+same request can be turned into commands for the server that holds the run. The full diffuse pass needs sionna-rt
+2.2.1+weber.3 and a GPU, so that request runs in its own environment; any other runs in the viewer's.
+
+A static run holds one snapshot; its channel is what the page shows, so it is computed by the viewer (engine.py) and
+written in the same form (docs/EXPORT_FORMAT.md in rtflow).
+
+Every export is a folder <project>/exports/<time>_<name>/ with an export.json, so the list of exports is read from the
+project and survives a restart of the viewer.
+
+Environment variables: RTV_RTFLOW (rtflow folder, default ../sionna_rt_weber/rtflow), RTV_WEBER3_PYTHON (Python with the
+custom build, default the venv sionna_weber3).
 """
 from __future__ import annotations
 
+import importlib
 import json
-import math
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -33,260 +31,265 @@ from pathlib import Path
 import numpy as np
 
 import engine
+import projects
 
-CAMPUS_RT = Path(os.environ.get("RTV_CAMPUS_RT", Path(__file__).resolve().parent.parent / "campus_rt"))      # the site
-RTFLOW = Path(os.environ.get("RTV_RTFLOW", Path(__file__).resolve().parent.parent / "sionna_rt_weber" / "rtflow"))  # tools
+HERE = Path(__file__).resolve().parent
+RTFLOW = Path(os.environ.get("RTV_RTFLOW", HERE.parent / "sionna_rt_weber" / "rtflow"))
 WEBER3_PY = Path(os.environ.get("RTV_WEBER3_PYTHON", Path.home() / "venvs" / "sionna_weber3" /
                                 ("Scripts/python.exe" if os.name == "nt" else "bin/python")))
+TOOL = RTFLOW / "tools" / "track_export.py"
+START_S = 5.0                       # start of the tool: imports, chain tables
+LINK_TICK_S = lambda K: 0.006 + 7e-5 * K        # per link and tick, stored passes, K ports (2026-12-21: 8.5 ms at 32, 15 ms at 128)
+FULL_START_S, FULL_LINK_TICK_S = 45.0, 0.6      # full diffuse pass: scene and scatterers; about 1e5 to 1e6 scatterers
 
 
-def full_available() -> dict:
-    """Whether a full diffuse export can run here, and why not."""
-    script = RTFLOW / "tools" / "track_export.py"
-    why = None
-    if not WEBER3_PY.exists():
-        why = f"no Python with sionna-rt weber.3 at {WEBER3_PY} (set RTV_WEBER3_PYTHON)"
-    elif not script.exists():
-        why = f"no rtflow export script at {script} (set RTV_RTFLOW)"
-    elif not (CAMPUS_RT / ".rtsite").exists():
-        why = f"no site folder (.rtsite) at {CAMPUS_RT} (set RTV_CAMPUS_RT)"
-    return {"ok": why is None, "reason": why, "python": str(WEBER3_PY), "campus_rt": str(CAMPUS_RT), "rtflow": str(RTFLOW)}
+def is_tracked(run) -> bool:
+    return getattr(run, "kind", None) == "track"
 
+
+def _xs():
+    """The request rules of the installed tool (its rtlib/exportspec.py)."""
+    try:
+        lib = projects.load_rtlib(RTFLOW)
+        return importlib.import_module(f"{lib.name}.exportspec")
+    except (projects.ProjectError, ImportError) as e:
+        raise engine.DataError(f"no export tool at {RTFLOW}: {e} (set RTV_RTFLOW)") from e
+
+
+def _request(spec: dict) -> dict:
+    return {k: v for k, v in spec.items() if k not in ("run", "name")}
+
+
+def _name(spec: dict) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in (spec.get("name") or "export"))[:40]
+
+
+def full_problem() -> str | None:
+    """Why the full diffuse pass cannot be solved on this computer (None: it can)."""
+    return None if WEBER3_PY.exists() else f"this computer has no Python with sionna-rt weber.3 at {WEBER3_PY}"
+
+
+def resolve(store, spec: dict):
+    run = store.run(spec["run"])
+    if not is_tracked(run):
+        return run, _static_plan(run, spec)
+    xs = _xs()
+    try:
+        return run, xs.plan(run.info, run.links, list(run.stations.values()), run.objects, _request(spec))
+    except xs.ExportError as e:
+        raise engine.BadRequest(str(e)) from None
+
+
+def plan(store, spec: dict) -> dict:
+    """What an export would hold, its size and rough time, and what stands in its way here."""
+    run, p = resolve(store, spec)
+    out = p if isinstance(p, dict) else p.summary()
+    n = out["links"] * out["ticks"]
+    full = is_tracked(run) and out["diffuse"] == "full"
+    out["seconds"] = round(FULL_START_S + FULL_LINK_TICK_S * n if full else START_S + LINK_TICK_S(out["K"]) * n if is_tracked(run) else 1 + 0.05 * n)
+    out["blocked"] = full_problem() if full else None
+    free = shutil.disk_usage(run.project.path).free
+    if out["bytes_H"] > 0.95 * free:
+        out["blocked"] = f"needs {out['bytes_H'] / 2 ** 30:.0f} GB, the disk has {free / 2 ** 30:.0f} GB free"
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- jobs
 _JOBS: dict[str, "Job"] = {}
 _LOCK = threading.Lock()
 
 
 class Job:
-    def __init__(self, jid: str, spec: dict, out: Path):
-        self.id, self.spec, self.out = jid, spec, out
-        self.status, self.done, self.total, self.error = "queued", 0, 0, None
-        self.cancel = False
-        self.t0 = time.time(); self.t_end = None
+    """One export started by this viewer; the record itself is the folder's export.json."""
+
+    def __init__(self, out: Path, total: int):
+        self.id, self.out, self.total = out.name, out, total
+        self.status, self.done, self.error = "running", 0, None
+        self.t0, self.t_end, self.cancel = time.time(), None, False
+
+    def finish(self, status, error=None):
+        self.status, self.error, self.t_end = status, error, time.time()
 
     def summary(self) -> dict:
         return {"id": self.id, "status": self.status, "done": self.done, "total": self.total, "error": self.error,
-                "out": str(self.out), "elapsed_s": round((self.t_end or time.time()) - self.t0, 1), "name": self.spec.get("name")}
-
-
-def _ticks(run, spec) -> list:
-    if getattr(run, "kind", None) != "track":
-        return [None]
-    t0 = int(spec.get("t0_ms", run.t0)); t1 = int(spec.get("t1_ms", run.t1))
-    step = max(1, int(spec.get("step_ms", 1)))
-    lo, hi = max(t0, run.t0), min(t1, run.t1)
-    if hi < lo:
-        raise engine.BadRequest(f"time range {t0}-{t1} ms lies outside the run's window {run.t0}-{run.t1} ms")
-    return list(range(lo, hi + 1, step))
-
-
-def _links(run, spec) -> list:
-    ids = spec.get("links", "all")
-    if getattr(run, "kind", None) == "track":
-        all_ids = [l["id"] for l in run.links]
-    else:
-        all_ids = sorted(run.link)
-    if ids == "all" or ids is None:
-        return all_ids
-    out = [int(i) for i in ids]
-    bad = sorted(set(out) - set(all_ids))
-    if bad:
-        raise engine.BadRequest(f"the run has no links {bad[:5]}")
-    return out
-
-
-def estimate(store, spec: dict) -> dict:
-    """Size of an export before it runs: ticks, links, frequencies, ports, bytes of H."""
-    run = store.run(spec["run"])
-    ticks, links = _ticks(run, spec), _links(run, spec)
-    s = engine.merge(engine.DEFAULTS, spec.get("settings") or {})
-    b, u, f = s["bs"], s["ue"], s["freq"]
-    sysd = run.system() if hasattr(run, "system") else {}
-    rows = b.get("num_rows") or sysd.get("panel", {}).get("num_rows", 4)
-    cols = b.get("num_cols") or sysd.get("panel", {}).get("num_cols", 8)
-    S = 2 if (b.get("polarization") or sysd.get("panel", {}).get("polarization", "V")) in ("VH", "cross") else 1
-    Q = 2 if (u.get("polarization") or "V") in ("VH", "cross") else 1
-    num_prb = f.get("num_prb") or sysd.get("num_prb", 106)
-    rbg = f.get("rbg_size") or sysd.get("rbg_size", 8)
-    F = num_prb if spec.get("freq", "rbg") == "prb" else math.ceil(num_prb / rbg)
-    K = Q * S * rows * cols
-    return {"ticks": len(ticks), "links": len(links), "F": int(F), "K": int(K),
-            "bytes_H": int(8 * len(ticks) * len(links) * F * K)}
+                "out": str(self.out), "elapsed_s": round((self.t_end or time.time()) - self.t0, 1)}
 
 
 def start(store, spec: dict, project_dir: Path) -> Job:
-    run = store.run(spec["run"])
-    ticks, links = _ticks(run, spec), _links(run, spec)
-    name = "".join(c if c.isalnum() or c in "-_" else "_" for c in (spec.get("name") or "export"))[:40]
-    out = Path(project_dir) / "exports" / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}"
-    jid = out.name
-    if spec.get("diffuse") == "full":
-        if not tracked_run(run):
-            raise engine.BadRequest("full diffuse export is for tracked runs (campus_rt.rt_run/4)")
-        fa = full_available()
-        if not fa["ok"]:
-            raise engine.BadRequest(fa["reason"])
-    job = Job(jid, spec, out)
-    job.total = len(ticks) * len(links)
+    run, p = resolve(store, spec)
+    info = plan(store, spec)
+    if info["blocked"]:
+        raise engine.BadRequest(info["blocked"])
+    root = Path(project_dir) / "exports"
+    base = f"{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
+    out, k = root / base, 2
+    while out.exists():
+        out, k = root / f"{base}-{k}", k + 1
+    out.mkdir(parents=True)
+    job = Job(out, info["links"] * info["ticks"])
     with _LOCK:
-        _JOBS[jid] = job
-    if spec.get("diffuse") == "full":
-        threading.Thread(target=_run_full, args=(job, run, ticks, links), daemon=True).start()
-        return job
-    threading.Thread(target=_run, args=(store, job, run, ticks, links), daemon=True).start()
+        _JOBS[str(out)] = job
+    target, args = (_run_tool, (job, run, _request(spec), info)) if is_tracked(run) else (_run_static, (store, job, run, spec, p))
+    threading.Thread(target=target, args=args, daemon=True).start()
     return job
 
 
-def tracked_run(run) -> bool:
-    return getattr(run, "kind", None) == "track"
-
-
-def script_spec(spec: dict, ticks, links) -> dict:
-    s = spec.get("settings") or {}
-    return {"links": links, "t0_ms": ticks[0], "t1_ms": ticks[-1], "step_ms": int(spec.get("step_ms", 1)),
-            "freq": spec.get("freq", "rbg"), "diffuse": spec.get("diffuse", "full"), "paths": bool(spec.get("paths")),
-            "settings": {k: s.get(k) for k in ("bs", "ue", "freq", "tau_ref") if s.get(k) is not None}}
-
-
-def _run_full(job: Job, run, ticks, links):
-    """rtflow's tools/track_export.py in the weber.3 environment, inside the site folder; progress from its progress.json."""
+def _mark(out: Path, **kw):
+    """Update a folder's export.json (the tool writes it; the viewer adds what the tool cannot say: killed, failed early)."""
+    f = out / "export.json"
     try:
-        job.status = "running"
-        job.out.mkdir(parents=True, exist_ok=True)
-        (job.out / "spec.json").write_text(json.dumps(script_spec(job.spec, ticks, links), indent=1))
-        log = open(job.out / "export.log", "w")
-        p = subprocess.Popen([str(WEBER3_PY), "-s", str(RTFLOW / "tools" / "track_export.py"), str(run.path),
-                              str(job.out / "spec.json"), str(job.out)], cwd=str(CAMPUS_RT), stdout=log,
-                             stderr=subprocess.STDOUT, env={**os.environ, "RT_SITE_ROOT": str(CAMPUS_RT)})
-        while p.poll() is None:
-            if job.cancel:
-                p.kill(); job.status = "cancelled"; job.t_end = time.time(); return
-            try:
-                pr = json.loads((job.out / "progress.json").read_text())
-                job.done, job.total = pr["done"], pr["total"]
-            except (OSError, ValueError, KeyError):
-                pass
-            time.sleep(1.0)
-        log.close()
-        if p.returncode != 0:
-            tail = (job.out / "export.log").read_text(errors="replace").strip().splitlines()[-3:]
-            raise RuntimeError(f"track_export.py exited with {p.returncode}: {' / '.join(tail)}")
+        rec = json.loads(f.read_text())
+    except (OSError, ValueError):
+        rec = {"format": "rtflow.export/1"}
+    rec.update(kw)
+    f.write_text(json.dumps(rec, indent=1))
+
+
+def _run_tool(job: Job, run, request: dict, info: dict):
+    try:
+        (job.out / "request.json").write_text(json.dumps(request, indent=1))
+        py = WEBER3_PY if info["diffuse"] == "full" else sys.executable
+        with open(job.out / "export.log", "w") as log:
+            p = subprocess.Popen([str(py), "-s", str(TOOL), str(run.path), str(job.out / "request.json"), str(job.out)],
+                                 stdout=log, stderr=subprocess.STDOUT)
+            while p.poll() is None:
+                if job.cancel:
+                    p.kill(); p.wait()
+                    _mark(job.out, status="cancelled", finished=time.strftime("%Y-%m-%d %H:%M:%S %z"))
+                    return job.finish("cancelled")
+                try:
+                    job.done = json.loads((job.out / "progress.json").read_text())["done"]
+                except (OSError, ValueError, KeyError):
+                    pass
+                time.sleep(0.3)
+        rec = json.loads((job.out / "export.json").read_text()) if (job.out / "export.json").exists() else {}
+        if p.returncode != 0 or rec.get("status") != "done":
+            tail = (job.out / "export.log").read_text(errors="replace").strip().splitlines()[-1:]
+            err = rec.get("error") or f"the export tool ended with code {p.returncode}: {' '.join(tail)}"
+            _mark(job.out, status="error", error=err)
+            return job.finish("error", err)
         job.done = job.total
-        job.status = "done"; job.t_end = time.time()
-    except Exception as e:                                   # reported to the panel
-        job.status = "error"; job.error = f"{type(e).__name__}: {e}"; job.t_end = time.time()
+        job.finish("done")
+    except Exception as e:  # noqa: BLE001 -- reported in the panel
+        traceback.print_exc()
+        job.finish("error", f"{type(e).__name__}: {e}")
 
 
-def server_commands(store, spec: dict) -> dict:
-    """The same export as commands for a server that holds the run (TRACK_PIPELINE.md)."""
-    run = store.run(spec["run"])
-    ticks, links = _ticks(run, spec), _links(run, spec)
-    sp = script_spec({**spec, "diffuse": spec.get("diffuse") or "full"}, ticks, links)
-    prov = {}
-    pf = Path(run.project.path) / "PROVENANCE.json"
-    if pf.exists():
-        prov = json.loads(pf.read_text())
-    name = "".join(c if c.isalnum() or c in "-_" else "_" for c in (spec.get("name") or "export"))[:40]
-    info = json.loads((Path(run.path) / "run.json").read_text())
-    srv = prov.get("server") or {}
-    rdir = srv.get("run_dir") or f"/data1/weber/rt_projects/{info['name']}/runs/{info.get('site', 'campus_pku')}/{info['name']}"
-    alias = srv.get("alias", "sionna48")
-    out = f"{Path(rdir).parent.parent.parent.as_posix()}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{name}"
-    js = json.dumps(sp)
-    lines = [f"# on {alias} (run written by code {info.get('code_version')}); tools in ~/rtflow, site ~/campus_rt; run at {rdir}" +
-             ("" if srv else " (assumed: this project records no server folder)"),
-             "# the script refuses if the checkout's scene or world differ from the run's copies",
-             f"mkdir -p {out} && cat > {out}/spec.json <<'EOF'", js, "EOF",
-             f"cd ~/campus_rt && CUDA_VISIBLE_DEVICES=1 ~/venvs/sionna_weber3/bin/python -s ~/rtflow/tools/track_export.py {rdir} {out}/spec.json {out}",
-             "# then, locally in Git Bash:",
-             f"scp -r {alias}:{out} \"{Path(run.project.path).as_posix()}/exports/\""]
-    return {"text": "\n".join(lines)}
-
-
-def jobs() -> list:
+def cancel(jid: str) -> dict:
     with _LOCK:
-        return [j.summary() for j in sorted(_JOBS.values(), key=lambda j: j.t0, reverse=True)]
-
-
-def cancel(jid: str):
-    with _LOCK:
-        j = _JOBS.get(jid)
+        j = next((j for j in _JOBS.values() if j.id == jid), None)
     if j is None:
-        raise engine.NotFound(f"no export {jid}")
+        raise engine.NotFound(f"no running export {jid}")
     j.cancel = True
     return j.summary()
 
 
-def _run(store, job: Job, run, ticks, links):
+def listing(store, run_id: str) -> list:
+    """The exports of the run's project, newest first: export.json of each folder, with the state of running ones."""
+    run = store.run(run_id)
+    root = Path(run.project.path) / "exports"
+    out = []
+    for d in sorted((x for x in root.iterdir() if x.is_dir()), key=lambda x: x.name, reverse=True) if root.is_dir() else []:
+        try:
+            r = json.loads((d / "export.json").read_text())
+        except (OSError, ValueError):
+            r = {}
+        with _LOCK:
+            job = _JOBS.get(str(d))
+        ticks = r.get("ticks") or {}
+        item = {"id": d.name, "path": str(d), "status": r.get("status") or ("done" if r.get("finished") else "unknown"),
+                "error": r.get("error"), "warnings": r.get("warnings") or [], "request": r.get("request"),
+                "links": len(r["links"]) if isinstance(r.get("links"), list) else None,
+                "ticks": ticks.get("count") if ticks else len(r.get("ticks_ms") or []) or None,
+                "start_ms": ticks.get("start_ms"), "stop_ms": ticks.get("stop_ms"),
+                "diffuse": r.get("diffuse"), "layout": r.get("layout"), "shape": r.get("shape"),
+                "bytes": sum(f.stat().st_size for f in d.iterdir() if f.is_file()), "seconds": r.get("seconds")}
+        if job is not None:
+            s = job.summary()
+            item.update(status=s["status"], error=s["error"] or item["error"], done=s["done"], total=s["total"],
+                        elapsed_s=s["elapsed_s"])
+        elif item["status"] == "running":                 # the viewer that ran it is gone
+            item["status"] = "interrupted"
+        out.append(item)
+    return out
+
+
+def server_commands(store, spec: dict) -> dict:
+    """The same export as commands for the server that holds the run."""
+    run, _ = resolve(store, spec)
+    if not is_tracked(run):
+        raise engine.BadRequest("a static run is exported on this computer")
+    prov = {}
+    f = Path(run.project.path) / "PROVENANCE.json"
+    if f.exists():
+        prov = json.loads(f.read_text(encoding="utf-8"))
+    srv = prov.get("server") or {}
+    if not srv.get("run_dir") or not srv.get("alias"):
+        raise engine.BadRequest("this project does not say on which server it was made (PROVENANCE.json, server)")
+    out = f"{srv['project_dir']}/exports/{time.strftime('%Y%m%d-%H%M%S')}_{_name(spec)}"
+    q = shlex.quote
+    lines = [f"# on {srv['alias']}; set GPU to a card that is free", f"GPU={srv.get('gpu') or 0}",
+             f"mkdir -p {q(out)} && cat > {q(out)}/request.json <<'EOF'", json.dumps(_request(spec)), "EOF",
+             f"CUDA_VISIBLE_DEVICES=$GPU ~/venvs/sionna_weber3/bin/python -s ~/rtflow/tools/track_export.py {q(srv['run_dir'])} "
+             f"{q(out)}/request.json {q(out)}",
+             "# then on this computer (Git Bash)",
+             f"scp -r {srv['alias']}:{q(out)} {q(Path(run.project.path).as_posix() + '/exports/')}"]
+    return {"text": "\n".join(lines)}
+
+
+# ----------------------------------------------------------------------------------------------- static runs
+def _static_plan(run, spec: dict) -> dict:
+    ask = spec.get("links", "all")
+    ids = sorted(run.link) if ask in ("all", None) else [int(i) for i in ask]
+    bad = [i for i in ids if i not in run.link]
+    if bad or not ids:
+        raise engine.BadRequest(f"the run has no link {bad[0]}" if bad else "choose at least one link")
+    if spec.get("paths") or spec.get("layout") == "dataset":
+        raise engine.BadRequest("a static run exports channels only")
+    s = engine.merge(engine.DEFAULTS, spec.get("settings") or {})
+    f = spec.get("filters") or {}
+    s["filters"] = {"classes": f.get("classes") or list(engine.CLASSES), "depths": f.get("depths"),
+                    "materials_off": f.get("materials_off") or [], "prune_channel": False}
+    if spec.get("diffuse", "none") == "none":
+        s["filters"]["classes"] = [c for c in s["filters"]["classes"] if c != "diffuse"]
+    s["time"] = {**s["time"], "span_ms": 0.0}
+    rs = engine.resolve(run, run.link[ids[0]], s)
+    F = len(rs.freqs_prb if spec.get("freq") == "prb" else rs.freqs_rbg)
+    K = rs.ue_elem.num_slants * rs.bs_array.num_ports
+    return {"links": len(ids), "ticks": 1, "F": F, "K": K, "shape": [1, F, K], "bytes_H": 8 * len(ids) * F * K,
+            "layout": "links", "diffuse": spec.get("diffuse", "none"), "ids": ids, "settings": s,
+            "stations": sorted({run.link[i]["bs"] for i in ids})}
+
+
+def _run_static(store, job: Job, run, spec: dict, p: dict):
     try:
-        job.status = "running"
-        job.out.mkdir(parents=True, exist_ok=True)
-        spec = job.spec
-        tracked = getattr(run, "kind", None) == "track"
-        svc = None
-        if tracked:
-            import track
-            svc = track.service(store)
-        diffuse = spec.get("diffuse", "none")
-        if diffuse not in ("none", "preview"):
-            raise engine.BadRequest("diffuse must be 'none', 'preview' or 'full'")
-        want_paths = bool(spec.get("paths", False)) and tracked
-        freq_kind = spec.get("freq", "rbg")
-        meta = {"format": "rt_viewer.export/1", "run": spec["run"], "run_path": str(run.path), "links": links,
-                "ticks_ms": ticks if tracked else None, "freq": freq_kind, "diffuse": diffuse,
-                "settings_asked": spec.get("settings") or {}, "files": {}, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
-        import torch
-        dev = engine.device()
-        for lid in links:
-            H = None; prow = {k: [] for k in ("tick", "pass", "chain", "a", "tau", "fd", "k_t", "k_r", "types", "objects")}
-            for ti, tick in enumerate(ticks):
-                if job.cancel:
-                    job.status = "cancelled"; return
-                if tracked:
-                    link = svc.link_at(run, lid, tick)
-                else:
-                    link = run.link[lid]
-                s = engine.merge(engine.DEFAULTS, spec.get("settings") or {})
-                s["time"] = {**s["time"], "span_ms": 0.0}
-                if tracked:
-                    s["motion"] = {"speed_kmh": link["speed_mps"] * 3.6, "heading_deg": link["heading_deg"]}
-                    s["tau_ref_link"] = None
-                classes = [c for c in s["filters"]["classes"] if diffuse != "none" or c != "diffuse"]
-                s["filters"] = {**s["filters"], "classes": classes}
-                rs = engine.resolve(run, link, s)
-                lp = svc.link_paths(run, link, tick) if tracked else store.link_paths(run, link["id"])
-                with engine.GPU_LOCK:
-                    A, excluded, notes = engine.coefficients(store, lp, rs)
-                    sel = engine.selection(lp, run, s["filters"]) & np.isfinite(np.abs(A[:, 0, 0]))
-                    freqs = rs.freqs_prb if freq_kind == "prb" else rs.freqs_rbg
-                    res = engine.channel_sums(lp, A, rs, sel, dev, {"H0": (freqs, [0.0], None, True)})
-                    h = res["H0"][0].cpu().numpy().astype(np.complex64)          # [F, K]
-                if H is None:
-                    H = np.zeros((len(ticks),) + h.shape, np.complex64)
-                    meta.setdefault("F", int(h.shape[0])); meta.setdefault("K", int(h.shape[1]))
-                    meta.setdefault("freqs_hz", [float(x) for x in freqs])
-                    meta.setdefault("resolved", {"bs": rs.settings["bs"], "ue": rs.settings["ue"], "freq": rs.settings["freq"],
-                                                 "tau_ref": rs.settings.get("tau_ref"), "tau_ref_s_first_link_tick": rs.tau_ref})
-                H[ti] = h
-                if want_paths:
-                    for n in (1, 3):
-                        r = svc.tick_rows(run, lid, n, tick)
-                        if r is None:
-                            continue
-                        m = len(r["chain"])
-                        prow["tick"].append(np.full(m, tick)); prow["pass"].append(np.full(m, n))
-                        for k in ("chain", "a", "tau", "fd", "k_t", "k_r", "types", "objects"):
-                            prow[k].append(np.asarray(r[k]))
-                job.done += 1
-            np.save(job.out / f"H_link{lid}.npy", H)
-            meta["files"][str(lid)] = {"H": f"H_link{lid}.npy"}
-            if want_paths and prow["tick"]:
-                np.savez_compressed(job.out / f"paths_link{lid}.npz",
-                                    **{k: (np.concatenate(v) if v[0].ndim == 1 else np.concatenate(v, 0)) for k, v in prow.items()})
-                meta["files"][str(lid)]["paths"] = f"paths_link{lid}.npz"
-        meta["port_order"] = "UE slant major, then base-station slant, then panel element (row major), as rtlib.synth"
-        meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S"); meta["seconds"] = round(time.time() - job.t0, 1)
-        (job.out / "export.json").write_text(json.dumps(meta, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
-        job.status = "done"; job.t_end = time.time()
-    except Exception as e:                                   # reported to the panel
-        job.status = "error"; job.error = f"{type(e).__name__}: {e}"; job.t_end = time.time()
-        traceback.print_exc()
+        s, files, rs = p["settings"], {}, None
+        for lid in p["ids"]:
+            if job.cancel:
+                _mark(job.out, status="cancelled")
+                return job.finish("cancelled")
+            link = run.link[lid]
+            rs = engine.resolve(run, link, s)
+            lp = store.link_paths(run, lid)
+            with engine.GPU_LOCK:
+                A, excluded, notes = engine.coefficients(store, lp, rs)
+                if excluded and "diffuse" in s["filters"]["classes"]:
+                    raise engine.BadRequest(f"{notes[0]}; choose no diffuse paths or the antennas of the run")
+                sel = engine.selection(lp, run, s["filters"]) & np.isfinite(np.abs(A[:, 0, 0]))
+                freqs = rs.freqs_prb if spec.get("freq") == "prb" else rs.freqs_rbg
+                H = engine.channel_sums(lp, A, rs, sel, engine.device(), {"H": (freqs, [0.0], None, True)})["H"]
+            np.save(job.out / f"H_link{lid}.npy", H.cpu().numpy().astype(np.complex64))
+            files[str(lid)] = f"H_link{lid}.npy"
+            job.done += 1
+        _mark(job.out, status="done", request=_request(spec), run={"name": run.info.get("name"), "path": str(run.path)},
+              layout="links", shape=p["shape"], axes=["tick", "frequency", "port"], diffuse=p["diffuse"], warnings=[],
+              links=[{"id": i, "station": run.link[i]["bs"]} for i in p["ids"]], ticks={"count": 1},
+              grid={"at": spec.get("freq", "rbg"), "freqs_hz": [float(x) for x in freqs]},
+              antennas={"station": rs.bs_array.to_dict(), "ue": rs.ue_elem.to_dict(), "tau_ref": s["tau_ref"],
+                        "port_order": "UE slant major, then base-station slant, then panel element (row major)"},
+              files={"H": files}, finished=time.strftime("%Y-%m-%d %H:%M:%S %z"), seconds=round(time.time() - job.t0, 1))
+        job.finish("done")
+    except Exception as e:  # noqa: BLE001 -- reported in the panel
+        err = str(e) if isinstance(e, engine.BadRequest) else f"{type(e).__name__}: {e}"
+        _mark(job.out, status="error", error=err, request=_request(spec))
+        job.finish("error", err)

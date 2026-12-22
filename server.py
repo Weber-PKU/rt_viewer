@@ -1,8 +1,9 @@
 """RT viewer: a local web service that serves the page (static/) and computes link views from stored RT runs.
 
-Usage:  python -s server.py [--project <folder> ...] [--port 8765] [--cache-gb 6] [--no-warmup]
-A project is a folder holding a .rtviewer manifest (PROJECT_FORMAT.md). Without --project the viewer reopens the
-projects of the last session (~/.rtviewer/recent.json), else the campus_rt project next to this folder.
+Usage:  python -s server.py [--projects-root <folder>] [--project <folder> ...] [--port 8765] [--cache-gb 6] [--no-warmup]
+A project is a folder holding a .rtviewer manifest (PROJECT_FORMAT.md). --projects-root opens every project inside a
+folder, also those that arrive while the viewer runs (reload the page). Without either option the viewer reopens the
+projects of the last session (~/.rtviewer/recent.json).
 Then open http://localhost:8765/.  API: see README.md.
 
 Requests are accepted from the page itself only: the Host header must name this server (a loopback name when it
@@ -244,6 +245,7 @@ class Handler(BaseHTTPRequestHandler):
                 rel = rel.split("/", 1)[1] if "/" in rel else ""
             return self._file(STATIC / rel, root=STATIC, cache=rel.startswith("vendor/"))
         if u.path == "/api/runs":
+            self.store.open_roots()
             self.store.rescan()
             prs, runs = self.store.snapshot()
             return self._json({"projects": [p.summary() for p in prs], "runs": [r.summary() for r in runs]})
@@ -270,9 +272,11 @@ class Handler(BaseHTTPRequestHandler):
             if not name.endswith(".ply"):
                 raise HttpError(404, "only the .ply files of the radio mesh are served")
             return self._file(run.path / "scene" / name, root=run.path / "scene", cache=True)
-        if u.path == "/api/exports":                         # export jobs of this server process
+        if u.path == "/api/exports":                         # the exports of a run's project, running ones included
             import export
-            return self._json({"jobs": export.jobs()})
+            return self._json({"exports": export.listing(self.store, self._need(q, "run"))})
+        if u.path == "/api/run/overview":                    # power of every link over the window (tracked runs)
+            return self._json(run_overview(self.store.run(self._need(q, "id"))))
         if u.path == "/api/run/health":                      # tracked runs: monitor summary, time per stage, sizes
             run = self.store.run(self._need(q, "id"))
             return self._json(run_health(run))
@@ -322,15 +326,15 @@ class Handler(BaseHTTPRequestHandler):
             pr = self.store.close_project(self._need(b, "key"))
             projects.forget(pr.path)
             return self._json({"ok": True})
-        if u.path in ("/api/export/estimate", "/api/export/start", "/api/export/cancel", "/api/export/server"):
+        if u.path in ("/api/export/plan", "/api/export/start", "/api/export/cancel", "/api/export/server"):
             import export
             if u.path == "/api/export/cancel":
                 return self._json(export.cancel(self._need(b, "id")))
             spec = self._need(b, "spec")
             if not isinstance(spec, dict) or "run" not in spec:
                 raise HttpError(400, "spec must be an object with a run")
-            if u.path == "/api/export/estimate":
-                return self._json({**export.estimate(self.store, spec), "full": export.full_available()})
+            if u.path == "/api/export/plan":
+                return self._json(export.plan(self.store, spec))
             if u.path == "/api/export/server":
                 return self._json(export.server_commands(self.store, spec))
             run = self.store.run(spec["run"])
@@ -387,6 +391,22 @@ def run_health(run) -> dict:
     return out
 
 
+def run_overview(run, bins: int = 240) -> dict:
+    """Mean power of every link and its course over the window in `bins` steps, from the run's check record
+    (check/series.npz); {"links": {}} for a run without it."""
+    f = Path(run.path) / "check" / "series.npz"
+    if getattr(run, "kind", None) != "track" or not f.exists():
+        return {"links": {}}
+    with np.load(f) as z:
+        P, ids = z["power_vv"].astype(np.float64), z["link"]
+    edges = np.unique(np.linspace(0, P.shape[1], min(bins, P.shape[1]) + 1).astype(int))
+    m = np.add.reduceat(P, edges[:-1], axis=1) / np.diff(edges)
+    db = lambda x: np.where(x > 0, 10 * np.log10(np.maximum(x, 1e-300)), np.nan)
+    return {"t_ms": (run.t0 + (edges[:-1] + edges[1:] - 1) / 2).tolist(),
+            "links": {str(int(i)): {"mean_db": round(float(db(P[k].mean())), 1), "db": np.round(db(m[k]), 1).tolist()}
+                      for k, i in enumerate(ids)}}
+
+
 def warmup(store: engine.Store):
     """Compile the antenna-pattern kernels and initialise CUDA on the smallest run, so the first link is fast."""
     try:
@@ -413,6 +433,7 @@ def make_server(store, host="127.0.0.1", port=8765, allow_remote_projects=False)
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", action="append", default=[], help="project folder holding a .rtviewer manifest (repeatable)")
+    ap.add_argument("--projects-root", action="append", default=[], help="folder of project folders: open all of them (repeatable)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--cache-gb", type=float, default=6.0, help="memory for loaded station passes")
@@ -421,8 +442,9 @@ def main():
                     help="with a non-loopback --host: let the page open and close projects (runs their rtlib)")
     a = ap.parse_args()
     store = engine.Store((), a.cache_gb)
-    folders = a.project or projects.recent() or [p for p in [HERE.parent / "campus_rt"] if (p / projects.MANIFEST).exists()]
-    opened = []
+    store.roots = [Path(r).resolve() for r in a.projects_root]
+    opened = [p.path for p in store.open_roots()]
+    folders = a.project or ([] if a.projects_root else projects.recent())
     for f in folders:
         try:
             pr = store.open_project(f, allow_outside_lib=bool(a.project))   # the command line is a trust decision

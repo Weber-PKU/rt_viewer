@@ -95,7 +95,7 @@ function numInput(value, { min, max, step = 1, onChange }) {
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
-  initRunPanel({ getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings,
+  initRunPanel({ getRun: () => (S.runA && S.det.A ? { id: S.runA, det: S.det.A } : null), getSettings: () => S.settings, getLink: () => S.linkId, getTick: () => S.tick,
     getJson, postJson });
   $('runPanelBtn').addEventListener('click', e => { e.stopPropagation(); openRunPanel('overview'); });
   scene = new SceneView($('scene'), {
@@ -277,7 +277,7 @@ function setupProjects() {
   const sel = $('projSel');
   const fill = () => {
     sel.innerHTML = '';
-    for (const p of S.projects) sel.append(h('option', { value: p.key, title: p.path }, `${p.name} · ${p.runs} runs`));
+    for (const p of S.projects) sel.append(h('option', { value: p.key, title: p.path }, p.name + ({ tracked: ' · tracking', static: ' · static' }[p.kind] || ` · ${p.runs} runs`)));
     const cur = S.runs.find(r => r.id === S.runA);
     if (cur) sel.value = cur.project;
     const p = S.projects.find(x => cur && x.key === cur.project);

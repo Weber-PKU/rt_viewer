@@ -476,6 +476,8 @@ class Store:
         self.key_locks = {}
         self.preloading = set()
         self.track = None                                # track.Service, created on first use (track.service)
+        self.roots: list[Path] = []                      # folders whose projects are opened (open_roots)
+        self.closed: set[Path] = set()                   # projects of those folders the user closed
         for d in project_dirs:
             self.open_project(d, allow_outside_lib=allow_outside_lib)
 
@@ -484,6 +486,7 @@ class Store:
         """Open a project folder (its .rtviewer manifest); reopening a folder rescans it."""
         folder = Path(folder).resolve()
         with self.lock:
+            self.closed.discard(folder)
             for pr in self.projects.values():
                 if pr.path == folder:
                     self._scan(pr)
@@ -493,11 +496,26 @@ class Store:
             self._scan(pr)
             return pr
 
+    def open_roots(self) -> list:
+        """Open the projects inside the root folders (server.py --projects-root) that are not open yet, except those the
+        user closed. They carry their own reader, so no code outside a project folder is imported."""
+        new = []
+        for root in self.roots:
+            for d in sorted(root.iterdir()) if root.is_dir() else []:
+                if (d / P.MANIFEST).exists() and d not in self.closed and all(p.path != d for p in self.projects.values()):
+                    try:
+                        new.append(self.open_project(d))
+                    except (P.ProjectError, OSError) as e:
+                        self.closed.add(d)                               # reported once, not at every page load
+                        print(f"cannot open project {d}: {e}", flush=True)
+        return new
+
     def close_project(self, key):
         with self.lock:
             if key not in self.projects:
                 raise NotFound(f"no open project {key!r}")
             pr = self.projects.pop(key)
+            self.closed.add(pr.path)
             dead = {r.uid for r in pr.runs.values()}
             for rid in list(pr.runs):
                 self.runs.pop(rid, None)

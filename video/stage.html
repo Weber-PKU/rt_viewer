@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- The stage: the pictures of the program and, over them, words, lines and the colour key. compose.mjs says for every frame what is where (draw below). -->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Inter; font-weight: 100 900; src: url(/fonts/Inter-latin.woff2) format("woff2"); }
+  @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url(/fonts/JetBrainsMono-latin.woff2) format("woff2"); }
+  :root { --ink: #191919; --ink-2: #5d5d5d; --accent: #6a4ce2; --los: #d62728; --specular: #1f5fd1; --diffraction: #d97706; --diffuse: #0f9d77; }
+  html, body { margin: 0; background: #fff; overflow: hidden; } * { box-sizing: border-box; }
+  #film { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; background: #fff; font-family: Inter; color: var(--ink); }
+  .view, .view img, #lines { position: absolute; } .view { overflow: hidden; } .view img { max-width: none; } #lines { inset: 0; }
+  .say, .label, .key, .clock { position: absolute; white-space: nowrap; }
+  .plate { background: rgba(255, 255, 255, 0.9); border-radius: 14px; }
+  .say { font: 600 58px/1.16 Inter; letter-spacing: -0.022em; } .say.plate { padding: 20px 34px 24px 30px; } .say .line { font: 400 33px/1.35 Inter; letter-spacing: -0.006em; color: var(--ink-2); margin-top: 6px; } .say .links { font: 500 32px/1.6 "JetBrains Mono"; letter-spacing: 0; color: var(--accent); margin-top: 16px; }
+  .say.calm { font-size: 60px; }
+  .say.centre { text-align: center; } .say.large { font-size: 88px; letter-spacing: -0.028em; } .say.large .line { font-size: 42px; margin-top: 12px; } .say.large .links { font-size: 40px; margin-top: 26px; }
+  .glow { background: radial-gradient(closest-side, rgba(255, 255, 255, 0.78) 0, rgba(255, 255, 255, 0.66) 50%, rgba(255, 255, 255, 0.3) 78%, rgba(255, 255, 255, 0) 100%); padding: 120px 230px; }
+  .glow.bright { background: radial-gradient(closest-side, rgba(255, 255, 255, 0.86) 0, rgba(255, 255, 255, 0.8) 52%, rgba(255, 255, 255, 0.46) 78%, rgba(255, 255, 255, 0) 100%); }
+  .label.note { font: 400 30px/1.2 Inter; color: var(--ink-2); } .label.big { font: 600 36px/1.2 Inter; } .label.figure { font: 600 60px/1 Inter; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .label { font: 600 28px/1.25 Inter; letter-spacing: -0.01em; }   .label.small { font: 400 22px/1.2 Inter; letter-spacing: 0; color: var(--ink-2); } .label.plate { padding: 7px 14px 8px; border-radius: 9px; } .label .value { font: 500 26px/1.25 "JetBrains Mono"; letter-spacing: -0.02em; color: var(--ink-2); margin-left: 14px; }
+  .label.source { font: 500 24px/1.2 Inter; letter-spacing: 0; } .label.source.plate { padding: 11px 18px 13px; border-radius: 12px; } .label .number { font: 600 36px/1.2 Inter; letter-spacing: -0.02em; margin-top: 2px; } .label.source .under { font-size: 21px; margin-top: 4px; }
+  .label .under { font: 400 23px/1.25 Inter; letter-spacing: 0; color: var(--ink-2); margin-top: 1px; } .label.figure2 { font: 600 44px/1 Inter; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; } .label.upright { writing-mode: vertical-rl; transform: rotate(180deg); } .label.time { font: 500 20px/1 "JetBrains Mono"; letter-spacing: -0.01em; color: var(--ink-2); } .label.time.plate { padding: 7px 11px 8px; } .label.time .value { font: inherit; margin: 0; }
+  .key { display: flex; gap: 26px; font: 500 22px/1 Inter; color: var(--ink); padding: 11px 18px; border-radius: 9px; } .key span { display: flex; align-items: center; gap: 10px; } .key i { width: 30px; height: 5px; border-radius: 3px; }
+  .clock { font: 500 24px/1 "JetBrains Mono"; color: var(--ink-2); padding: 11px 18px 12px; border-radius: 9px; }
+</style>
+<script type="module" src="data:text/javascript,"></script>  <!-- tests/chrome.mjs looks for a module script in every page it runs something in -->
+<div id="film"><div id="views"></div><svg id="lines"></svg><div id="words"></div></div>
+<script>
+const $ = s => document.querySelector(s), NS = 'http://www.w3.org/2000/svg', pictures = new Map();
+async function picture(id, src) {
+  let img = pictures.get(id); if (!img) { img = new Image(); pictures.set(id, img); }
+  if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; await img.decode(); } return img;
+}
+const colour = k => k ? `var(--${k})` : 'var(--ink)';
+// f: {size, shrink, views: [{id, src, place, window, edges, opacity}], marks: [...]}; every place in pixels of the film.
+window.draw = async f => {
+  const film = $('#film'); Object.assign(film.style, { width: f.size[0] + 'px', height: f.size[1] + 'px', transform: f.shrink > 1 ? `scale(${1 / f.shrink})` : '' });
+  const views = await Promise.all(f.views.map(async v => {
+    const box = document.createElement('div'), [x, y, w, h] = v.window, [px, py, pw, ph] = v.place, [l, t, r, b] = v.edges, img = await picture(v.id, v.src); box.className = 'view';
+    Object.assign(box.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', opacity: v.opacity }); Object.assign(img.style, { left: px - x + 'px', top: py - y + 'px', width: pw + 'px', height: ph + 'px' });
+    if (l + t + r + b > 0) { const soft = (to, a, z, n) => `linear-gradient(to ${to}, rgba(0,0,0,${a ? 0 : 1}) 0, rgba(0,0,0,${a ? 0.5 : 1}) ${a / 2}px, #000 ${a}px, #000 ${n - z}px, rgba(0,0,0,${z ? 0.5 : 1}) ${n - z / 2}px, rgba(0,0,0,${z ? 0 : 1}) ${n}px)`; box.style.maskImage = `${soft('right', l, r, w)}, ${soft('bottom', t, b, h)}`; box.style.maskComposite = 'intersect'; }
+    box.append(img); if (v.blur > 0.05) { const soft = img.cloneNode(); soft.style.filter = `blur(${v.blur}px)`; await soft.decode(); box.append(soft); }           // over the sharp one, so that it does not fade out at the edges
+    return box;
+  }));
+  $('#views').replaceChildren(...views); const words = $('#words'), lines = $('#lines'); words.replaceChildren(); lines.replaceChildren(); lines.setAttribute('viewBox', `0 0 ${f.size.join(' ')}`);
+  const el = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); lines.append(e); return e; };
+  for (const m of f.marks) {
+    if (m.type === 'spot') {                                               // some things stay as they are and turn a little brighter, everything else in their picture grows paler
+      const id = `spot${lines.childNodes.length}`, shapes = ink => m.shapes.map(s => `<polygon points="${s.map(p => p.join(',')).join(' ')}" fill="${ink}" filter="url(#${id}b)"/>`).join(''), [x, y, w, h] = m.place, g = el('g', { opacity: m.opacity }), all = `x="${x}" y="${y}" width="${w}" height="${h}"`;
+      g.innerHTML = `<defs><filter id="${id}b" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="${m.soft}"/></filter><filter id="${id}c"><feComponentTransfer><feFuncR type="linear" slope="1.16"/><feFuncG type="linear" slope="1.16"/><feFuncB type="linear" slope="1.16"/></feComponentTransfer></filter>
+        <mask id="${id}o" maskUnits="userSpaceOnUse" ${all}><rect ${all} fill="#fff"/>${shapes('#000')}</mask><mask id="${id}i" maskUnits="userSpaceOnUse" ${all}>${shapes('#fff')}</mask></defs>
+        <g mask="url(#${id}i)"><image href="${m.src}" ${all} preserveAspectRatio="none" filter="url(#${id}c)"/></g><rect ${all} fill="#fff" fill-opacity="${m.dim}" mask="url(#${id}o)"/>`; const i = g.querySelector('image'); await new Promise(r => { i.onload = i.onerror = r; }); continue;
+    }
+    if (m.type === 'line') {                                               // it grows along its way; a quiet one is thin and grey
+      const P = m.points, long = P.slice(1).map((p, i) => Math.hypot(p[0] - P[i][0], p[1] - P[i][1])), d = [P[0]], ink = m.quiet ? '#8f8aa8' : colour(m.kind); let left = m.grow * long.reduce((x, y) => x + y, 0);
+      for (let i = 0; i < long.length && left > 0; i++) { const u = Math.min(1, left / (long[i] || 1)); d.push([0, 1].map(c => P[i][c] + u * (P[i + 1][c] - P[i][c]))); left -= long[i]; }
+      const points = d.map(p => p.join(',')).join(' '), line = { points, fill: 'none', 'stroke-linejoin': 'round' }; if (!m.quiet) el('polyline', { ...line, stroke: '#fff', 'stroke-width': 6, 'stroke-opacity': 0.7 * m.opacity });
+      el('polyline', { ...line, stroke: ink, 'stroke-width': m.quiet ? 1.5 : m.dash ? 4 : 2.5, ...(m.dash ? { 'stroke-dasharray': '14 9' } : {}), 'stroke-opacity': m.opacity }); if (!m.quiet && !m.dash) for (const p of [P[0], ...(m.grow > 0.98 ? [P.at(-1)] : [])]) el('circle', { cx: p[0], cy: p[1], r: 5, fill: ink, 'fill-opacity': m.opacity });
+    }
+    else if (m.type === 'pointer') { const g = el('g', { transform: `translate(${m.at[0]} ${m.at[1]}) scale(2)`, opacity: m.opacity }); g.innerHTML = `<circle r="${11 * m.down}" fill="rgba(106,76,226,0.22)"/><path d="M0 0v15.2l3.9-3.6 2.7 6.1 2.9-1.3-2.7-6 5.3-.4z" fill="#191919" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/>`; }
+    else if (m.type === 'ring') { el('circle', { cx: m.at[0], cy: m.at[1], r: m.r, fill: 'none', stroke: '#fff', 'stroke-width': 6, 'stroke-opacity': 0.7 * m.opacity }); el('circle', { cx: m.at[0], cy: m.at[1], r: m.r, fill: 'none', stroke: colour(m.kind), 'stroke-width': 3, 'stroke-opacity': m.opacity }); }
+    else {
+      const d = document.createElement('div'); d.className = m.type + (m.plate ? ' plate' : '') + (m.style ? ` ${m.style}` : ''); d.style.opacity = m.opacity; words.append(d); const part = (cls, text) => { const e = document.createElement('div'); if (cls) e.className = cls; e.textContent = text; d.append(e); return e; };
+      if (m.type === 'say') { part('', m.text); if (m.line) part('line', m.line); if (m.links) { const l = part('links', ''); for (const x of m.links) { const e = document.createElement('div'); e.textContent = x; l.append(e); } } }
+      if (m.type === 'label') { d.append(m.text); if (m.value) { const e = document.createElement('span'); e.className = 'value'; e.textContent = m.value; if (!m.text) e.style.marginLeft = 0; d.append(e); } if (m.number) part('number', m.number); for (const x of m.under) part('under', x); if (m.kind) d.style.color = colour(m.kind); }
+      if (m.type === 'clock') d.textContent = m.text;
+      if (m.type === 'key') for (const [k, name] of m.items) { const s = document.createElement('span'), i = document.createElement('i'); i.style.background = colour(k); s.append(i, name); d.append(s); }
+      const w = d.offsetWidth, h = d.offsetHeight, inside = (v, l, all) => m.to ? Math.max(20, Math.min(all - l - 20, v)) : v, x0 = m.right ? m.at[0] - w : m.middle ? m.at[0] - w / 2 : m.at[0], y0 = m.bottom ? m.at[1] - h : /centre/.test(m.style) ? m.at[1] - h / 2 : m.at[1]; const x = inside(x0, w, f.size[0]), y = inside(y0, h, f.size[1]); d.style.left = x + 'px'; d.style.top = y + 'px';
+      if (m.to) {                                                          // a thin line from the nearest side of the label to the thing
+        const [tx, ty] = m.to, sx = Math.max(x + 10, Math.min(x + w - 10, tx)), sy = ty > y + h ? y + h : ty < y ? y : y + h / 2, from = ty > y + h || ty < y ? [sx, sy] : [tx > x + w ? x + w : x, y + h / 2], e = from.map((v, i) => v + m.grow * ([tx, ty][i] - v));
+        el('line', { x1: from[0], y1: from[1], x2: e[0], y2: e[1], stroke: '#fff', 'stroke-width': 6, 'stroke-opacity': 0.7 * m.opacity }); el('line', { x1: from[0], y1: from[1], x2: e[0], y2: e[1], stroke: colour(m.kind), 'stroke-width': 2.5, 'stroke-opacity': m.opacity }); if (m.grow > 0.98) el('circle', { cx: tx, cy: ty, r: 5, fill: colour(m.kind), 'fill-opacity': m.opacity });
+      }
+    }
+  }
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+</script>

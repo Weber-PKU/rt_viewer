@@ -5,3 +5,7 @@ design_refs/
 serve.log
 serve.pid
 serve.until
+
+# frames, films and what a render keeps (video/)
+video/work/
+video/.env

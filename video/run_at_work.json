@@ -1,0 +1,133 @@
+{
+ "projects": [
+  {
+   "name": "demo",
+   "folder": "~/rt_projects/demo",
+   "kind": "project",
+   "state": "running",
+   "can": [
+    "pause",
+    "stop"
+   ],
+   "verdict": "RUNNING",
+   "headline": "52% done, 3 h 58 min used, about 1 h 33 min left",
+   "points": [
+    {
+     "what": "process",
+     "state": "ok",
+     "says": "it is written",
+     "do": ""
+    },
+    {
+     "what": "sign",
+     "state": "ok",
+     "says": "the last sign of life is 3 s old",
+     "do": ""
+    },
+    {
+     "what": "speed",
+     "state": "ok",
+     "says": "5 h 31 min in all; 2 h 47 min were expected",
+     "do": ""
+    },
+    {
+     "what": "disk",
+     "state": "ok",
+     "says": "enough free; about 6.4 GB are still to come",
+     "do": ""
+    }
+   ],
+   "next": "Wait, and ask again in 10 minutes.",
+   "progress": {
+    "share": 0.5175,
+    "state": "running",
+    "stage": "launch",
+    "work": 0.5321,
+    "done": 4140,
+    "total": 8000,
+    "unit": "ms",
+    "elapsed_s": 14282.3,
+    "left_s": 5572.7,
+    "updated": "2026-12-23T10:14:23+08:00",
+    "bytes": 702390487,
+    "sessions": 1
+   },
+   "cards": [
+    0
+   ],
+   "bytes": 702390487,
+   "warnings": [],
+   "summary": [
+    "[06:16] demo  launch diffuse  0% (0 / 8000 ms)  37 s used, about 7 h 26 min left  0.00 GB  no warnings",
+    "[06:22] demo  preview  0% (0 / 8000 ms)  6 min used, about 2 h 46 min left  0.00 GB  no warnings",
+    "[06:28] demo  preview  2% (160 / 8000 ms)  12 min used, about 4 h 26 min left  0.01 GB  no warnings",
+    "[06:33] demo  launch  3% (250 / 8000 ms)  17 min used, about 7 h 8 min left  0.02 GB  no warnings",
+    "[06:38] demo  preview  4% (320 / 8000 ms)  23 min used, about 8 h 25 min left  0.02 GB  no warnings",
+    "[06:44] demo  preview  5% (400 / 8000 ms)  29 min used, about 7 h 51 min left  0.02 GB  no warnings",
+    "[06:49] demo  solve  6% (460 / 8000 ms)  34 min used, about 8 h 33 min left  0.02 GB  no warnings",
+    "[06:54] demo  solve  6% (504 / 8000 ms)  39 min used, about 9 h 19 min left  0.03 GB  no warnings",
+    "[06:59] demo  solve  7% (563 / 8000 ms)  44 min used, about 8 h 33 min left  0.10 GB  no warnings",
+    "[07:04] demo  launch  8% (640 / 8000 ms)  49 min used, about 8 h 20 min left  0.10 GB  no warnings",
+    "[07:10] demo  preview  9% (720 / 8000 ms)  55 min used, about 8 h 4 min left  0.10 GB  no warnings",
+    "[07:15] demo  solve  10% (796 / 8000 ms)  1 h 0 min used, about 8 h 0 min left  0.10 GB  no warnings",
+    "[07:20] demo  solve  11% (854 / 8000 ms)  1 h 5 min used, about 8 h 30 min left  0.11 GB  no warnings",
+    "[07:25] demo  solve  12% (923 / 8000 ms)  1 h 10 min used, about 8 h 15 min left  0.11 GB  no warnings",
+    "[07:30] demo  solve  12% (997 / 8000 ms)  1 h 15 min used, about 8 h 2 min left  0.12 GB  no warnings",
+    "[07:35] demo  solve  13% (1045 / 8000 ms)  1 h 20 min used, about 8 h 10 min left  0.19 GB  no warnings",
+    "[07:40] demo  check  14% (1120 / 8000 ms)  1 h 25 min used, about 7 h 53 min left  0.19 GB  no warnings",
+    "[07:45] demo  launch  15% (1200 / 8000 ms)  1 h 30 min used, about 7 h 42 min left  0.20 GB  no warnings",
+    "[07:51] demo  launch  16% (1280 / 8000 ms)  1 h 35 min used, about 7 h 38 min left  0.20 GB  no warnings",
+    "[07:56] demo  launch  17% (1360 / 8000 ms)  1 h 40 min used, about 7 h 28 min left  0.20 GB  no warnings",
+    "[08:01] demo  preview  18% (1440 / 8000 ms)  1 h 45 min used, about 7 h 18 min left  0.21 GB  no warnings",
+    "[08:06] demo  launch diffuse  19% (1510 / 8000 ms)  1 h 50 min used, about 7 h 15 min left  0.23 GB  no warnings",
+    "[08:11] demo  launch  19% (1550 / 8000 ms)  1 h 55 min used, about 7 h 53 min left  0.23 GB  no warnings",
+    "[08:16] demo  solve  20% (1623 / 8000 ms)  2 h 0 min used, about 7 h 11 min left  0.29 GB  no warnings",
+    "[08:21] demo  launch  21% (1700 / 8000 ms)  2 h 5 min used, about 7 h 4 min left  0.29 GB  no warnings",
+    "[08:26] demo  launch  22% (1780 / 8000 ms)  2 h 10 min used, about 6 h 56 min left  0.29 GB  no warnings",
+    "[08:31] demo  solve  23% (1854 / 8000 ms)  2 h 15 min used, about 6 h 50 min left  0.30 GB  no warnings",
+    "[08:36] demo  solve  24% (1921 / 8000 ms)  2 h 20 min used, about 6 h 48 min left  0.30 GB  no warnings",
+    "[08:41] demo  preview  25% (2000 / 8000 ms)  2 h 25 min used, about 6 h 40 min left  0.30 GB  no warnings",
+    "[08:46] demo  launch  26% (2070 / 8000 ms)  2 h 30 min used, about 7 h 34 min left  0.37 GB  no warnings",
+    "[08:51] demo  launch  27% (2130 / 8000 ms)  2 h 35 min used, about 8 h 2 min left  0.38 GB  no warnings",
+    "[08:56] demo  solve  27% (2187 / 8000 ms)  2 h 40 min used, about 6 h 55 min left  0.38 GB  no warnings",
+    "[09:01] demo  launch  28% (2270 / 8000 ms)  2 h 45 min used, about 5 h 0 min left  0.38 GB  no warnings",
+    "[09:06] demo  launch  30% (2380 / 8000 ms)  2 h 51 min used, about 4 h 15 min left  0.39 GB  no warnings",
+    "[09:11] demo  launch  31% (2490 / 8000 ms)  2 h 56 min used, about 3 h 59 min left  0.39 GB  no warnings",
+    "[09:16] demo  launch from users  32% (2600 / 8000 ms)  3 h 1 min used, about 4 h 3 min left  0.47 GB  no warnings",
+    "[09:21] demo  solve  34% (2718 / 8000 ms)  3 h 6 min used, about 3 h 53 min left  0.48 GB  no warnings",
+    "[09:26] demo  launch  35% (2810 / 8000 ms)  3 h 11 min used, about 4 h 21 min left  0.48 GB  no warnings",
+    "[09:31] demo  launch diffuse  36% (2910 / 8000 ms)  3 h 16 min used, about 3 h 54 min left  0.49 GB  no warnings",
+    "[09:36] demo  solve  38% (3008 / 8000 ms)  3 h 21 min used, about 3 h 43 min left  0.51 GB  no warnings",
+    "[09:42] demo  preview  39% (3120 / 8000 ms)  3 h 26 min used, about 3 h 42 min left  0.57 GB  no warnings",
+    "[09:47] demo  launch  40% (3220 / 8000 ms)  3 h 31 min used, about 4 h 16 min left  0.58 GB  no warnings",
+    "[09:52] demo  launch  42% (3330 / 8000 ms)  3 h 36 min used, about 3 h 25 min left  0.58 GB  no warnings",
+    "[09:57] demo  launch  44% (3480 / 8000 ms)  3 h 41 min used, about 1 h 50 min left  0.59 GB  no warnings",
+    "[10:02] demo  launch  46% (3690 / 8000 ms)  3 h 46 min used, about 1 h 42 min left  0.67 GB  no warnings",
+    "[10:07] demo  launch  49% (3910 / 8000 ms)  3 h 51 min used, about 1 h 34 min left  0.68 GB  no warnings",
+    "[10:12] demo  preview  51% (4080 / 8000 ms)  3 h 57 min used, about 1 h 32 min left  0.70 GB  no warnings",
+    "[10:17] demo  launch  53% (4240 / 8000 ms)  4 h 2 min used, about 1 h 30 min left  0.77 GB  no warnings",
+    "[10:22] demo  preview  55% (4400 / 8000 ms)  4 h 7 min used, about 1 h 25 min left  0.77 GB  no warnings",
+    "[10:28] demo  preview  57% (4560 / 8000 ms)  4 h 12 min used, about 1 h 22 min left  0.80 GB  no warnings",
+    "[10:33] demo  launch  59% (4730 / 8000 ms)  4 h 17 min used, about 1 h 18 min left  0.86 GB  no warnings",
+    "[10:38] demo  solve  61% (4909 / 8000 ms)  4 h 22 min used, about 1 h 14 min left  0.87 GB  no warnings",
+    "[10:44] demo  preview  63% (5040 / 8000 ms)  4 h 28 min used, about 1 h 16 min left  0.89 GB  no warnings",
+    "[10:49] demo  solve  65% (5205 / 8000 ms)  4 h 33 min used, about 1 h 13 min left  0.95 GB  no warnings",
+    "[10:54] demo  preview  67% (5360 / 8000 ms)  4 h 38 min used, about 1 h 14 min left  0.95 GB  no warnings",
+    "[11:00] demo  preview  69% (5520 / 8000 ms)  4 h 44 min used, about 1 h 11 min left  0.98 GB  no warnings",
+    "[11:05] demo  launch  71% (5710 / 8000 ms)  4 h 49 min used, about 1 h 6 min left  1.03 GB  no warnings",
+    "[11:10] demo  preview  73% (5840 / 8000 ms)  4 h 55 min used, about 1 h 2 min left  1.04 GB  no warnings",
+    "[11:16] demo  preview  75% (6000 / 8000 ms)  5 h 0 min used, about 56 min left  1.06 GB  no warnings",
+    "[11:21] demo  preview  77% (6160 / 8000 ms)  5 h 5 min used, about 54 min left  1.11 GB  no warnings",
+    "[11:26] demo  launch  80% (6370 / 8000 ms)  5 h 10 min used, about 46 min left  1.12 GB  no warnings",
+    "[11:31] demo  launch  82% (6580 / 8000 ms)  5 h 15 min used, about 37 min left  1.19 GB  no warnings",
+    "[11:36] demo  preview  85% (6800 / 8000 ms)  5 h 20 min used, about 29 min left  1.20 GB  no warnings",
+    "[11:41] demo  launch  88% (7020 / 8000 ms)  5 h 25 min used, about 21 min left  1.25 GB  no warnings",
+    "[11:46] demo  solve  91% (7243 / 8000 ms)  5 h 30 min used, about 15 min left  1.28 GB  no warnings",
+    "[11:51] demo  launch  93% (7470 / 8000 ms)  5 h 35 min used, about 9 min left  1.29 GB  no warnings",
+    "[11:56] demo  launch  96% (7690 / 8000 ms)  5 h 40 min used, about 4 min left  1.36 GB  no warnings",
+    "[12:01] demo  store  100% (8000 / 8000 ms)  5 h 45 min used, finished  1.53 GB  no warnings"
+   ],
+   "started": "2026-12-23 06:16:20 +0800"
+  }
+ ]
+}

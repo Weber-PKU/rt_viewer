@@ -23,5 +23,6 @@ export async function follow(id, show, alive = () => true) {
     show(t);
     if (t.state !== 'running') return t;
     await new Promise(r => setTimeout(r, LOOK_MS));
+    if (!alive()) return null;
   }
 }

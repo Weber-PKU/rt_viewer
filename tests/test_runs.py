@@ -470,7 +470,7 @@ def test_a_viewer_that_others_reach_shows_only_what_it_was_started_for(ask, home
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize("how, checks", [("", 10), ("--read-only", 1), ("--no-site", 2)], ids=["all", "read only", "no site"])
+@pytest.mark.parametrize("how, checks", [("", 11), ("--read-only", 1), ("--no-site", 2)], ids=["all", "read only", "no site"])
 def test_the_steps_in_a_browser(home, tmp_path, monkeypatch, how, checks):
     """What the page makes of all this (runs_check.mjs), with a run that looks as if it were at work: its lock is held here."""
     going, ready = put(home / "p", "going", "RUNNING", "running"), put(home / "p", "ready", "DONE SOUND", "done")

@@ -127,7 +127,7 @@ The button in the Run card opens a window about the run: what it holds, how it w
 
 ## Simulation
 
-Prepares a simulation step by step. Each step shows its effect on the map, and the card on the right says how long the run takes on the chosen graphics cards, how much disk it needs, and what is wrong or risky. While the engine counts, the card is pale and shows no result. The last two steps run it and show how all runs are.
+Prepares a simulation step by step. Each step shows its effect on the map, and the card *What it takes* on the right says how long the run takes on the chosen graphics cards, how much disk it needs, and what is wrong or risky. While the engine counts, the card is pale and still shows the result of the last choice. The last step runs it. Below the card stands the list of all [runs](#runs).
 
 The page holds what shapes the paths. The panel, the bandwidth and the user's antenna do not. You choose them after the run, in *Explore* and *Export*.
 
@@ -138,7 +138,6 @@ The page holds what shapes the paths. The panel, the bandwidth and the user's an
 5. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. The page says on which computer and graphics card this runs, and what is being done at the moment. The first trial takes about a minute and the next ones a few seconds, until a mechanism is switched and has to be compiled. *Cancel* ends it, and so does leaving the page. This step needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
 6. **Accuracy and cost.** How often rays look for new paths, how many there are, and how far each goes. Rays also start at the users, because they find edges that rays from a station hardly ever meet. The green part of a scale is the recommended range. A value beyond it that is risky turns the scale red, and the page says why.
 7. **Save and run.** Says in words what will be simulated, saves the job file into the site folder and [runs it](#running-a-job).
-8. **Runs.** Lists the [runs](#runs) of every computer in use, with what can be done with each.
 
 **Setting back.** *Back to the recommended settings* above the steps sets everything back and asks before it does. A step in which something differs has a button of its own for that step alone. Name, note and server stay.
 
@@ -188,7 +187,7 @@ If a run is at work on the server with another version of the engine, copying st
 
 ![The list of runs, one of them opened](../screenshots/runs.png)
 
-Each run shows its state, how much is done, the time left, its cards and its size. A click on it opens the rest: which of the four parts it is in (run, check, pack, doctor), the last lines of its log, its warnings, and what the doctor says about it now. For a finished run this includes a table of its links.
+The card *Runs* on the right lists the runs of every computer in use, whichever step is open. Each run shows its state, how much is done, the time left, its cards and its size. A click on it opens the rest: which of the four parts it is in (run, check, pack, doctor), the last lines of its log, its warnings, and what the doctor says about it now. For a finished run this includes a table of its links.
 
 | Button | Does |
 |---|---|
@@ -200,7 +199,7 @@ Each run shows its state, how much is done, the time left, its cards and its siz
 
 No button deletes a project. *Hide* takes a server off the list, and its runs go on. *Another server* adds one whose runs were started in another way.
 
-The list asks every few seconds while it is open. A run itself writes down now and then how far it is, and *as of* tells when that was more than a minute ago. A server that does not answer is asked less and less often, and the page keeps showing what it said last.
+The list asks every few seconds while *Simulation* is open. A run itself writes down now and then how far it is, and *as of* tells when that was more than a minute ago. A server that does not answer is asked less and less often, and the page keeps showing what it said last.
 
 Starting and steering need the same right as saving: a viewer on this computer, or the access key. So does the doctor, who reads every file of a run. A read-only viewer lists the runs in the folders it was started with, without buttons and without the doctor.
 

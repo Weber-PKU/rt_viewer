@@ -1,8 +1,8 @@
-// Step "Runs": the runs on every computer in use, how each stands, and what can be done with it. The states and the words are the
+// The card "Runs" of Simulation: the runs on every computer in use, how each stands, and what can be done with it. The states and the words are the
 // engine's (`sim status`, `sim doctor`); the viewer asks for them in the background, and this page asks the viewer every few seconds
-// while the step is open. A run belongs to the computer it runs on: closing the page ends nothing.
-import { fmt, h, more } from './util.js';
-import { B, hours, size, whileOpen } from './bench.js';
+// while Simulation is open. A run belongs to the computer it runs on: closing the page ends nothing.
+import { fmt, h, more, showIn } from './util.js';
+import { B, hours, size } from './bench.js';
 import { place } from './placeview.js';
 import { stepsOf } from './taskview.js';
 import { S } from './state.js';
@@ -10,15 +10,15 @@ import { S } from './state.js';
 const EVERY_MS = 2500, SOON_MS = 500, RECENT_S = 48 * 3600, SAID_MS = 8000;
 const AT_WORK = new Set(['starting', 'running', 'pausing', 'retrying', 'checking', 'packing', 'judging']), PARTS = [['run', ['starting', 'running', 'pausing', 'retrying']], ['check', ['checking']], ['pack', ['packing']], ['doctor', ['judging']]];
 const TONE = { SOUND: 'good', done: 'done', ATTENTION: 'warn', FAILED: 'bad', paused: 'warn', stopped: 'warn', failed: 'bad', unreadable: 'bad' };
-let heard = null, box = null, adding = null;                                    // heard: the last answer of the viewer
+let heard = null, box = null, adding = null, sum = null, again = () => {}, stop = () => {};   // heard: the last answer of the viewer; sum: where the number of runs at work stands
 const open = new Set(), asking = new Set(), said = new Map(), doctors = new Map(), sure = new Set(), drawn = new Map();     // by run: open, the answer to a button, the doctor's report, whether Stop was pressed once, what is on the page
 
-export const runsSum = () => { const n = heard ? heard.computers.flatMap(c => c.projects || []).filter(p => AT_WORK.has(p.state)).length : 0; return n ? `${n} at work` : ''; };
 const keyOf = (c, p) => `${c.computer.alias}|${p.folder}`;
 
-export function runsBody() {
+// The list, which is kept up to date until stopRuns() or until it is asked for anew.
+export function runsBody(into = null) {
   let timer = null, over = false;
-  box = h('div', { class: 'fo-list' }); drawn.clear();
+  stopRuns(); sum = into; box = h('div', { class: 'fo-list' }); drawn.clear();
   if (heard) draw(); else box.append(h('div', { class: 'note' }, 'Looking for runs…'));
   const look = async () => {
     let wait = EVERY_MS;
@@ -28,10 +28,15 @@ export function runsBody() {
     timer = setTimeout(look, wait);
   };
   look(); again = () => { clearTimeout(timer); look(); };
-  whileOpen(() => { over = true; clearTimeout(timer); });
+  stop = () => { over = true; clearTimeout(timer); again = () => {}; };
   return [box, S.readOnly ? null : another()].filter(Boolean);
 }
-let again = () => {};
+export function stopRuns() { stop(); }
+export function lookAgain() { again(); }
+// Opens a run in the list and brings it into view.
+export function showRun(name, alias) {
+  for (const c of heard ? heard.computers : []) for (const p of c.projects || []) if (p.name === name && c.computer.alias === alias) { open.add(keyOf(c, p)); draw(); showIn(box.parentElement, drawn.get(keyOf(c, p)).el); }
+}
 
 // ------------------------------------------------------------------------------------------- the list
 // A part of the list is made anew only when it says something else, so that nothing moves under the pointer.
@@ -40,15 +45,19 @@ function kept(key, now, make) {
   if (had && had.text === text) return had.el;
   const el = make(); drawn.set(key, { text, el }); return el;
 }
+// Puts these parts there; what is there already is not touched, so that a log keeps its place and a field its cursor.
+function fill(el, parts) { if (parts.length !== el.childNodes.length || parts.some((p, i) => p !== el.childNodes[i])) el.replaceChildren(...parts); return el; }
 function draw() {
+  const n = heard.computers.flatMap(c => c.projects || []).filter(p => AT_WORK.has(p.state)).length; if (sum) sum.textContent = n ? `${n} at work` : '';
   const parts = heard.computers.map(c => {
     const key = `${c.computer.alias}|${c.computer.remote}|${c.computer.projects}`, runs = [...c.projects || []].sort((a, b) => time(b) - time(a)), recent = p => AT_WORK.has(p.state) || Date.now() / 1000 - time(p) < RECENT_S || p.state !== 'done';
     const tasks = heard.tasks.filter(t => t.kind !== 'fetch' && t.computer.alias === c.computer.alias && t.computer.projects === c.computer.projects), old = runs.filter(p => !recent(p));
     const head = kept(`head|${key}`, [c.name, c.engine, c.error, !!c.projects, runs.length], () => headOf(c, runs)), card = p => kept(keyOf(c, p), [p, p.progress && AT_WORK.has(p.state) ? Math.floor(ageOf(p.progress) / 60) : 0, taskOf(c, p), open.has(keyOf(c, p)), said.get(keyOf(c, p)), doctors.get(keyOf(c, p)), sure.has(keyOf(c, p))], () => cardOf(c, p));
-    return h('div', { class: 'fo-computer' }, head, ...tasks.map(t => h('div', { class: 'fo-run' }, h('div', { class: 'fo-head' }, h('b', { class: 'mono' }, t.name || 'engine and site')), h('div', { class: 'tk-list' }, ...stepsOf(t)))),
-      ...runs.filter(recent).map(card), old.length ? more(`old|${key}`, `Finished earlier (${old.length})`, h('div', { class: 'fo-list' }, ...old.map(card))) : null);
+    const doing = tasks.map(t => kept(`task|${t.id}`, t, () => h('div', { class: 'fo-run' }, h('div', { class: 'fo-head' }, h('b', { class: 'mono' }, t.name || 'engine and site')), h('div', { class: 'tk-list' }, ...stepsOf(t)))));
+    const earlier = old.length ? kept(`old|${key}`, old.length, () => more(`old|${key}`, `Finished earlier (${old.length})`, h('div', { class: 'fo-list' }))) : null; if (earlier) fill(earlier.lastChild, old.map(card));
+    return fill(kept(`computer|${key}`, '', () => h('div', { class: 'fo-computer' })), [head, ...doing, ...runs.filter(recent).map(card), earlier].filter(Boolean));
   });
-  box.replaceChildren(...(parts.length ? parts : [h('div', { class: 'note' }, 'This viewer opens single projects and no folder of them, so it has no list of runs.')]));
+  fill(box, parts.length ? parts : [kept('none', '', () => h('div', { class: 'note' }, 'This viewer opens single projects and no folder of them, so it has no list of runs.'))]);
   if (!S.readOnly) for (const c of heard.computers) for (const p of c.projects || []) if (open.has(keyOf(c, p))) askDoctor(c, p);
 }
 const way = q => q.work ?? q.share;                                              // how far it is: `work` also counts the launches ahead of what is solved

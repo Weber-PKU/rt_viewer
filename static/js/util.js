@@ -30,6 +30,11 @@ export function more(key, title, ...kids) {
   d.addEventListener('toggle', () => { if (d.open) OPEN.add(key); else OPEN.delete(key); });
   return d;
 }
+// Scrolls a panel by as little as shows a part of it, from its top if it is taller than the panel. scrollIntoView would move the page as well.
+export function showIn(panel, el) {
+  const p = panel.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (r.top < p.top || r.height > p.height) panel.scrollTop += r.top - p.top; else if (r.bottom > p.bottom) panel.scrollTop += r.bottom - p.bottom;
+}
 // Text for innerHTML: project data (names of stations, roads, materials) may hold markup characters.
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 

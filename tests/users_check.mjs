@@ -32,7 +32,7 @@ await judge('its card shows the floors', `const s = $('.us-house select'); retur
 await run(`pick($('.us-house select'), '3'); await W(150);`);
 await judge('the part that ends below a floor is no part of it', `return { ok: $$('.fp-floor').length === 1 && $$('.fp-lower').length > 0 && B.scene.view.house.at.floor === 3 };`);
 await click(await run(`const s = $('.fp'); s.scrollIntoView({ block: 'center' }); const r = s.getBoundingClientRect(); return [r.x + r.width * 0.3, r.y + r.height * 0.4];`));
-await judge('no old figure stands there while the engine counts', `const say = $('.bn-say').innerText, old = $('.bn-side .old'); return { ok: say.includes('Counting') && !!old && !B.current(), say };`);
+await judge('no old figure stands there while the engine counts', `const say = $('.bn-takes').innerText, old = $('.bn-side .old'); return { ok: say.includes('Counting') && !!old && !B.current(), say };`);
 await judge('a click on the plan puts a user there, and waves may enter', `const p = B.draft.points[0]; await until(() => B.current(), 30); const d = B.draft; return { ok: d.points.length === 1 && p.building === 'Hall / west' && p.floor === 3 && d.open && !$('.bn-side .old') && B.told.problems.length === 0 && B.told.indoors.length === 1 && $('.us-list').innerText.includes('3rd floor of Hall / west') && $('.us-list').innerText.includes('-loss walls'), p, text: $('.us-list').innerText, problems: B.told.problems };`);
 await click(await run(`B.scene.frame(); B.scene.lookAt(B.options.buildings[0]); await W(300); return onMap([330, 0, 6]);`));
 await judge('so does a click on the floor in the map', `await until(() => B.current(), 30); const p = B.draft.points[1]; return { ok: !!p && p.floor === 3 && Math.hypot(p.at[0] - 330, p.at[1]) < 1, p };`);

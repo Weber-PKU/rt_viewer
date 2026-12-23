@@ -12,13 +12,13 @@ const IN_PAGE = `
   const until = async (f, s = 60) => { for (let k = 0; k < s * 20; k++) { if (f()) return; await W(50); } throw new Error('waited in vain for ' + f); };
   const press = t => { const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.textContent.trim() === t); if (!b) throw new Error('no button ' + t); b.click(); };`;
 
-// gpu: draw on the graphics card, else in software. more: code put before every script. Returns {send(method, params), run(script): its value,
+// gpu: draw on the graphics card, else in software. bars: show scrollbars as a user on Windows has them. more: code put before every script. Returns {send(method, params), run(script): its value,
 // on(method, f): called with every such event, errors: Set, stop(code)}.
-export async function openChrome({ gpu = false, more = '' } = {}) {
+export async function openChrome({ gpu = false, bars = false, more = '' } = {}) {
   const chrome = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
   if (!chrome) { console.error('no Chrome: set CHROME to its path'); process.exit(2); }
   const dir = mkdtempSync(join(tmpdir(), 'rtv_chrome_')), draw = gpu ? (process.platform === 'win32' ? ['--use-angle=d3d11'] : []) : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-  const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', ...draw, '--ignore-gpu-blocklist', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', ...(bars ? [] : ['--hide-scrollbars']), ...draw, '--ignore-gpu-blocklist', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const stop = code => { browser.kill(); setTimeout(() => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* Windows may hold a file a little longer */ } process.exit(code); }, 500); };
   const port = await new Promise((yes, no) => { let said = ''; browser.stderr.on('data', d => { said += d; const m = said.match(/127\.0\.0\.1:(\d+)/); if (m) yes(m[1]); }); setTimeout(() => no(new Error('Chrome did not start: ' + said.slice(-300))), 20000); }).catch(e => { console.error(String(e)); stop(2); });
   if (!port) await new Promise(() => {});                          // stop() ends the process

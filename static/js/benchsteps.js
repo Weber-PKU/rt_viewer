@@ -11,7 +11,6 @@ import { users } from './benchusers.js';
 import { ways } from './waysview.js';
 import { tryBody, trySum } from './trialview.js';
 import { saveStep } from './runview.js';
-import { runsBody, runsSum } from './runsview.js';
 
 // ------------------------------------------------------------------------------------------- 1 scene
 const scene = {
@@ -46,7 +45,7 @@ function stationRow(d, s) {
     row('Direction', num(() => s.azimuth_deg, v => { s.azimuth_deg = v; }, { min: -180, max: 360 }), mini('° azimuth'), num(() => s.downtilt_deg, v => { s.downtilt_deg = v; }, { min: -90, max: 90 }), mini('° down')),
     h('div', { class: 'xp-tools' }, s.home ? h('button', { class: 'btn-text sm', disabled: !d.changed(s), onclick: () => { d.resetStation(s); changed(); redraw(); } }, 'Back to the layout') : h('button', { class: 'btn-text sm', onclick: () => { d.removeStation(s.name); B.picked = null; changed(); redraw(); } }, 'Remove'), mini('Azimuth 0° is east, 90° north.')));
 }
-// ------------------------------------------------------------------------------------------- 5, 6 and 8
+// ------------------------------------------------------------------------------------------- 5 and 6
 const trial = { id: 'try', title: '5  Try one instant', sum: trySum, body: tryBody };
 const cost = {
   id: 'cost', title: '6  Accuracy and cost',
@@ -58,6 +57,5 @@ const cost = {
       { discovery_ms: { stops: () => d.launchTimes(), fit: () => { d.window = d.window; } }, launch_max: { label: 'Repeat a launch', between: repeat, says: 'With other rays, where the last launch still found much that is new. Up to 3 times misses a quarter less power than never, for 1.4 times the launching time.' }, solve_ms: { stops: () => d.timeSteps() } }), ...advancedSettings('cost')];
   },
 };
-const follow = { id: 'follow', title: '8  Runs', sum: runsSum, body: runsBody };
 
-export const STEPS = [scene, stations, users, ways, trial, cost, saveStep, follow];
+export const STEPS = [scene, stations, users, ways, trial, cost, saveStep];

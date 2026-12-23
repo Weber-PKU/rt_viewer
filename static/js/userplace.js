@@ -1,6 +1,6 @@
 // Where the user of the present link is, for Explore and Export: on a floor of a building, behind which wall, or in which car. The run says it
 // (run.json, `modifiers`; links.json; world/agents.json). The building of such a user is opened in the scene (house.js) while the switch is on.
-import { $, fmt, h } from './util.js';
+import { $, fmt, h, more } from './util.js';
 import { carWords, depthOf, isInside, kindName, nth, placeWords, ROOMS, wingsOn } from './indoors.js';
 import { insideButton } from './inside.js';
 import { currentLink, S, scene } from './state.js';
@@ -23,17 +23,20 @@ export function whereWords(det, ue) { const p = placeOf(det, ue); return !p ? ''
 // ------------------------------------------------------------------------------------------- the card of Explore
 let button = null;
 export function initUserPlace() { button = insideButton(() => openHouse()); button.classList.add('on'); $('frameBtn').before(button); }
-// Called whenever another user is chosen, the time or the view of the page changes.
+// Called whenever another user is chosen, the time or the view of the page changes. The card says one line for every user, so that the cards below
+// it stay where they are.
 export function placeNow() {
-  const l = S.mode === 'explore' ? currentLink() : null, p = l && placeOf(S.det.A, l.ue), card = $('userCard');
-  card.hidden = !p; openHouse(); if (!p) return;
+  const l = S.mode === 'explore' ? currentLink() : null, p = l && placeOf(S.det.A, l.ue), upper = t => t[0].toUpperCase() + t.slice(1);
+  $('userCard').hidden = !l; openHouse(); if (!l) return;
+  const line = !p ? 'In the street' : p.car ? upper(carWords(p.car)) : `${upper(nth(p.house.floor))} of ${p.house.name}`;
   $('userHead').textContent = `UE ${l.ue}`;
+  $('userBody').replaceChildren(p && p.house ? more('walls', line, wallsOf(p, positionOf(S.det.A, l.ue)), h('div', { class: 'note' }, ROOMS)) : h('div', { class: 'us-place' }, line)); $('userBody').firstChild.title = p && p.house ? `${line}: its walls and how deep the user is behind them` : line;
+}
+function wallsOf({ house: b, wall: w }, at) {
   const kv = rows => h('div', { class: 'kv' }, ...rows.flatMap(([k, v, tip]) => [h('span', { class: 'k' }, k), h('span', { class: 'v', title: tip || null }, v)]));
-  if (p.car) return $('userBody').replaceChildren(h('div', { class: 'us-place' }, carWords(p.car)[0].toUpperCase() + carWords(p.car).slice(1)));
-  const { house: b, wall: w } = p, at = positionOf(S.det.A, l.ue), wings = wingsOn(b, b.floor), inside = at && isInside(wings, at[0], at[1]), spread = w.spread_db && w.spread_db[b.walls], depth = inside ? depthOf(b, b.floor, at[0], at[1]) : null;
-  $('userBody').replaceChildren(h('div', { class: 'us-place' }, `${nth(b.floor)[0].toUpperCase()}${nth(b.floor).slice(1)} of ${b.name}`),
-    kv([['Walls', `${kindName(b.walls)}, ${fmt(w.wall_db[b.walls], 1)} dB`, w.model], ['Depth', depth === null ? '—' : `${fmt(depth, 1)} m behind the wall, ${fmt(depth * w.inside_db_per_m, 1)} dB`, 'To the nearest outer wall of this floor. It counts for every path, also for one that comes through another wall'],
-      spread ? ['Room', `differs from place to place, spread ${spread} dB`] : null].filter(Boolean)), h('div', { class: 'note' }, ROOMS));
+  const wings = wingsOn(b, b.floor), inside = at && isInside(wings, at[0], at[1]), spread = w.spread_db && w.spread_db[b.walls], depth = inside ? depthOf(b, b.floor, at[0], at[1]) : null;
+  return kv([['Walls', `${kindName(b.walls)}, ${fmt(w.wall_db[b.walls], 1)} dB`, w.model], ['Depth', depth === null ? '—' : `${fmt(depth, 1)} m behind the wall, ${fmt(depth * w.inside_db_per_m, 1)} dB`, 'To the nearest outer wall of this floor. It counts for every path, also for one that comes through another wall'],
+    spread ? ['Room', `differs from place to place, spread ${spread} dB`] : null].filter(Boolean));
 }
 // The building of the user is opened where the scene shows it: of the present link, or in Export of the first chosen user who is inside.
 let chosen = [];

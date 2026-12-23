@@ -1,10 +1,10 @@
 // Simulation as a workbench: one step after another, each showing its effect in the scene, with what the simulation
 // takes always beside it. Nothing about a job is decided here: its fields, limits, risks, hours and disk come from the
-// engine (/api/new/*). The two last steps run it: here, with commands or by an agent (runview.js), and show all runs (runsview.js).
+// engine (/api/new/*). The last step runs it: here, with commands or by an agent (runview.js). All runs stand beside the steps (runsview.js).
 //
 // This file holds the frame: the steps, the scene, the time strip and the running estimate, and what sets a step or everything back.
 // What each step contains is in benchsteps.js, the draft and its job in draft.js, the scene in benchscene.js.
-import { debounce, fmt, h } from './util.js';
+import { debounce, fmt, h, showIn } from './util.js';
 import { Draft } from './draft.js';
 import { BY_HAND, fieldsOf, message, stepOf } from './jobfields.js';
 import { flyButton } from './fly.js';
@@ -17,7 +17,7 @@ import { cancelTrial } from './trialview.js';
 import { clickMap, opened as openHouse, pickUser, placeCar, streetClick } from './benchusers.js';
 import { insideButton } from './inside.js';
 import { place as chosenPlace } from './placeview.js';
-import { runsBody } from './runsview.js';
+import { runsBody, stopRuns } from './runsview.js';
 
 export const hours = s => s >= 5400 ? `${fmt(s / 3600, 1)} h` : s >= 90 ? `${Math.round(s / 60)} min` : `${Math.max(1, Math.round(s))} s`;
 export const size = b => b >= 2 ** 30 ? `${fmt(b / 2 ** 30, 1)} GB` : `${Math.max(1, Math.round(b / 2 ** 20))} MB`;
@@ -41,7 +41,7 @@ export async function showBench(page) {
   if (B.options.problem) return showRunsOnly(page);
   B.draft ??= Draft.restore(B.options) || newDraft('tracked');
   if (!ui) build(page);
-  ui.inside.classList.toggle('on', S.view.inside); openStep(B.step); loadWorld(); changed();
+  ui.inside.classList.toggle('on', S.view.inside); ui.runs.replaceChildren(...runsBody(ui.atWork)); openStep(B.step); loadWorld(); changed();
 }
 // Without a site there is no job to prepare, but runs on servers can still be followed, steered and fetched.
 function showRunsOnly(page) {
@@ -56,8 +56,8 @@ export function newDraft(kind, words = {}) {
 }
 // What the draft would be with nothing changed.
 export const fresh = () => newDraft(B.draft.kind);
-export function hideBench() { closeStep(); play(false); cancelTrial(); }
-// What the open step does again and again, such as asking for the state of runs, ends when it is closed or drawn anew.
+export function hideBench() { closeStep(); stopRuns(); play(false); cancelTrial(); }
+// What the open step does again and again, such as asking for the state of the graphics cards, ends when it is closed or drawn anew.
 const closers = [];
 export function whileOpen(stop) { closers.push(stop); }
 function closeStep() { while (closers.length) closers.pop()(); }
@@ -65,11 +65,12 @@ function closeStep() { while (closers.length) closers.pop()(); }
 // ------------------------------------------------------------------------------------------- the frame
 function build(page) {
   const el = h('div', { id: 'benchScene' });
-  ui = { top: h('div', { class: 'bn-top' }), steps: h('div', { class: 'bn-steps' }), cost: h('div', {}), say: h('div', { class: 'bn-say' }), strip: h('div', { class: 'bn-strip' }), hint: h('div', { class: 'bn-hint', hidden: true }), inside: insideButton(() => drawScene()), rows: new Map() };
+  ui = { top: h('div', { class: 'bn-top' }), steps: h('div', { class: 'bn-steps' }), cost: h('div', {}), say: h('div', { class: 'bn-say' }), counting: h('span', { class: 'head-val' }), runs: h('div', { class: 'card-body' }), atWork: h('span', { class: 'head-val' }), strip: h('div', { class: 'bn-strip' }), hint: h('div', { class: 'bn-hint', hidden: true }), inside: insideButton(() => drawScene()), rows: new Map() };
   const shape = pillsEl([['3d', '3D'], ['plan', 'Plan']], '3d', v => B.scene.view.setView(v), 'pills glass'), all = h('button', { class: 'btn-text glass', onclick: () => B.scene.frame() }, 'Show all');
   page.replaceChildren(ui.steps,
     h('div', { class: 'bn-mid' }, h('section', { class: 'card flush bn-scene' }, el, h('div', { class: 'ov ov-tr' }, shape, flyButton(), ui.inside, all), ui.hint), ui.strip),
-    h('aside', { class: 'bn-side' }, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'What it takes')), h('div', { class: 'card-body' }, ui.cost, ui.say))));
+    h('aside', { class: 'bn-side' }, h('section', { class: 'card bn-takes' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'What it takes'), ui.counting), h('div', { class: 'card-body' }, ui.cost, ui.say)),
+      h('section', { class: 'card bn-runs' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Runs'), ui.atWork), ui.runs)));
   B.scene = new BenchScene(el, {
     pickStation: name => { if (B.step !== 'stations') return openStep('stations', name); B.picked = B.picked === name ? null : name; redraw(); },
     moveStation: (name, [x, y]) => { const s = B.draft.station(name); s.position = [x, y, s.position[2]]; changed(); refreshNumbers(); B.scene.drawStations(); },
@@ -98,12 +99,15 @@ export function startAdding(what) { B.scene.setAdding(what); hint({ station: 'Cl
 export function hint(text) { ui.hint.hidden = !text; ui.hint.textContent = text; }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && B.scene && B.scene.adding) { B.scene.setAdding(null); hint(''); } });
 
+// The title that was clicked stays under the pointer, also when a step above it closes.
 export function openStep(id, picked = null) {
+  const last = B.step, row = (ui.rows.get(id || last) || {}).row, top = row && row.getBoundingClientRect().top;
   if (id !== B.step) { B.scene.setAdding(null); hint(''); }
   if (id !== 'try') B.scene.setRays(null);
   B.step = id; if (picked) B.picked = picked;
   redraw();
-  if (id) ui.rows.get(id).row.scrollIntoView({ block: 'nearest' });
+  if (row) ui.steps.scrollTop += row.getBoundingClientRect().top - top;
+  if (id && id !== last) showIn(ui.steps, row);
 }
 
 // ------------------------------------------------------------------------------------------- drawing
@@ -186,8 +190,8 @@ export async function loadWorld() {
 }
 
 // ------------------------------------------------------------------------------------------- what it takes
-// After every change the draft is kept, and the engine says what it means. Until it has answered, no figure of an earlier choice is shown as if
-// it were this one's. Name and note change no figure.
+// After every change the draft is kept, and the engine says what it means. Until it has answered, the figures of the earlier choice are pale, so
+// that nobody takes them for this one's and nothing below them moves. Name and note change no figure.
 const cards = () => chosenPlace().cards;
 const figures = () => JSON.stringify([{ ...B.draft.job(), name: '', note: '' }, cards().length]);
 export function changed() { B.draft.keep(); describe(); drawBack(); if (ui.stripPut) ui.stripPut(); if (B.told) tellFigures(); }
@@ -205,8 +209,9 @@ function tellFigures() {
 }
 
 function drawCost() {
-  if (!B.current()) { ui.cost.classList.add('old'); ui.say.replaceChildren(h('div', { class: 'note' }, 'Counting…')); return; }
-  const { estimate: e, problems, advice, links } = B.told, ok = e && !problems.length, n = cards().length; ui.cost.classList.remove('old');
+  const now = !!B.current(); for (const el of [ui.cost, ui.say]) el.classList.toggle('old', !now);
+  ui.counting.textContent = now ? '' : 'Counting…'; if (!now) return;
+  const { estimate: e, problems, advice, links } = B.told, ok = e && !problems.length, n = cards().length;
   ui.cost.replaceChildren(...(ok ? [h('div', { class: 'bn-big' }, h('div', {}, h('b', {}, hours(e.seconds)), h('span', {}, n > 1 ? `on ${n} GPUs` : 'on one GPU')), h('div', {}, h('b', {}, size(e.bytes)), h('span', {}, 'on disk'))),
     h('div', { class: 'bn-parts' }, ...Object.entries(e.parts).filter(([, s]) => s > 0).flatMap(([k, s]) => [h('span', {}, k), h('i', {}, h('u', { style: { width: `${s / e.seconds * 100}%` } })), h('span', { class: 'mono' }, hours(s))])),
     h('div', { class: 'note' }, `${links ? `${links.toLocaleString('en-US')} links. ` : ''}${e.times ? `Users in ${e.buildings} building${e.buildings > 1 ? 's' : ''} make it ${e.times} times as long, since each needs launches of its own. ` : ''}Estimated from speeds measured on ${e.on}, good to about a third.`)] : []));

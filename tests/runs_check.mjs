@@ -1,4 +1,4 @@
-// Checks the last two steps of Simulation in a browser, on what test_runs.py has prepared: a server "host" with a run at work, a paused
+// Checks the last step of Simulation and the list of runs beside the steps in a browser, on what test_runs.py has prepared: a server "host" with a run at work, a paused
 // one and a finished one, and a server "away".
 //
 //     node tests/runs_check.mjs <address of the page> [--read-only | --no-site]
@@ -15,7 +15,7 @@ const judge = async (what, script) => { let found; try { found = await run(scrip
 await send('Page.navigate', { url: url + '?view=simulation' }); await wait(1000);
 if (process.argv.includes('--read-only')) {
   await judge('who may only look sees the runs and asks no doctor', `await until(() => $('.bn-big'), 30); let asked = 0; const post = B.ctx.postJson; B.ctx.postJson = (u, ...a) => { if (u.includes('doctor')) asked++; return post(u, ...a); };
-    openStep('follow'); await until(() => card('halted'), 20); card('halted').querySelector('.fo-head').click(); await W(1500); const t = card('halted').innerText; return { ok: !asked && t.includes('two') && !/Doctor|is looking|read only/.test(t) && !names(card('halted')), asked, text: t };`);
+    await until(() => card('halted'), 20); card('halted').querySelector('.fo-head').click(); await W(1500); const t = card('halted').innerText; return { ok: !asked && t.includes('two') && !/Doctor|is looking|read only/.test(t) && !names(card('halted')), asked, text: t };`);
   if (errors.size) { console.error([...errors].join('\n')); bad++; }
   stop(bad ? 1 : 0); await wait(5000);
 }
@@ -25,7 +25,7 @@ if (process.argv.includes('--no-site')) {
   if (errors.size) { console.error([...errors].join('\n')); bad++; }
   stop(bad ? 1 : 0); await wait(5000);
 }
-await judge('every computer and run is there', `await until(() => $('.bn-big'), 30); openStep('follow'); await until(() => card('going') && card('rests') && document.body.innerText.includes('cannot be reached'), 20).catch(() => {}); const t = $('.fo-list').innerText; return { ok: ['going', 'rests', 'ready', 'host', 'away'].every(x => t.includes(x)) && !/is not|undefined|NaN/.test(t), text: t.slice(0, 900) };`);
+await judge('every computer and run is there', `await until(() => $('.bn-big'), 30); await until(() => card('going') && card('rests') && document.body.innerText.includes('cannot be reached'), 20).catch(() => {}); const t = $('.bn-runs').innerText; return { ok: $('.bn-runs .head-val').textContent === '1 at work' && ['going', 'rests', 'ready', 'host', 'away'].every(x => t.includes(x)) && !/is not|undefined|NaN/.test(t), text: t.slice(0, 900) };`);
 await judge('the buttons are those that make sense', `const all = { going: names(card('going')), rests: names(card('rests')), ready: names(card('ready')) }; return { ok: all.going === 'Pause, Stop' && all.rests === 'Resume' && all.ready === 'Fetch', ...all };`);
 await judge('how old the figure is', `const t = card('going').innerText; return { ok: /40 %/.test(t) && /as of 1[0-3] min ago/.test(t), text: t };`);
 await judge('the bar follows the work, where the engine tells it', `const get = B.ctx.getJson, w = () => card('going').querySelector('.xp-bar i').style.width, was = w(); B.ctx.getJson = async (...a) => { const r = await get(...a); for (const c of r.computers || []) for (const p of c.projects || []) if (p.progress) p.progress.work = 0.7; return r; }; await until(() => w() !== was, 15); const now = w(), t = card('going').innerText; B.ctx.getJson = get; return { ok: was === '40%' && now === '70%' && /70 %/.test(t), was, now };`);
@@ -40,6 +40,7 @@ await judge('copying engine and site is followed once, and only while the step i
   const per = async s => { asked = 0; await W(1000 * s); return asked; }, once = await per(3); for (let k = 0; k < 3; k++) { openStep('run'); await until(() => $('.pc-cards').innerText.includes('begun'), 30); } const again = await per(3);
   openStep('scene'); await W(700); const away = await per(3); openStep('run'); await until(() => $('.pc-cards').innerText.includes('begun'), 30); button($('.pc-cards'), 'Cancel').click(); await until(() => $('.pc-cards').innerText.includes('Cancelled'), 20);
   B.ctx.getJson = get; P.place().remote = 'below'; return { ok: once > 1 && again > 1 && again < 1.6 * once && away === 0 && !copy().disabled, once, again, away };`);
-await judge('nothing is asked once the step is closed', `openStep('scene'); await W(3000); const asked = () => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/sim/')).length, before = asked(); await W(5500); return { ok: asked() === before };`);
+await judge('the list stands beside every step, and what did not change is left alone', `const was = card('ready'), log = card('rests').querySelector('.rn-cmd'), seen = []; for (const s of ['scene', 'cost', null]) { openStep(s); await W(1000); seen.push(card('ready') === was && was.isConnected && card('rests').querySelector('.rn-cmd') === log); } await W(3000); seen.push(card('ready') === was); return { ok: seen.every(Boolean), seen };`);
+await judge('nothing is asked once another view is open', `const T = await M('tabs'); T.setMode('explore'); await W(3000); const asked = () => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/sim/')).length, before = asked(); await W(5500); return { ok: asked() === before };`);
 if (errors.size) { console.error([...errors].join('\n')); bad++; }
 stop(bad ? 1 : 0);

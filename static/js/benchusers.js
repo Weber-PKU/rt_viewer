@@ -1,10 +1,10 @@
 // Step "Users and movement": who takes part, where they are, and the buildings that hold some of them. In a still scene users come from
 // a file or are placed: in the street by a click on the map, inside a building on the plan of a floor. In a moving scene they belong to
 // a world; whoever is to be added, on a floor or in a car, is collected here and the engine makes a new world with them.
-import { fmt, fmtInt, h } from './util.js';
+import { fmt, fmtInt, h, showIn } from './util.js';
 import { numInput, pillsEl, selectEl, slider, toggle } from './controls.js';
 import { advancedSettings, fieldRows, mini, note, row } from './benchrows.js';
-import { B, changed, drawScene, hint, loadWorld, redraw, startAdding } from './bench.js';
+import { B, benchUi, changed, drawScene, hint, loadWorld, redraw, startAdding } from './bench.js';
 import { floorPlan } from './floorplan.js';
 import { baseOf, buildingAt, carLabel, carSays, carWords, floorsIn, isInside, kindName, nth, placeWords, ROOMS, wingsOn } from './indoors.js';
 import { setAt } from './jobfields.js';
@@ -56,7 +56,7 @@ export function openHouse(name, floor = null, look = false) {
   B.house = b ? { name, floor: Math.min(floor ?? (was && was.name === name ? was.floor : 1), floorsIn(b)) } : null;
   if (B.house && B.scene.adding) { B.scene.setAdding(null); hint(''); }
   redraw(); if (look && b) B.scene.lookAt(b);
-  const card = B.house && document.querySelector('.us-house'); if (card) card.scrollIntoView({ block: 'nearest' });
+  const card = B.house && document.querySelector('.us-house'); if (card) showIn(benchUi.steps, card);
 }
 // The opened building with its floor, for the scene, if one is open and the switch is on.
 export const opened = () => { const b = B.house && ['users', 'try'].includes(B.step) && named(B.house.name); return b && S.view.inside ? { ...b, floor: B.house.floor } : null; };

@@ -5,9 +5,10 @@ import { pillsEl } from './controls.js';
 import { note, row } from './benchrows.js';
 import { inCars } from './benchusers.js';
 import { inWords } from './draft.js';
-import { B, changed, hours, openStep, redraw, size, whileOpen } from './bench.js';
+import { B, changed, hours, redraw, size, whileOpen } from './bench.js';
 import { computer, named, place, placeWords, where } from './placeview.js';
 import { follow, stepsOf } from './taskview.js';
+import { lookAgain, showRun } from './runsview.js';
 import { S } from './state.js';
 
 let saved = null, way = 'page', asked = 0, starting = null;                     // saved: {name, path, job}; starting: {name, task} of the start that was asked for last
@@ -55,7 +56,7 @@ function fromPage(into) {
   const go = h('button', { class: 'xp-go' + (isSaved() ? '' : ' bn-save'), disabled: !isSaved() && !savable() || !!mine && mine.state !== 'failed' }, isSaved() ? 'Start' : 'Save and start');
   const start = async anyway => {
     go.disabled = true; steps.replaceChildren();
-    try { if (!isSaved()) await save(); starting = { name: saved.name, task: await B.ctx.postJson('/api/sim/start', { job: saved.job, computer: computer(), cards: place().cards, anyway }) }; redraw(); } catch (e) { steps.replaceChildren(h('div', { class: 'note warn' }, e.message)); go.disabled = false; }
+    try { if (!isSaved()) await save(); starting = { name: saved.name, task: await B.ctx.postJson('/api/sim/start', { job: saved.job, computer: computer(), cards: place().cards, anyway }) }; lookAgain(); redraw(); } catch (e) { steps.replaceChildren(h('div', { class: 'note warn' }, e.message)); go.disabled = false; }
   };
   go.onclick = () => start(false);
   if (mine) {
@@ -67,7 +68,7 @@ function fromPage(into) {
     : 'Engine, site and job are copied there, and the engine’s doctor looks at the job. The run then goes on by itself, also when this page and the viewer are closed.'), steps].filter(Boolean);
 }
 function after(t, anyway) {
-  if (t.state === 'done') return [h('div', { class: 'xp-tools' }, h('button', { class: 'btn-text', onclick: () => openStep('follow') }, 'See how it runs →'))];
+  if (t.state === 'done') return [h('div', { class: 'xp-tools' }, h('button', { class: 'btn-text', onclick: () => showRun(t.name, t.computer.alias) }, 'See how it runs →'))];
   const open = t.state === 'failed' && t.doctor ? t.doctor.points.filter(p => p.state !== 'ok').slice(1) : [];         // the first one is in the answer, with what to do
   return [...open.map(p => h('div', { class: 'fo-point' }, h('b', {}, `${p.what}: `), p.says, p.do ? h('div', {}, `→ ${p.do}`) : null)), t.anyway ? h('div', { class: 'xp-tools' }, h('button', { class: 'btn-text', onclick: anyway }, 'Start anyway')) : null].filter(Boolean);
 }

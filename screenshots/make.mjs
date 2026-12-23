@@ -23,7 +23,9 @@ const { send, run, errors, stop } = await openChrome({ gpu: true, more: `
   // From the side of the link, over its middle: out and up are shares of its length.
   const across = (out, up, along = 0) => { const u = user(), p = S.det.A.stations.find(x => x.name === S.resp.A.link.station).position, m = u.map((v, i) => (v + p[i]) / 2), d = [p[0] - u[0], p[1] - u[1]], l = Math.hypot(...d); scene.ctlP.target.set(m[0], m[1], m[2]); scene.persp.position.set(m[0] - out * d[1] + along * d[0], m[1] + out * d[0] + along * d[1], m[2] + up * l); scene.ctlP.update(); };
   const high = px => { $('#sceneWrap').style.height = px + 'px'; };
-  const start = async () => { await until(() => $('.bn-big'), 30); await until(() => B.motion && B.current && B.current(), 30); };` });
+  // The list of runs names the folder of the projects: in the pictures it is ~/rt_projects.
+  const start = async () => { const get = B.ctx.getJson; B.ctx.getJson = async (u, ...a) => { const r = await get(u, ...a); if (u === '/api/sim/runs') for (const c of r.computers) c.computer.projects = '~/rt_projects'; return r; };
+    await until(() => $('.bn-big'), 30); await until(() => B.motion && B.current && B.current(), 30); await until(() => $('.fo-where .mini') && $('.fo-where .mini').textContent === '~/rt_projects', 30); };` });
 await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
 
 const PICTURES = {
@@ -38,14 +40,14 @@ const PICTURES = {
   simulation: ['?view=simulation', `await start(); openStep('stations', 'J'); const s = B.draft.station('J'); s.position = [s.position[0] - 6, s.position[1] + 4, s.position[2]]; s.azimuth_deg = 35; changed(); redraw(); await until(() => B.current(), 30); await W(800);`],
   users: ['?view=simulation', `await start(); openStep('users'); const U = await M('benchusers'), [u] = B.options.worlds.find(w => w.id === B.draft.world.id).inside, a = B.motion.users.find(x => x.id === u); U.openHouse(B.told.indoors[0].building, B.told.indoors[0].floor, true); await until(() => B.current(), 30); await W(900); $('.us-house').scrollIntoView({ block: 'center' }); await W(300);`],
   runs: ['?view=simulation', `const told = ${JSON.stringify(home(told))}; await start(); const get = B.ctx.getJson, here = async u => { const c = (await get(u)).computers[0]; return { ...c, computer: { ...c.computer, projects: '~/rt_projects' }, error: null }; }; B.ctx.getJson = async (u, ...a) => u !== '/api/sim/runs' ? get(u, ...a) : { tasks: [], computers: [await here(u), { computer: { here: false, alias: 'my_server', projects: '~/rt_projects', remote: '' }, name: 'my_server', engine: 'x', projects: told.projects, age_s: 1, error: null, asking: false }] };
-    B.ctx.postJson = async (u, b) => u.includes('doctor') ? { verdict: told.projects[0].verdict, headline: told.projects[0].headline, points: told.projects[0].points, next: told.projects[0].next } : {}; openStep('follow'); const mine = () => [...document.querySelectorAll('.fo-head')].filter(x => x.textContent.includes(told.projects[0].name)).pop(); await until(() => document.body.innerText.includes('my_server') && mine(), 30); mine().click(); await W(2500);`],
+    B.ctx.postJson = async (u, b) => u.includes('doctor') ? { verdict: told.projects[0].verdict, headline: told.projects[0].headline, points: told.projects[0].points, next: told.projects[0].next } : {}; const mine = () => [...document.querySelectorAll('.fo-head')].filter(x => x.textContent.includes(told.projects[0].name)).pop(); await until(() => document.body.innerText.includes('my_server') && mine(), 30); mine().click(); await W(2500);`],
 };
 let bad = 0;
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.clear(); sessionStorage.clear();` });
 for (const [name, [query, script]] of Object.entries(PICTURES)) {
   if (only.length ? !only.includes(name) : name === 'runs' && !told) continue;
   try {
-    await send('Page.navigate', { url: url + query }); await wait(1200); await run(script);
+    await send('Page.navigate', { url: url + query }); await wait(1200); await run(`await until(() => S.det.A);`); await run(script);
     writeFileSync(join(HERE, `${name}.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64')); console.log(`${name}.png`);
   } catch (e) { bad++; console.error(`${name}: ${e.message}`); }
 }

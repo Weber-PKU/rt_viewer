@@ -141,4 +141,4 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/charts.js`, `static/js/util.js` | canvas charts, helpers |
 | `static/vendor/` | third-party files, see its README |
 | `tests/` | the checks above (`conftest.py` builds the synthetic runs) |
-| `screenshots/` | the running page |
+| `screenshots/` | pictures of the running page, which `make.mjs` there takes from the example of a release |

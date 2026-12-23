@@ -316,10 +316,11 @@ async function server() {
   try { el.cmd.value = (await C.postJson('/api/export/server', { spec: request() })).text; } catch (e) { el.cmd.value = e.message; }
   el.cmd.hidden = false; el.cmd.select();
 }
+let atHand = false;                                          // whether the page is on the computer of the viewer, so that a folder can be opened there
 async function poll() {
   clearTimeout(timer);
   const me = alive, run = det.summary.id;
-  let r; try { r = (await C.getJson(`/api/exports?run=${encodeURIComponent(run)}`)).exports; } catch { return; }
+  let r; try { ({ exports: r, at_hand: atHand } = await C.getJson(`/api/exports?run=${encodeURIComponent(run)}`)); } catch { return; }
   if (me !== alive) return;
   el.listHead.textContent = r.length || 'none yet';
   if (!el.list.querySelector('.asking')) el.list.replaceChildren(...r.map(item));     // a question being answered stays
@@ -340,7 +341,8 @@ function item(x) {
     x.error || x.warnings.length ? h('div', { class: 'xp-err' }, x.error || x.warnings.join('; ')) : '',
     run || x.resumable && x.total ? h('div', { class: 'xp-bar' }, h('i', { style: { width: part * 100 + '%' } })) : '',
     h('div', { class: 'xp-tools' }, run && may ? link('Stop', () => act('stop', x), 'Keeps what is written; it can be continued') : '', x.resumable && may ? link('Continue', () => act('resume', x), 'Goes on where it stopped') : '',
-      x.request ? link('Same settings', () => reuse(x), 'Fill the form with the settings of this export') : '', link('Copy path', e => copyText(x.path).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = x.path; })), may && ['stopped', 'interrupted', 'error'].includes(x.status) ? drop : ''));
+      x.request ? link('Same settings', () => reuse(x), 'Fill the form with the settings of this export') : '', x.status !== 'done' ? '' : atHand ? link('Open folder', () => act('show', x), 'Shows its files on this computer') : h('a', { class: 'btn-text sm', href: `/api/export/download?run=${encodeURIComponent(det.summary.id)}&id=${encodeURIComponent(x.id)}`, download: '', title: 'Brings its files to the computer you sit at, as one zip' }, 'Download'),
+      link('Copy path', e => copyText(x.path).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = x.path; })), may && ['stopped', 'interrupted', 'error'].includes(x.status) ? drop : ''));
 }
 function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};

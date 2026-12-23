@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import shutil
 import socket
 import sys
 import threading
 import time
+import zipfile
 
 import pytest
 
@@ -273,6 +275,24 @@ def test_a_static_export_is_the_channel_the_page_shows(srv, monkeypatch):
         page = page[..., 0] + 1j * page[..., 1]
         H = np.load(out / f"H_link{lid}.npy")[0].reshape(page.shape)
         assert np.linalg.norm(H - page) < 3e-5 * np.linalg.norm(page)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    c.request("GET", f"/api/export/download?run={rid}&id={x['id']}")
+    r = c.getresponse()
+    data = r.read()
+    assert r.status == 200 and len(data) == int(r.headers["Content-Length"]) and x["id"] in r.headers["Content-Disposition"]
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        top, = {n.split("/")[0] for n in z.namelist()}
+        assert z.testzip() is None and len(z.namelist()) > 2 and {n.removeprefix(top + "/"): z.read(n) for n in z.namelist()} == {f.relative_to(out).as_posix(): f.read_bytes() for f in out.rglob("*") if f.is_file()}
+    opened = []
+    monkeypatch.setattr(export, "show", lambda store, run, id: opened.append(id) or {"ok": True})
+    for screen, code in ((True, 200), (False, 403)):         # a page on this computer opens the folder; through a tunnel to a server it cannot
+        monkeypatch.setattr(export, "has_screen", lambda: screen)
+        assert req(port, "GET", f"/api/exports?run={rid}")[1]["at_hand"] is screen
+        assert req(port, "POST", "/api/export/show", {"run": rid, "id": x["id"]})[0] == code
+    assert opened == [x["id"]]
+    (out / "export.json").write_text(json.dumps({**record, "status": "stopped"}), encoding="utf-8")
+    for wrong, code in ((x["id"], 400), ("..", 404), ("../runs", 404), ("", 400)):
+        assert req(port, "GET", f"/api/export/download?run={rid}&id={wrong}")[0] == code, wrong
     shutil.rmtree(out)
 
 

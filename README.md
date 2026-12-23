@@ -64,6 +64,6 @@ A user may be inside a building or in a car. The building is then opened down to
 
 ## Versions
 
-This is v2.0.1. The number is shown next to the name in the page. The viewer checks that the engine it finds fits it, and says what to update when it does not. What changed in each version is in the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
+This is v2.1.0. The number is shown next to the name in the page. The viewer checks that the engine it finds fits it, and says what to update when it does not. What changed in each version is in the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
 
 License: Apache-2.0. The building outlines in the pictures are © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Bundled third-party files are listed in [static/vendor/README.md](static/vendor/README.md).

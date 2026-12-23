@@ -24,12 +24,14 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -280,6 +282,31 @@ def _folder(store, run_id: str, jid: str) -> tuple:
     if out.parent != root or out.name.startswith(".") or not (out / "request.json").exists() and not (out / "export.json").exists():
         raise engine.NotFound(f"no export {jid}")
     return run, out
+
+
+def files(store, run_id: str, jid: str) -> tuple[str, list]:
+    """What a finished export brings, for a download: a name, and [(file, its place below that name)]."""
+    run, out = _folder(store, run_id, jid)
+    if (state := _state(out)) != "done":
+        raise engine.BadRequest(f"the export is {state}; only a finished one can be downloaded")
+    found = sorted(f for f in out.rglob("*") if f.is_file() and not f.is_symlink() and out in f.resolve().parents)
+    name = re.sub(r"[^\w.-]+", "_", f"{run.project.name}_{out.name}", flags=re.ASCII)
+    return name, [(f, f"{name}/{f.relative_to(out).as_posix()}") for f in found]
+
+
+def has_screen() -> bool:
+    """Whether this computer shows windows to somebody: a server that is reached over ssh does not."""
+    return sys.platform in ("win32", "darwin") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and "SSH_CONNECTION" not in os.environ
+
+
+def show(store, run_id: str, jid: str) -> dict:
+    """Opens the folder of an export in the file manager of this computer."""
+    _, out = _folder(store, run_id, jid)
+    if sys.platform == "win32":
+        os.startfile(out)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(out)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True}
 
 
 def _state(out: Path) -> str:

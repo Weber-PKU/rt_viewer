@@ -89,4 +89,6 @@ The body of the first four is `{spec}`: the run id (`run`), a `name` for the fol
 | `POST /api/export/start` | starts the export and returns its state |
 | `POST /api/export/server` | `text`: the same export as commands for the server that made the run |
 | `POST /api/export/stop`, `/resume`, `/discard` | stop an export, go on from its last checkpoint, or delete an unfinished one. The files in its folder say what an export has come to, also when another viewer or a command has gone on with it |
-| `GET /api/exports?run=<run>` | the exports of the run's project, newest first, with state and progress. `elsewhere` marks one that another process writes |
+| `GET /api/export/download?run=<run>&id=<id>` | a finished export as one zip, not compressed |
+| `POST /api/export/show` | opens the folder of an export on the screen of the viewer's computer, for a page on that computer only |
+| `GET /api/exports?run=<run>` | the exports of the run's project, newest first, with state and progress. `at_hand` says whether `show` is possible. `elsewhere` marks one that another process writes |

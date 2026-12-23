@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import traceback
+import zipfile
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,7 +58,7 @@ COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/exp
           "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/more", "/api/new/drop", "/api/new/save", "/api/new/brief", "/api/sim/doctor"}
 # What changes files, takes a GPU for work of its own, runs code or reaches another computer: only for someone at this computer, or with the
 # access key.
-WRITES = {"/api/new/save", "/api/new/more", "/api/new/drop", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume",
+WRITES = {"/api/new/save", "/api/new/more", "/api/new/drop", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume", "/api/export/show",
           "/api/export/discard", "/api/projects/open", "/api/projects/close", "/api/sim/cards", "/api/sim/start", "/api/sim/prepare", "/api/sim/task", "/api/sim/cancel",
           "/api/sim/pause", "/api/sim/resume", "/api/sim/stop", "/api/sim/fetch", "/api/sim/keep", "/api/sim/doctor"}      # the doctor reads every file of a project
 READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
@@ -160,6 +161,22 @@ class _Timed(io.RawIOBase):
             return self.connection.recv_into(buffer)
         finally:
             self.connection.settimeout(WRITE_S)
+
+
+class _Counted:
+    """Where a zip is written to: a connection, or nothing, to learn its length. It cannot go back, so zipfile writes in one go."""
+
+    def __init__(self, to=None):
+        self.to, self.n = to, 0
+
+    def write(self, data) -> int:
+        if self.to is not None:
+            self.to.write(data)
+        self.n += len(data)
+        return len(data)
+
+    def flush(self):
+        pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -395,7 +412,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(run.path / "scene" / name, root=run.path / "scene", cache=True)
         if u.path == "/api/exports":                         # the exports of a run's project, running ones included
             import export
-            return self._json({"exports": export.listing(self.store, self._need(q, "run"))})
+            return self._json({"exports": export.listing(self.store, self._need(q, "run")), "at_hand": self._at_hand()})
+        if u.path == "/api/export/download":                  # a finished export, as one zip
+            import export
+            return self._zip(*export.files(self.store, self._need(q, "run"), self._need(q, "id")))
         if u.path.startswith("/api/new/"):
             return self._new_get(u.path.removeprefix("/api/new/"), q)
         if u.path == "/api/sim/runs":                        # the runs of every computer in use, as they were heard of last
@@ -506,6 +526,11 @@ class Handler(BaseHTTPRequestHandler):
         """Whether whoever asks may write jobs and use the GPU: someone at this computer, or with the access key."""
         return is_loopback(self.bind_host) or self.key is not None
 
+    def _at_hand(self) -> bool:
+        """Whether whoever asks sits at this computer, so that a folder can be opened on their screen."""
+        import export
+        return self._trusted() and is_loopback(self.client_address[0]) and export.has_screen()
+
     def _trial_problem(self) -> str | None:
         import trial
         return trial.problem() if self._trusted() else READ_ONLY
@@ -552,6 +577,11 @@ class Handler(BaseHTTPRequestHandler):
             pr = self.store.close_project(self._need(b, "key"))
             projects.forget(pr.path)
             return self._json({"ok": True})
+        if u.path == "/api/export/show":                     # body {run, id}: its folder, on the screen of this computer
+            import export
+            if not self._at_hand():
+                raise HttpError(403, "a folder is opened only for somebody at the computer of the viewer; download the export instead")
+            return self._json(export.show(self.store, self._need(b, "run"), self._need(b, "id")))
         if u.path in ("/api/export/stop", "/api/export/resume", "/api/export/discard"):
             import export
             fn = {"stop": export.stop, "resume": export.resume, "discard": export.discard}[u.path.rsplit("/", 1)[1]]
@@ -582,6 +612,31 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(404, "no such file")
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         self._send(200, path.read_bytes(), ctype, cache=cache)
+
+    def _zip(self, name: str, files: list):
+        """Files as one zip, written while it is sent: nothing is stored on the way, however large it is. Channels hardly get smaller,
+        so they are not compressed, and the size is known before: the browser shows how far it is, and that a broken one is incomplete."""
+        sizes = [f.stat().st_size for f, _ in files]
+        frame = _Counted()
+        with zipfile.ZipFile(frame, "w") as z:                # the same names, with nothing in them
+            for _, inside in files:
+                z.open(zipfile.ZipInfo(inside), "w", force_zip64=True).close()
+        length = frame.n + sum(sizes)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}.zip"')
+        if length < zipfile.ZIP64_LIMIT and len(files) < zipfile.ZIP_FILECOUNT_LIMIT:      # beyond that, the list at the end is longer
+            self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        with zipfile.ZipFile(_Counted(self.wfile), "w") as z:
+            for (f, inside), size in zip(files, sizes):
+                info = zipfile.ZipInfo(inside, time.localtime(f.stat().st_mtime)[:6])
+                with f.open("rb") as src, z.open(info, "w", force_zip64=True) as to:
+                    while block := src.read(min(size, 1 << 20)):
+                        to.write(block)
+                        size -= len(block)
 
 
 def visual_folder(run) -> Path | None:

@@ -219,6 +219,8 @@ The page runs a small piece first and shows the time and size of the whole. For 
 
 **A long export** can be stopped, continued and discarded in the list at the left. It goes on when the page is closed or the viewer is restarted, and it is never started twice. *Same settings* fills the form from an earlier export.
 
+**A finished export.** When the viewer runs on the computer you sit at, *Open folder* shows its files. When it runs on a server, *Download* brings them to you as one zip. If the connection breaks, start it again. For very large exports, *Copy path* gives the folder for `rsync` or `scp`, which can go on where they stopped.
+
 **For the server** gives the same export as commands for the machine that made the run.
 
 ## Opening projects

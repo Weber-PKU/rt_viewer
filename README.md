@@ -2,9 +2,9 @@
 
 See what a ray-tracing simulation computed: which paths reach a user, what channel they make, and how both change while people and cars move. The viewer is a local web page. It reads runs made with [sionna-rt-weber](https://github.com/Weber-PKU/sionna-rt-weber), our build of Sionna RT, prepares and runs new ones and exports their channels.
 
-[![The film: a street turns into its paths, 100 seconds with sound](screenshots/film.jpg)](https://github.com/Weber-PKU/rt_viewer/releases/download/v2.1.1/rt_viewer_film.mp4)
+https://github.com/user-attachments/assets/06b0ad4c-65eb-434c-8db0-804e51b207b6
 
-**[The film](https://github.com/Weber-PKU/rt_viewer/releases/download/v2.1.1/rt_viewer_film.mp4)** shows in 100 seconds what the engine and this viewer do (46 MB, with sound; the link downloads it). [`video/`](video/README.md) makes it anew from the running viewer.
+*What the engine and this viewer do, in 100 seconds with sound. In full quality: [1080p, 46 MB](https://github.com/Weber-PKU/rt_viewer/releases/download/v2.1.1/rt_viewer_film.mp4). [`video/`](video/README.md) makes it anew from the running viewer.*
 
 ![Explore: one link at one millisecond, with its paths, channel and metrics](screenshots/explore.png)
 

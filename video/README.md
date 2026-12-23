@@ -63,6 +63,7 @@ To change the order, move a scene in the list. To add one, copy one that is simi
 1. Set `viewer` at the top of the storyboard to the new version, and `project` if there is a better run.
 2. Look at `--stills`. If a card or a button is no longer found, the message names it.
 3. Render, then look at the results of `check.mjs`.
+4. Publish: the film goes to the release. The front pages play the one of 1280 x 720 (`--also=small`), since GitHub plays in a README only what was attached to an issue: `gh issue comment 1 --attach <file>` prints it there, and its address stands alone on a line of both READMEs.
 
 Two processes are told again from records, at the pace of the film, and nothing is started. The run at work is an answer of `sim status --json` with the whole log of the run, kept in `run_at_work.json` without the folders of the server: its bar and the time in the strip are the simulated time that the log gives. The export at work is what the viewer told while it wrote a real export, in `export_at_work.json`.
 

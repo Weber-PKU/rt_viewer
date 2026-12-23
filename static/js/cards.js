@@ -249,5 +249,6 @@ export function buildLayers() {
       if (S.resp.B) scene.setStations('B', S.det.B.stations, S.resp.B.link.station, S.resp.B.resolved);
     }
   }));
-  box.append(h('div', { class: 'label', style: { marginBottom: '4px' } }, 'Layers'), opt('All users', 'showUsers', true), opt('3 dB beam (element)', 'showBeam', true), opt('Other stations', 'showOther', true));
+  const crowns = opt('Tree crowns', 'showCrowns', true); crowns.id = 'crownsRow'; crowns.hidden = true;          // for a run that counted them (run.js)
+  box.append(h('div', { class: 'label', style: { marginBottom: '4px' } }, 'Layers'), opt('All users', 'showUsers', true), opt('3 dB beam (element)', 'showBeam', true), opt('Other stations', 'showOther', true), crowns);
 }

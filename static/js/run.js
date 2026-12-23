@@ -44,6 +44,7 @@ export async function loadRun(id, keepLink, tick = null) {
   renderRunCard(d);
   buildLinkFilters(d);
   scene.loadScene(d.scene_files.map(f => ({ url: `/api/scene?run=${encodeURIComponent(id)}&file=${encodeURIComponent(f)}`, key: materialOfFile(d, f) })));
+  scene.setCrowns(d.crowns ? d.crowns.crowns : [], !!d.crowns && d.crowns.season === 'bare'); $('crownsRow').hidden = !d.crowns;
   if (d.track) { buildTracks(d); buildAgents(d); scene.setUsers([]); } else { clearWorld(); scene.setUsers(d.links); }
   const ids = d.links.map(l => l.id);
   S.linkId = ids.includes(keepLink) ? keepLink : (S.linkId !== null && ids.includes(S.linkId) ? S.linkId : ids[0]);

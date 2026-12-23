@@ -119,3 +119,11 @@ def test_smaller_versions_of_the_leaves_keep_their_area():
         if l["w"] >= 128:                                                       # stripes 3 px wide are still told apart
             assert over[:, :half].mean() == pytest.approx(0.375, abs=0.13)
         assert abs(d[..., 0][over].astype(int) - 60).max() <= 3 and d[..., 1].max() <= 124        # no white bleeds in
+
+
+def test_the_crowns_that_a_run_counted_are_told(tmp_path):
+    from types import SimpleNamespace as Run
+    assert server.crowns_of(Run(path=tmp_path)) is None
+    (tmp_path / "propagation").mkdir()
+    (tmp_path / "propagation/foliage.json").write_text(json.dumps({"season": "bare", "center": [[1, 2, 9], [4, 5, 8]], "radii": [[3, 3, 4], [2, 2, 2]], "db_per_m": 1.1}))
+    assert server.crowns_of(Run(path=tmp_path)) == {"season": "bare", "crowns": [[1, 2, 9, 3, 3, 4], [4, 5, 8, 2, 2, 2]]}

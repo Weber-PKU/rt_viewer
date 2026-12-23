@@ -386,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             run = self.store.run(rid)
             if not run.moving:
                 self.store.preload(run, q.get("station"))
-            return self._json({**(run.details() if run.moving else run_details(self.store, rid)), "visual": visual_of(run)})
+            return self._json({**(run.details() if run.moving else run_details(self.store, rid)), "visual": visual_of(run), "crowns": crowns_of(run)})
         if u.path == "/api/scene":
             run = self.store.run(self._need(q, "run"))
             name = Path(self._need(q, "file")).name
@@ -594,6 +594,15 @@ def visual_of(run) -> dict | None:
     """What the page needs to know about the realistic view before opening it: whose work it shows. None without the view."""
     d = visual_folder(run)
     return d and {"attribution": json.loads((d / "scene.json").read_text(encoding="utf-8")).get("attribution") or ""}
+
+
+def crowns_of(run) -> dict | None:
+    """The tree crowns that weakened the paths of this run: {season, crowns: [[x, y, z, rx, ry, rz], ...]}. None if it did not count any."""
+    f = Path(run.path) / "propagation" / "foliage.json"
+    if not f.is_file():
+        return None
+    kept = json.loads(f.read_text(encoding="utf-8"))
+    return {"season": kept.get("season"), "crowns": [[*c, *r] for c, r in zip(kept["center"], kept["radii"])]}
 
 
 def run_health(run) -> dict:

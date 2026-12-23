@@ -74,7 +74,7 @@ export class SceneView {
     this.house = new House(); this.house.clip = this.clip = 14; this.scene.add(this.house.group);
     this.opacity = 0.85;
     this.groups = {};
-    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse', 'kinds']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
+    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse', 'kinds', 'crowns']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
     this.compare = 'off'; this.split = 0.5;
     this.raycaster = new THREE.Raycaster(); this.raycaster.params.Line2 = { threshold: 6 };
     this.raycaster.params.Points = { threshold: 1 };
@@ -82,7 +82,7 @@ export class SceneView {
     this.pathData = { A: null, B: null };
     this.side = { A: {}, B: {} };            // per side: link, station, resolved, ue object
     this.sceneToken = 0;
-    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, link: true, rayOpacity: [0.55, 0.95], thickness: 1, pick: 'link' };
+    this.opts = { colorBy: 'class', widthByPower: true, showUsers: true, showBeam: true, showOther: true, showCrowns: true, link: true, rayOpacity: [0.55, 0.95], thickness: 1, pick: 'link' };
     new ResizeObserver(() => this.resize()).observe(el);
     this._pointer();
     this.resize();
@@ -158,6 +158,17 @@ export class SceneView {
     this.scene.remove(this.groups.buildings); clearGroup(this.groups.buildings);
     this.groups.buildings = g; this.scene.add(g); this.meshes = meshes;
     this.bounds = box;
+    this.render();
+  }
+
+  // The crowns of the trees, [x, y, z, rx, ry, rz] each, thin enough to see the rays in them. bare: branches without leaves.
+  setCrowns(list, bare = false) {
+    const g = this.groups.crowns; clearGroup(g); g.visible = this.opts.showCrowns;
+    if (list.length) {
+      const m = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshLambertMaterial({ color: bare ? 0x9a8b76 : 0x6f9b57, transparent: true, opacity: bare ? 0.18 : 0.32, depthWrite: false }), list.length), q = new THREE.Quaternion();
+      list.forEach(([x, y, z, a, b, c], i) => m.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(a, b, c))));
+      m.renderOrder = 2; g.add(m);
+    }
     this.render();
   }
 
@@ -372,6 +383,7 @@ export class SceneView {
   setOpts(o) {
     Object.assign(this.opts, o);
     if (this.userMesh) this.userMesh.visible = this.opts.showUsers;
+    this.groups.crowns.visible = this.opts.showCrowns;
     this._buildPaths('A'); this._buildPaths('B'); this.render();
   }
 

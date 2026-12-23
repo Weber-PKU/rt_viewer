@@ -33,6 +33,8 @@ Drag with the left mouse button to turn the scene and with the right one to shif
 
 The button with the four arrows in the corner of the scene sets the speed, which the browser remembers. The keys rest while you type into a field.
 
+If a run counted tree crowns, *Rays* and *Plan* draw them as pale green balls, brown for bare branches: each path that crosses one is weakened. *Layers* takes them away.
+
 *Rays*, *Plan* and *Realistic* show the same place when you switch between them. *Plan* keeps what is in the middle and how much of it you see. When you go back from it, the camera has its earlier angle, over the place that the plan shows now.
 
 ### Changing the antennas and the channel

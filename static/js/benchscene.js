@@ -21,7 +21,7 @@ export class BenchScene {
     this.view = new SceneView(el, { onRender: () => this._follow() });
     this.view.setOpts({ link: false, showBeam: true });
     this.layer = h('div', { class: 'bh-layer' }); el.append(this.layer);
-    this.extra = new THREE.Group(); this.view.scene.add(this.extra);         // tracks and crowns
+    this.extra = new THREE.Group(); this.view.scene.add(this.extra);                         // tracks
     this.motion = null; this.bodies = null; this.time = 0; this.state = null; this.framed = false;
     el.addEventListener('click', e => { if (e.target.tagName !== 'CANVAS' || this._moved(e)) return; if (this.adding) on.pickGround(this.view.surfaceAt(e.clientX, e.clientY)); else if (this.state && this.state.step === 'users') on.clickMap(e.clientX, e.clientY); });
     el.addEventListener('pointerdown', e => { this.down = [e.clientX, e.clientY]; }, true);
@@ -42,13 +42,13 @@ export class BenchScene {
   // Click on the ground to place something ('station', 'user' or 'car'), or null.
   setAdding(what) { this.adding = what; this.el.classList.toggle('adding', !!what); }
 
-  // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns, house: the building that is
+  // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns, bare: without leaves, house: the building that is
   // looked into with its floor, kinds: buildings to be shown in the colour of their walls, more: [{at, text}] of whoever is still to be added}
   show(s) {
     this.state = s;
     this.drawStations(); this.view.setHouse(s.house || null); this.view.setKinds(s.kinds && s.kinds.length ? s.kinds : null);
     this.view.setUsers((s.dots || []).map((p, i) => ({ id: i, position: p, los: true, color: color.accent })));
-    this._lines(s); this._handles(s);
+    this.view.setCrowns(s.crowns || [], s.bare); this._lines(s); this._handles(s);
     if (this.bodies) this.bodies.paint(new Set(this.motion.users.filter(u => s.users.has(u.id)).map(u => u.row)));
     this.setTime(this.time);
     if (!this.framed && s.stations.length) { this.framed = true; this.frame(); }
@@ -94,11 +94,6 @@ export class BenchScene {
     if (this.motion) for (const u of this.motion.users) {
       const all = this.motion.track(u), on = s.users.has(u.id), i = t => Math.round((t - this.motion.start) / this.motion.step), part = on ? all.slice(i(s.window[0]), i(s.window[1]) + 1) : [];
       for (const [pts, c, o] of [[all, color['ink-3'], 0.3], [part, color.accent, 0.95]]) if (pts.length > 1) this.extra.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], p[2] + 0.15))), new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: o })));
-    }
-    if (s.crowns && s.crowns.length) {
-      const m = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshLambertMaterial({ color: 0x6f9b57, transparent: true, opacity: 0.45, depthWrite: false }), s.crowns.length), q = new THREE.Quaternion();
-      s.crowns.forEach(([x, y, z, a, b, c], i) => m.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(a, b, c))));
-      this.extra.add(m);
     }
   }
 

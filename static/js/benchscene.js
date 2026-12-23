@@ -98,7 +98,9 @@ export class BenchScene {
   }
 
   // ------------------------------------------------------------------------------------------- handles
+  // While one is held they stay, or it would slip out of the hand when the engine's answer comes; they are made anew once it is let go.
   _handles(s) {
+    if (this.held) { this.late = true; return; }
     this.layer.replaceChildren(); this.handles = [];
     const add = (at, attrs, text, o = {}) => { const el = h('button', attrs, text), g = { el, at, ...o }; this.handles.push(g); this.layer.append(el); return g; };
     for (const x of s.stations) {
@@ -119,14 +121,18 @@ export class BenchScene {
   _drag(g, z, move) {
     g.el.onpointerdown = e => {
       if (e.button) return;
-      g.el.setPointerCapture(e.pointerId); g.dragged = false; const from = [e.clientX, e.clientY];
+      g.el.setPointerCapture(e.pointerId); g.dragged = false; this.held = g; const from = [e.clientX, e.clientY];
       g.el.onpointermove = ev => {
         if (!g.dragged && Math.hypot(ev.clientX - from[0], ev.clientY - from[1]) < 4) return;
         const p = this.view.toPlane(ev.clientX, ev.clientY, z); if (!p) return;
         g.dragged = true; move([+p[0].toFixed(2), +p[1].toFixed(2)]); this.view.render();
       };
     };
-    g.el.onpointerup = g.el.onpointercancel = () => { g.el.onpointermove = null; if (g.dragged) this.on.changed(); };
+    g.el.onpointerup = g.el.onpointercancel = g.el.onlostpointercapture = () => {
+      if (this.held !== g) return;
+      g.el.onpointermove = null; this.held = null; const late = this.late; this.late = false;
+      if (g.dragged) this.on.changed(); else if (late) setTimeout(() => this._handles(this.state));         // after the click that follows
+    };
   }
   _follow() {
     const w = this.el.clientWidth, hh = this.el.clientHeight;

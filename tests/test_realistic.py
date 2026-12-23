@@ -174,4 +174,4 @@ def test_nothing_jumps(address, site):
     if r.returncode == 2:
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
-    assert r.returncode == 0 and len(found) == 6, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])
+    assert r.returncode == 0 and len(found) == 7, "\n".join([*(json.dumps(x) for x in found if not x["ok"]), r.stderr])

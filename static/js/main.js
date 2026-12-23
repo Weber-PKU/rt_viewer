@@ -47,7 +47,8 @@ async function init() {
   buildDrawControls();
   $('frameBtn').onclick = () => S.mode === 'export' ? frameRun() : realOn() ? locateInReal() : scene.frameLink();
   $('frameBtn').before(flyButton()); initUserPlace();
-  initFly(() => overviewOpen() || !$('modal').hidden ? null : S.mode === 'simulation' ? B.scene && B.scene.view : !S.det.A ? null : realOn() ? realView() : scene);
+  initFly(() => overviewOpen() || !$('modal').hidden ? null : S.mode === 'simulation' ? B.scene && B.scene.view : !S.det.A ? null : realOn() ? realView() : scene,
+    () => { if (S.mode !== 'simulation' && !overviewOpen() && S.det.A && (S.mode === 'explore' || isTrack())) togglePlay(); });
   $('layersBtn').onclick = () => { $('layers').hidden = !$('layers').hidden; $('layersBtn').classList.toggle('on', !$('layers').hidden); };
   buildLayers();
   const clip = $('clipZ'), op = $('opac');
@@ -105,7 +106,6 @@ async function init() {
       if (e.key === 'ArrowRight') { stepLink(1); e.preventDefault(); }
       if (e.key === 'ArrowLeft') { stepLink(-1); e.preventDefault(); }
     }
-    if (e.key === ' ' && !['BUTTON', 'SUMMARY'].includes(e.target.tagName) && (links || isTrack())) { togglePlay(); e.preventDefault(); }
   });
   setupScrub(); setupSplit(); setupSceneResize(); buildCharts(); setRatePills();
   $('tickIn').onchange = () => setTick(+$('tickIn').value);

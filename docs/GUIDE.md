@@ -18,7 +18,7 @@ The **Links** card lists every station–user pair. Click one, or step through t
 |---|---|---|
 | ← → | one step back or forward (Shift 10 ms, Ctrl 100 ms) | previous or next link |
 | ↑ ↓ | previous or next link | |
-| Space | play or pause | play or pause |
+| Space, tapped | play or pause | play or pause |
 
 ### Moving about
 
@@ -27,10 +27,11 @@ Drag with the left mouse button to turn the scene and with the right one to shif
 | Key | Moves |
 |---|---|
 | W A S D | ahead, left, back and right over the ground, in the direction you look |
-| Q, E | down and up |
+| Space or E, held | up |
+| Ctrl or Q, held | down |
 | Shift with them | four times as fast |
 
-The button with the four arrows in the corner of the scene sets the speed, which the browser remembers. The keys rest while you type into a field.
+The button with the four arrows in the corner of the scene sets the speed, which the browser remembers. The keys rest while you type into a field. Press W before Ctrl, not after it: Ctrl and W together close a browser tab, so the browser asks first while you are on the way down.
 
 *Rays*, *Plan* and *Realistic* show the same place when you switch between them. *Plan* keeps what is in the middle and how much of it you see. When you go back from it, the camera has its earlier angle, over the place that the plan shows now.
 

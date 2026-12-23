@@ -18,7 +18,7 @@ const { send, run, errors, stop } = await openChrome({ gpu: process.argv.include
 
 let bad = 0;
 const judge = (what, ok, found) => { if (!ok) bad++; console.log(JSON.stringify({ what, ok, ...found })); };
-const key = (type, code, modifiers = 0) => send('Input.dispatchKeyEvent', { type, code, key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code.replace(/Left$/, ''), windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : { ShiftLeft: 16, ArrowRight: 39, Space: 32 }[code], modifiers });
+const key = (type, code, modifiers = 0) => send('Input.dispatchKeyEvent', { type, code, key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code.replace(/Left$/, ''), windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : { ShiftLeft: 16, ControlLeft: 17, ArrowRight: 39, Space: 32 }[code], modifiers });
 // Holds keys and says how far the view moved, and for how long the page saw them held.
 // With two keys that is the time of both; the first one is held a little longer.
 async function hold(codes, ms = 400, modifiers = 0) {
@@ -61,7 +61,15 @@ try {
   await run(`document.getElementById('fId').focus();`); const typing = await hold(['KeyW', 'KeyD']); const kept = await run(`const v = document.activeElement.id; document.activeElement.blur(); return v;`);
   judge('no key while a field has the focus', kept === 'fId' && Math.hypot(typing.ahead, typing.right, typing.up) < 1e-6, {});
   const ctrl = await hold(['KeyD'], 200, 2); judge('no key together with Ctrl', Math.hypot(ctrl.ahead, ctrl.right) < 1e-6, {});
+  // Space and Ctrl move once they were held for 0.2 s, or at once beside another key; a tap is no movement.
+  const rise = await hold(['Space'], 700), sink = await hold(['ControlLeft'], 700, 2), slant = await hold(['KeyW', 'Space'], 500);
+  judge('Space goes up and Ctrl down', near(rise.up, SPEED * (rise.s - 0.2)) && near(sink.up, -SPEED * (sink.s - 0.2)) && Math.hypot(rise.ahead, rise.right, sink.ahead, sink.right) < 1e-3 && slant.up > 0.3 * SPEED && slant.ahead > 0.3 * SPEED, { rise, sink, slant });
+  await key('keyDown', 'KeyW'); await key('keyDown', 'ControlLeft', 2); await wait(300); const leave = await run(`const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented;`); await key('keyUp', 'ControlLeft'); await key('keyUp', 'KeyW');
+  judge('on the way down the browser asks before the tab closes, and only then', leave && await run(`const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return !e.defaultPrevented;`), {});
+  const plays = () => run(`return !!S.playing;`), at = await plays(), tap = await hold(['Space'], 60), on = await plays(); await hold(['Space'], 60);
+  judge('a tap of Space plays and pauses', on !== at && await plays() === at && Math.abs(tap.up) < 1e-6, { at, on });
   const before = await run(`return S.linkId + " " + S.tick;`); await key('keyDown', 'ArrowRight'); await key('keyUp', 'ArrowRight'); judge('the arrow keys keep their meaning', await run(`await W(200); return S.linkId + " " + S.tick;`) !== before, {});
+  await key('keyDown', 'ControlLeft', 2); await key('keyDown', 'ArrowRight', 2); await key('keyUp', 'ArrowRight', 2); const z = () => run(`return now().camera.position.z;`), z0 = await z(); await wait(400); const z1 = await z(); await key('keyUp', 'ControlLeft'); judge('Ctrl with an arrow moves the time and nothing else', z0 === z1, { z0, z1 });
   await flat('Export', `(await M('tabs')).setMode('export'); await W(500); press('Oblique'); await W(200);`);
   await flat('Simulation', `(await M('tabs')).setMode('simulation'); await until(() => B.scene && B.scene.framed);`);
   const lowest = await run(`const v = B.scene.view; v.fly(0, 0, -1e4); return v.persp.position.z;`); judge('nobody walks below the ground', Math.abs(lowest - 1) < 1e-6, { lowest });

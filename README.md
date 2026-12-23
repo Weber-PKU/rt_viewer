@@ -8,6 +8,8 @@ A run stores its paths, not a channel. The viewer computes the channel from them
 
 ## Start
 
+To have everything set up for you, up to a first simulation on this page, give an AI agent [this text](https://github.com/Weber-PKU/sionna-rt-weber#with-an-ai-agent). By hand:
+
 You need Python 3.11 or 3.12, an NVIDIA GPU and a project to open. Without the GPU, Mitsuba needs an LLVM library to run on the processor.
 
 ```bash

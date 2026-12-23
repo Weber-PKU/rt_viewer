@@ -28,10 +28,10 @@ Drag with the left mouse button to turn the scene and with the right one to shif
 |---|---|
 | W A S D | ahead, left, back and right over the ground, in the direction you look |
 | Space or E, held | up |
-| Ctrl or Q, held | down |
+| Q | down |
 | Shift with them | four times as fast |
 
-The button with the four arrows in the corner of the scene sets the speed, which the browser remembers. The keys rest while you type into a field. Press W before Ctrl, not after it: Ctrl and W together close a browser tab, so the browser asks first while you are on the way down.
+The button with the four arrows in the corner of the scene sets the speed, which the browser remembers. The keys rest while you type into a field.
 
 *Rays*, *Plan* and *Realistic* show the same place when you switch between them. *Plan* keeps what is in the middle and how much of it you see. When you go back from it, the camera has its earlier angle, over the place that the plan shows now.
 

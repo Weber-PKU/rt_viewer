@@ -10,7 +10,7 @@ import { heatmap, empty } from './charts.js';
 import { S, stationAntenna, stationsWith, userAntenna } from './state.js';
 import { antennaText } from './antenna.js';
 import { antennaButton } from './antennarow.js';
-import { syncDesigner } from './designer.js';
+import { designerHears, syncDesigner } from './designer.js';
 import { exportUsers, whereWords } from './userplace.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
@@ -290,7 +290,7 @@ function show(p) {
   el.go.disabled = bad; el.sum.classList.toggle('bad', bad);
   el.sum.textContent = p.problem || (S.readOnly ? `Exporting is off: ${S.readOnly}.` : p.blocked ? `Not on this computer: ${p.blocked}.${det.track ? ' Use the commands for the server.' : ''}` : '');
   el.cost.replaceChildren(); el.how.replaceChildren();
-  if (p.problem) { drawSample(null); return; }
+  if (p.problem) { designerHears(p.problem); drawSample(null); return; }
   const total = p.bytes_H + (p.bytes_paths || 0), big = (v, t) => h('div', {}, h('b', {}, v), h('span', {}, t));
   el.cost.append(big(span(p.seconds), 'time'), big(size(total), 'on disk'), big(fmtInt(p.links * p.ticks), det.track ? 'link ticks' : 'links'));
   const how = { test: 'Time measured on a trial of this export.', earlier: `Time from ${p.experience} earlier export${p.experience > 1 ? 's' : ''} of this kind.`, typical: det.track ? 'Typical time; not measured yet.' : '' }[p.known];

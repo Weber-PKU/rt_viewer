@@ -16,7 +16,7 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/track/mesh?run=<run>&part=<name>` | a PLY of `scene/agents/` |
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
 | `POST /api/link` | body `{run, link, settings, want_h}` (and `tick` for a tracked run), see below |
-| `GET /api/antennas` | the designer: `presets` (each with its settings and ready-made choices), `patterns` and `polarizations` of elements in words, all as the engine's `presets.py` has them, and `own`, the antennas kept under a name (empty in a viewer that is read only) |
+| `GET /api/antennas` | the designer: `presets` (each with its settings and ready-made choices), `patterns` and `polarizations` of elements in words, all as the engine's `presets.py` has them, `most_elements`, and `own`, the antennas kept under a name (empty in a viewer that is read only) |
 | `POST /api/antennas/build` | body `{preset, params, carrier_hz}`: `antenna`, as `settings.bs` takes it, and `outline`, boxes `{center, size}` in metres to draw behind it |
 | `POST /api/antennas/save` | body `{name, for: "station" or "user", carrier_hz}` with `{preset, params}` or `{antenna, outline}`: keeps an antenna for every project, over one of the same name only with `replace`. Returns `own` |
 | `POST /api/antennas/rename`, `/delete` | body `{name, to}` and `{name}`. Return `own` |

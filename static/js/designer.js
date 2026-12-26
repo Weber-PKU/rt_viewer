@@ -5,7 +5,7 @@
 // antenna into a list of elements. Presets and what is allowed are the engine's (/api/antennas); how it radiates is worked out here (antenna.js).
 import { CLASS_NAME, CLASSES, clone, fmt, h, matName, more } from './util.js';
 import { S, curStation, currentLink, get, isTrack, postJson, scene, same, stationAntenna, stationsWith, userAntenna, wavelengthOf } from './state.js';
-import { ARRAY, antennaText, apertureM, asList, circular, farFieldM, feedNames, isArray, mismatched, model, MOST_ELEMENTS, outlineOf, phaseErrorDeg, rememberOutline, rotation, slants } from './antenna.js';
+import { ARRAY, antennaText, apertureM, asList, circular, farFieldM, feedNames, isArray, mismatched, model, outlineOf, phaseErrorDeg, rememberOutline, rotation, slants } from './antenna.js';
 import { AntennaView } from './antennaview.js';
 import { numInput, pills, pillsEl, prow, selectEl, toggle } from './controls.js';
 import { cssGradient, onTheme, seqStops } from './theme.js';
@@ -40,13 +40,13 @@ function drafted(of) {
 const cur = () => D.name ? D.draft.own[D.name] : D.draft.common;
 // Before every change; steps of one drag or one field count as one. A preset that is still on its way is not wanted any more.
 function keep(group = null) {
-  asked++;
+  asked++; D.refused = null;
   if (group === null || group !== D.group) { D.undo.push(clone([D.draft, D.name])); if (D.undo.length > 100) D.undo.shift(); D.redo = []; }
   D.group = group;
 }
 function step(from, to) {
   if (!from.length) return;
-  asked++;
+  asked++; D.refused = null;
   to.push(clone([D.draft, D.name])); [D.draft, D.name] = from.pop(); D.group = null; draw();
 }
 function put(e) { if (D.name) D.draft.own[D.name] = e; else D.draft.common = e; }
@@ -135,7 +135,7 @@ export function farLine(a, near, without, brief = false) {
   const where = near.at === null ? `${kind}, ${n(d)} long${near.types.length ? '. A mirror moves the source as far away as the path is long' : ''}` : `${kind}, whose nearest ${near.types[near.at] === 8 ? 'edge' : 'rough surface'}${near.material ? ` (${matName(near.material)})` : ''} is ${n(d)} away along the path`;
   const left = without && without.paths ? `\nLeft out: ${without.paths} path${without.paths > 1 ? 's' : ''} without stored points, ${fmt(without.share * 100, 0)} % of the power.` : '';
   const title = `${rule}\nNearest path with at least 1 % of the power of link ${S.resp.A.link.id}: ${where}.${left}`;
-  if (brief) return { text: `Far field: ${n(need)}, nearest path ${n(d)}${ok ? ' ✓' : `, ${fmt(phaseErrorDeg(D_, l, d), 0)}° off ✗`}`, bad: !ok, title };
+  if (brief) return { text: `Far field: ${n(d)} of ${n(need)} needed${ok ? ' ✓' : `, up to ${fmt(phaseErrorDeg(D_, l, d), 0)}° ✗`}`, bad: !ok, title };
   return { text: `Far field: needs ${n(need)}, nearest path ${n(d)}${ok ? ' ✓' : `, phase error up to ${fmt(phaseErrorDeg(D_, l, d), 0)}° ✗`}`, bad: !ok, title };
 }
 export function farEl(a, of, name, brief) {
@@ -178,7 +178,7 @@ function keys(e) {
   else if (nudge && D.sel.size) { move(nudge.map(v => v * view.told.grid()), true); } else return;
   e.preventDefault();
 }
-const say = t => { el.hint.replaceChildren(h('span', { class: 'bad' }, t)); };
+const say = t => { el.hint.replaceChildren(h('span', { class: 'bad', title: t }, t)); };
 function peak(db, range, of) {
   el.peak.replaceChildren(...(db === null ? [] : [h('span', { class: 'mono' }, fmt(db - range, 0)), h('i', { style: { background: cssGradient(seqStops().slice(1, 6)) } }), h('span', { class: 'mono' }, `${fmt(db, 1)} dBi`)]));
   el.peak.title = db === null ? '' : `Peak of ${of === null ? 'all ports sent together with equal shares' : `element ${of + 1}`}`;
@@ -191,7 +191,7 @@ function draw(frame = false) {
   el.title.textContent = D.of === 'user' ? 'Users' : D.name ? `Station ${D.name}` : D.draft.each ? 'Common' : 'All stations';
   const off = D.of === 'station' && carriers().length ? unfit(a, carriers()) : { rows: new Set() };
   view.setMarked(off.rows); view.selected = new Set(D.sel); view.show(a, m, outlineOf(a, l), { frame });
-  gains(); under(a, m); side(e, m); hint(m, off); foot();
+  gains(); under(a, m); side(D.refused ? { ...e, ...D.refused } : e, m); hint(m, off); foot();
 }
 function gains() {
   const n = D.sel.size ? Math.min(...D.sel) + 1 : 1;
@@ -206,6 +206,7 @@ function under(a, m) {
 export function renewFar() { if (D && !el.panel.hidden) under(cur().antenna, cur().m || model(cur().antenna, lam())); }
 function hint(m, off) {
   const n = off.rows.size, all = m.elements.length;
+  if (D.refused) return refusal(D.refused);
   if (m.problem) return say(m.problem);
   if (!n) return el.hint.replaceChildren();
   const round = m.elements.some(e => circular(e.polarization)), solve = isTrack() && !round ? ' Export can solve them again (diffuse: full).' : round ? ' They cannot be solved for circular elements.' : '';
@@ -213,10 +214,19 @@ function hint(m, off) {
     `${n === all ? all === 1 ? 'The element does not fit' : `None of the ${all} elements fits` : `${n} of ${all} elements ${n > 1 ? 'do' : 'does'} not fit`} the stored diffuse paths${S.mode === 'export' ? '' : ', which are left out'}`),
     text('Fit again', 'Give these elements the polarisation and orientation that were traced', () => { keep(); const o = cur().antenna; put({ ...entry(fitting(o, off.traced)) }); draw(); }));
 }
+// Why the engine does not make a preset with these settings, with the setting by its name on the page. They stay in their fields, so that another one can
+// be changed to suit them; the antenna is the last one that could be made. Where a distance is too small, one that leaves half a wave between is offered.
+function refusal({ preset, params, own, says }) {
+  const field = offer.presets.find(p => p.id === preset).params.find(p => says.startsWith(p.name + ' ')), least = /^\w+ must be at least ([\d.]+) wavelengths/.exec(says), fit = least && +(+least[1] + 0.5).toFixed(2);
+  const t = field ? `${field.label}: ${says.slice(field.name.length + 1)}` : says;
+  el.hint.replaceChildren(h('span', { title: t }, t), field && least ? text(`Take ${fit} λ`, 'Leaves half a wavelength between the panels', () => choose(preset, { ...params, [field.name]: fit }, own, `param ${field.name}`)) : '');
+}
+// What the server says to an antenna that was applied, when it refuses it.
+export function designerHears(message) { if (D) say(message); }
 function foot() {
   const now = same(drawn(), applied()), save = S.readOnly ? '' : text('Keep as…', 'Save this antenna under a name, for every project', keepAs);
   el.undo.disabled = !D.undo.length; el.redo.disabled = !D.redo.length;
-  const go = h('button', { class: 'xp-go', disabled: now || !!(cur().m || {}).problem, onclick: apply }, now ? 'Applied' : 'Apply');
+  const go = h('button', { class: 'xp-go', disabled: now || !!D.refused || !!(cur().m || {}).problem, onclick: apply }, now && !D.refused ? 'Applied' : 'Apply');
   el.foot.replaceChildren(text('Reset', 'Back to the antenna of the run', reset), save, h('span', { class: 'spacer' }), go);
 }
 
@@ -227,7 +237,7 @@ function side(e, m) {
 }
 
 function stations() {
-  const d = D.draft, all = S.det.A.stations, choose = n => { D.name = n; D.sel.clear(); D.group = null; draw(true); };
+  const d = D.draft, all = S.det.A.stations, choose = n => { asked++; D.refused = null; D.name = n; D.sel.clear(); D.group = null; draw(true); };
   const sw = h('div', { class: 'trow' }, 'Each station its own', toggle(d.each, on => { keep(); d.each = on; if (!on) { d.own = {}; D.name = null; } draw(); }));
   if (!d.each) return [sw];
   const row = (n, label, what, right) => h('div', { class: 'dn-st' + (D.name === n ? ' on' : ''), onclick: () => { if (n === null || d.own[n]) choose(n); } }, h('b', { class: 'mono' }, label), h('span', { class: 'dn-what' }, what), right);
@@ -237,11 +247,10 @@ function stations() {
 
 const forRole = x => (x.for || []).includes(D.of);
 async function choose(preset, params, own, group = null) {
-  const my = ++asked; let made;
-  try { made = await postJson('/api/antennas/build', { preset, params, carrier_hz: carrier() }); } catch (e) { if (my === asked) say(e.message); return; }
+  const my = ++asked, whole = { ...Object.fromEntries((offer.presets.find(p => p.id === preset).params).map(p => [p.name, p.default])), ...params }; let made;
+  try { made = await postJson('/api/antennas/build', { preset, params, carrier_hz: carrier() }); } catch (e) { if (my === asked && D) { D.refused = { preset, params: whole, own, says: e.message, group }; draw(); } return; }
   if (my !== asked || !D) return;
   keep(group); D.sel.clear(); rememberOutline(made.antenna, made.outline);
-  const whole = { ...Object.fromEntries((offer.presets.find(p => p.id === preset).params).map(p => [p.name, p.default])), ...params };
   put({ antenna: made.antenna, preset, params: whole, own }); draw(group === null);
 }
 function presets(e) {
@@ -316,7 +325,7 @@ function turn(o, done) {
   edit(e => { e.orientation_deg = [o[0], o[1], e.orientation_deg[2]]; }, 'turn');
 }
 function add(copies) {
-  const m = cur().m, n = copies.length; if (m.elements.length + n > MOST_ELEMENTS) return say(`An antenna may have ${MOST_ELEMENTS} elements at most.`);
+  const m = cur().m, n = copies.length; if (m.elements.length + n > offer.most_elements) return say(`An antenna may have ${offer.most_elements} elements at most.`);
   keep(); const list = asList(cur().antenna, lam()), at = list.elements.length; list.elements.push(...copies); D.sel = new Set(copies.map((_, i) => at + i)); put({ antenna: list, preset: null, params: {} }); draw();
 }
 const beside = e => ({ ...clone(e), position: [e.position[0], +(e.position[1] - lam() / 2).toFixed(6), e.position[2]] });

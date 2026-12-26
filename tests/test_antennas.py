@@ -276,7 +276,7 @@ def test_own_antennas_are_kept_renamed_and_deleted(own):
 def test_own_antennas_refuse_what_no_request_may_hold(own):
     good = {"antenna": preset("cpe"), "carrier_hz": CARRIER}
     for bad, says in (({"name": ""}, "name"), ({"name": "x" * 61}, "name"), ({"antenna": {"elements": []}}, "at least one"), ({"antenna": 5}, "object"), ({"carrier_hz": None}, "carrier"),
-                      ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
+                      ({"antenna": {"elements": [{"pattern": "horn"}]}}, "horn"), ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
         with pytest.raises(E.BadRequest, match=says):
             antennas.save({"name": "x", **good, **bad})
     assert antennas.own() == []
@@ -331,4 +331,4 @@ def test_the_designer_in_chrome(served):
     if r.returncode == 2:
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
-    assert r.returncode == 0 and len(found) == 16, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])
+    assert r.returncode == 0 and len(found) == 19, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])

@@ -25,7 +25,8 @@ _LOCK = threading.RLock()
 def offered() -> dict:
     """The presets with their settings, the kinds of elements in words, and the user's own antennas."""
     p = reader.load().module("presets")
-    return {"presets": p.PRESETS, "patterns": p.PATTERN_INFO, "polarizations": p.POLARIZATION_INFO, "own": own()}
+    return {"presets": p.PRESETS, "patterns": p.PATTERN_INFO, "polarizations": p.POLARIZATION_INFO,
+            "most_elements": reader.load().module("antenna").MOST_ELEMENTS, "own": own()}
 
 
 def build(b: dict) -> dict:
@@ -60,6 +61,9 @@ def save(b: dict) -> list:
             raise BadRequest(f"an antenna has no field {unknown[0]!r}")
         kept.update(antenna=antenna, outline=_outline(b.get("outline")))
     made = _engine(lambda p: p.as_elements(antenna, _carrier(b)))
+    for e in made["elements"]:                         # another name may be registered in Sionna, and the page could not draw it
+        if not reader.load().module("antenna").known(e["pattern"]):
+            raise BadRequest(f"there is no element pattern {e['pattern']!r}")
     kept["elements"] = len(made["elements"])
     with _LOCK:
         rows = _read()

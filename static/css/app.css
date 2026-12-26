@@ -249,14 +249,14 @@ input[type=range]::-moz-range-thumb { width: 10px; height: 10px; border-radius: 
 .stn-label .stn-sub { color: var(--ink-3); letter-spacing: 0; }
 
 /* ------------------------------------------------------------------ timeline */
-#timeline { flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 16px 8px 12px; }
+#timeline { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 16px 8px 12px; }
 .btn-play { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; cursor: pointer; color: var(--ink); flex: none; }
 .btn-play:hover { background: var(--fill); }
 .btn-play:disabled { opacity: 0.35; cursor: default; background: var(--surface); }
 .btn-play svg { width: 15px; height: 15px; }
 .tl-rate { display: flex; flex-direction: row; gap: 6px; align-items: center; flex: none; }
 .tl-rate .select.sm { padding: 3px 20px 3px 8px; }
-.tl-main { flex: 1; min-width: 0; }
+.tl-main { flex: 1 1 360px; min-width: 0; }      /* below the buttons where it would be too narrow for its axis and what it says */
 .tl-top { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; }
 .tl-top .serif-it { font-family: var(--mono); font-size: 10.5px; }
 .tl-top > span { white-space: nowrap; }
@@ -549,7 +549,7 @@ button.fo-head { width: 100%; border: 0; background: none; padding: 0; cursor: p
 .an-open::after { content: ""; flex: none; margin-left: auto; width: 5px; height: 5px; border-right: 1.2px solid var(--ink-3); border-bottom: 1.2px solid var(--ink-3); transform: rotate(-45deg); }
 .xp-c .an-open { width: 100%; }
 .pp-map { display: block; width: 100%; cursor: pointer; }
-.far-line { min-height: 15px; font-size: 10.5px; line-height: 15px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .far-line.bad { color: var(--warn); } .prow + .far-line:empty, #farUser .far-line:empty, #farStation .far-line:empty { display: none; }
+.far-line { min-height: 15px; font-size: 10.5px; line-height: 15px; color: var(--ink-2); overflow-wrap: anywhere; } .far-line.bad { color: var(--warn); } .prow + .far-line:empty, #farUser .far-line:empty, #farStation .far-line:empty { display: none; }
 #designer { position: fixed; z-index: 35; width: min(860px, calc(100vw - 16px)); height: min(620px, calc(100vh - 72px)); display: flex; flex-direction: column; box-shadow: 0 16px 48px var(--shadow); outline: none; }
 .dn-head { cursor: move; user-select: none; touch-action: none; } .dn-head b { font-size: 12px; font-weight: 500; } .dn-ic, .dn-ic svg { display: block; width: 11px; height: 11px; } #designer .btn-round:disabled { opacity: .35; cursor: default; }
 .dn-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 12px; padding: 0 0 0 12px; }

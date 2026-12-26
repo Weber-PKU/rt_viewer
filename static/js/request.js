@@ -7,7 +7,7 @@ import { renderContrib, renderDetail, renderHero, renderLegend, renderMetrics } 
 import { canvasesFor, chartEls, CHARTS, drawModal, renderCharts } from './channelviews.js';
 import { renderRefChip } from './reference.js';
 import { renderFar } from './params.js';
-import { renewFar } from './designer.js';
+import { designerHears, renewFar } from './designer.js';
 import { renderTimeline } from './timeline.js';
 import { applyWorld } from './world.js';
 import { polarNow, renderPolar } from './polarview.js';
@@ -62,6 +62,7 @@ async function doRefresh(attempt = 0) {
       setTimeout(() => { if (my === reqNo) doRefresh(attempt + 1); }, 800 * 2 ** attempt);
       return;
     }
+    if (e.status === 400) designerHears(e.message);
     const shown = S.resp.A;
     if (!shown || shown.run !== runA || shown.link.id !== linkId) renderEmpty(`Link ${linkId}: no data (the request failed)`);
     showWarn([{ text: `Link ${linkId}: ${e.message}`, action: ['Retry', () => doRefresh()] }]);

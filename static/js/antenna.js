@@ -12,7 +12,6 @@ const SLANTS = { V: [0], H: [Q], VH: [0, Q], cross: [-Q / 2, Q / 2], R: [0, Q], 
 const ONE = [1, 0], NONE = [0, 0];
 export const FEEDS = { V: [[ONE]], H: [[ONE]], VH: [[ONE, NONE], [NONE, ONE]], cross: [[ONE, NONE], [NONE, ONE]], R: [[[D, 0], [0, -D]]], L: [[[D, 0], [0, D]]], RL: [[[D, 0], [0, -D]], [[D, 0], [0, D]]] };
 export const ARRAY = ['num_rows', 'num_cols', 'vertical_spacing', 'horizontal_spacing', 'pattern', 'polarization'];
-export const MOST_ELEMENTS = 1024;
 export const slants = p => (FEEDS[p] || [0]).length;
 export const circular = p => p === 'R' || p === 'L' || p === 'RL';
 export const isArray = a => !a.elements;

@@ -81,16 +81,27 @@ export class AntennaView {
   drawLobe(coarse = false) {
     clearGroup(this.lobe); this.peak = null; if (!this.m || this.gain === 'off') return this.told.peak(null);
     const i = this.first() ?? 0, m = this.gain === 'element' ? alone(this.m, i) : this.m, wide = apertureM(m), n = m.elements.length;
-    const step = Math.max(coarse || n > 256 ? 4 : 1.5, Math.min(5, wide ? 57.3 * m.lam / wide / 5 : 5)), rows = Math.round(180 / step), cols = 2 * rows, dirs = new Float64Array(3 * (rows + 1) * (cols + 1));
+    const step = Math.max(n > 1024 ? 6 : coarse || n > 256 ? 4 : 1.5, Math.min(5, wide ? 57.3 * m.lam / wide / 5 : 5)), rows = 2 * Math.round(90 / step), cols = 2 * rows, dirs = new Float64Array(3 * (rows + 1) * (cols + 1));
     for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) { const t = Math.PI * r / rows, p = 2 * Math.PI * c / cols, k = 3 * (r * (cols + 1) + c); dirs[k] = Math.sin(t) * Math.cos(p); dirs[k + 1] = Math.sin(t) * Math.sin(p); dirs[k + 2] = Math.cos(t); }
     const own = this.gain === 'element' ? { ...m, elements: [{ ...m.elements[0], position: [0, 0, 0] }] } : m, G = gainTogether(own, dirs);
-    let top = 0; for (const v of G) if (v > top) top = v;
+    let top = 0, best = 0; G.forEach((v, k) => { if (v > top) { top = v; best = k; } });
+    top = this._summit(own, [0, 1, 2].map(j => dirs[3 * best + j]), step, top);
     this.peak = 10 * Math.log10(top); this.told.peak(this.peak, RANGE_DB, this.gain === 'element' ? i : null);
     const R = this.reach * 1.3, at = this.gain === 'element' ? placeOf(this.m, i, CM, 0) : new THREE.Vector3(), pos = new Float32Array(dirs.length), col = new Float32Array(dirs.length), index = [];
     for (let k = 0; k < G.length; k++) { const x = Math.max(0, 1 + 10 * Math.log10(G[k] / top) / RANGE_DB) || 0, c = seq(0.12 + 0.76 * x); for (const j of [0, 1, 2]) { pos[3 * k + j] = dirs[3 * k + j] * x * R; col[3 * k + j] = (c[j] / 255) ** 2.2; } }
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const a = r * (cols + 1) + c, b = a + cols + 1; index.push(a, b, a + 1, b, b + 1, a + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(index);
     const skin = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: isDark() ? 0.3 : 0.36, side: THREE.DoubleSide, depthWrite: false })); skin.position.copy(at); skin.renderOrder = 3; this.lobe.add(skin);
+  }
+
+  // The peak between the directions of the grid, near the best of them.
+  _summit(m, k, step, top) {
+    for (let d = step / 2 * Math.PI / 180; d > 1e-4; d /= 2) {
+      const t = Math.acos(Math.max(-1, Math.min(1, k[2]))), p = Math.atan2(k[1], k[0]), near = [];
+      for (const a of [-d, 0, d]) for (const b of [-d, 0, d]) { const u = t + a, v = p + b / Math.max(0.05, Math.sin(t)); near.push(Math.sin(u) * Math.cos(v), Math.sin(u) * Math.sin(v), Math.cos(u)); }
+      gainTogether(m, near).forEach((g, i) => { if (g > top) { top = g; k = near.slice(3 * i, 3 * i + 3); } });
+    }
+    return top;
   }
 
   render() { if (this._raf) return; this._raf = requestAnimationFrame(() => { this._raf = null; this._render(); }); }

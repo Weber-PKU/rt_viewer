@@ -191,6 +191,26 @@ def test_the_model_of_the_page_is_that_of_the_engine(name):
     assert m["wide"] == pytest.approx(x.aperture_m) and m["far"] == pytest.approx(ANT.far_field_m(x.aperture_m, LAM)) and m["off"] == pytest.approx(ANT.phase_error_deg(x.aperture_m, LAM, 7))
 
 
+BEAMS = {"64 x 32, tilted by 20 degrees": ({"num_rows": 64, "num_cols": 32, "rows_per_port": 64, "tilt_deg": 20, "pattern": "iso", "polarization": "V"}, 20.0, 10 * np.log10(2048)),
+         "16 x 4, tilted by 40 degrees": ({"num_rows": 16, "num_cols": 4, "rows_per_port": 16, "tilt_deg": 40, "pattern": "iso", "polarization": "V"}, 40.0, 10 * np.log10(64)),
+         "64 x 64, straight ahead": ({"num_rows": 64, "num_cols": 64, "rows_per_port": 1, "tilt_deg": 0, "pattern": "cos4", "polarization": "V"}, 0.0, 10 * np.log10(4096 * 10))}
+
+
+@needs_node
+@pytest.mark.parametrize("name", BEAMS)
+def test_the_peak_of_a_narrow_beam_is_found(name):
+    """The largest gain is told, its direction is in the picture, and the engine has the same gain there."""
+    params, tilt, want = BEAMS[name]
+    a = preset("subarrays", params)
+    l = run_js("const l = A.lobeOf(A.model(given.a, given.lam), true); return { db: 10 * Math.log10(l.top), k: l.k, seen: 10 * Math.log10(Math.max(...l.gain)), sure: [l.sure, A.lobeOf(A.model(given.a, given.lam)).sure] }", {"a": a, "lam": LAM})
+    assert l["db"] == pytest.approx(want, abs=0.01) and l["seen"] > want - 0.3
+    k = np.array(l["k"])
+    assert abs(k[1]) < 1e-3 and k[2] == pytest.approx(-np.sin(np.radians(tilt)), abs=1e-3)
+    x = spec(a)
+    assert 10 * np.log10(ANT.gain(x, k[None], LAM, np.full(x.num_ports, x.num_ports ** -0.5))[0]) == pytest.approx(l["db"], abs=0.01)
+    assert l["sure"] == [True, x.aperture_m < 1]                                                       # of a free list of this size a narrower beam could be missed, which the page says
+
+
 @needs_node
 @pytest.mark.parametrize("name", LISTS)
 def test_the_page_finds_the_elements_that_do_not_fit_as_the_engine_does(name):
@@ -400,6 +420,14 @@ def in_chrome(script: str, *args) -> list[dict]:
 @needs_node
 def test_the_designer_in_chrome(served):
     assert len(in_chrome("designer_check.mjs", f"http://localhost:{served}/")) == 19
+
+
+@needs_node
+def test_the_designer_when_answers_come_late(served, own):
+    """Builds, names, lists and curves whose answers are held back; a refusal of one station; kept antennas of another age; undo of an orientation."""
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text(json.dumps([{"name": "Missing"}, {"name": "Partial", "antenna": {"num_rows": 2}}]))
+    assert len(in_chrome("designer_race_check.mjs", f"http://localhost:{served}/")) == 23
 
 
 @needs_node

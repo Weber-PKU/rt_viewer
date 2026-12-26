@@ -37,11 +37,38 @@ If a run counted tree crowns, *Rays* and *Plan* draw them as pale green balls, b
 
 *Rays*, *Plan* and *Realistic* show the same place when you switch between them. *Plan* keeps what is in the middle and how much of it you see. When you go back from it, the camera has its earlier angle, over the place that the plan shows now.
 
+### Designing an antenna
+
+![The antenna designer: subarrays for one station, with the gain of all ports](../screenshots/designer.png)
+
+Click the antenna of a station or of the user in the scene, or its row under *Parameters*. A panel opens that can be moved by its head. The page takes over what you set there when you press *Apply*, and *Reset* returns to the antenna of the run.
+
+**Presets** come first. The buttons are ready-made antennas, for example *2 × 2 V/H, 8 ports* for the user. The list below them has every kind: one element, an array, a line, a ring, several panels, subarrays whose elements share ports, the phone of 3GPP with eight places and the losses by a hand, and a fixed terminal. Each shows its few settings.
+
+**The picture** shows the elements on the thing they stand on. The coloured lines are the field directions, one colour for each polarisation, and a ring with an arrow head is a circular one. x is where the antenna looks, y its left, z up. *Gain* draws the radiation of the chosen element or of all ports sent together with equal shares. Length and colour count the dB down to 30 dB below the peak.
+
+**Elements and ports** opens the numbers behind it. A change here turns the preset into elements of your own.
+
+| Do | With |
+|---|---|
+| Choose elements | click one, Shift to add more, Shift and drag for a frame around several, Ctrl A for all |
+| Move them | drag, or the arrow keys. They keep to the grid unless you hold Alt |
+| Turn them | drag the ball in front of the first one, in steps of 15° unless you hold Alt |
+| Copy, delete | Ctrl D, Del |
+| Undo, redo | Ctrl Z, Ctrl Y |
+| Let elements share a port | *Wire together*. *Separate* gives each its own again |
+
+**Each station its own**, at the top for stations, lists them. A station either takes the common antenna or gets one that you design for it alone.
+
+**Keep as…** saves the antenna under a name. It then stands under *My antennas* in every project.
+
+**Far field.** One direction per path holds for all elements only if the waves come from far enough. The line below the antenna gives the distance it needs, 2D²/λ, and the nearest path that carries at least 1% of the power. For the line of sight and mirrors the length of the whole path counts, for an edge or a rough surface the way to it. Where a path comes from nearer, the line is orange and says how far the phase of the outermost element is off. Phones often show this, because the body beside them diffracts waves.
+
 ### Changing the antennas and the channel
 
 **Parameters** starts at the values of the run. A group that differs is shown in violet, and *Reset* brings the run's values back. The carrier stays that of the run, because the materials were evaluated there.
 
-The main paths (line of sight, reflection, diffraction) hold for any antenna. Diffuse paths hold only for the station polarisation and orientation they were traced with, because diffuse scattering depends on the incoming polarisation. When these change, the page leaves the diffuse paths out and says so. An export of a tracking run can solve them again for the new antennas.
+The main paths (line of sight, reflection, diffraction) hold for any antenna. Diffuse paths hold only for station elements with the polarisation and orientation they were traced with, because diffuse scattering depends on the incoming polarisation. If one element differs, the page leaves the diffuse paths out. The designer marks such elements in orange and says how many there are, and *Fit again*, there and in *Paths & Contribution*, gives them the traced polarisation and orientation. An export of a tracking run can solve the diffuse paths again for the new antenna, except for circular elements.
 
 ### Choosing paths
 
@@ -51,16 +78,16 @@ The display button at the lower left of the scene sets how many rays are drawn, 
 
 ### Polarisation
 
-The short lines on the panel and at the user are the polarisation directions of their elements, one colour for each port. They turn with the antenna while you drag a slider under *Parameters*.
+The short lines on the panel and at the user are the polarisation directions of their elements, one colour for each of two polarisations. They turn with the antenna while you drag a slider under *Parameters*.
 
-The **Polarisation** card first gives the power between every pair of ports. Click a value to see that pair in the antenna charts and in the path powers. Then select a path, with *Path* in the corner of the scene, and the card describes how its wave arrives:
+The **Polarisation** card first gives the power between the ports of each polarisation, as the mean over the elements. Click a value to see that pair in the antenna charts and in the path powers. *Each of … ports* below it opens a map of all single pairs, where a click does the same. Then select a path, with *Path* in the corner of the scene, and the card describes how its wave arrives:
 
 | Entry | Meaning |
 |---|---|
-| Drawing | The curve that the tip of the electric field runs along, as the user sees it looking into the wave. The dashed lines are the user's elements |
+| Drawing | The curve that the tip of the electric field runs along, as the user sees it looking into the wave. The dashed lines are the user's element, a dashed circle a circular one |
 | Axial ratio, tilt | Long over short axis of that ellipse, and the angle of its long axis from the vertical. Above 30 dB the card says *linear* |
 | Cross-polar | How much of a wave sent vertical (V) or horizontal (H) arrives in the same polarisation, over the other |
-| User takes | The share of the arriving power that lies along the field direction of each element of the user |
+| User takes | The share of the arriving power that each polarisation of the user's element takes |
 
 The scene draws the same ellipse near the user, across the path.
 
@@ -94,12 +121,12 @@ Rooms are not modelled. The engine takes the building away while it looks for th
 |---|---|
 | Path gain | Power of the selected paths for a vertically polarised isotropic transmitter, summed over two receive polarisations. The power chart and the export table use the same definition without the diffuse paths |
 | SNR | One data layer sent over all station ports with full channel knowledge and received along the user's strongest direction. The noise model is set in *Parameters*: 44 dBm and a 9 dB noise figure (TR 38.901 Table 7.8-1), and one fixed allowance of 20 dB for interference, which is not computed from other cells |
-| Panel power | Mean power of one station element |
+| Panel power | Mean power of one station port |
 | Delay spread, K-factor, ASD, ASA, ZSD, ZSA | As defined in TR 38.901, for isotropic antennas |
 | eType II loss | Share of the channel's direction that a Rel-16 eType II report misses, in dB. It needs a 4 × 8 panel |
 | Particip. ratio | Effective number of directions the channel uses across the band |
 
-With two polarisations at either end, panel power, eType II loss and the antenna charts show one pair of polarisations, chosen under *Ports*. The SNR always uses every port.
+Panel power, eType II loss and the antenna charts show one user port and the station ports of one polarisation, chosen under *Ports*. The SNR always uses every port.
 
 ### Diffuse paths and rays in a tracking run
 
@@ -109,8 +136,8 @@ Diffuse paths are too many to store at every step. A run keeps the strongest one
 
 | Chart | Shows |
 |---|---|
-| Antenna domain | Magnitude or phase of every element at the centre of the band |
-| Beam domain | The same channel seen as beams (2D Fourier transform of the panel). Paths going down appear below the centre |
+| Antenna domain | Magnitude or phase of every element at the centre of the band, for stations with rows and columns |
+| Beam domain | The same channel seen as beams (2D Fourier transform of the panel). Paths going down appear below the centre. It also needs rows and columns |
 | Antenna × frequency, Time × frequency | Magnitude over the band |
 | Power delay profile, Angular spectrum | Where the power lies, by mechanism |
 | Doppler spectrum | The same over the Doppler shift. In a tracking run the shifts are the solved ones, which include the motion of the bodies that a path meets, and the axis covers all of them. The dotted lines mark what the speed of the user alone can cause. Diffuse previews store no shift, so the chart names their share of the power and leaves them out |
@@ -213,7 +240,7 @@ The view starts with the link you were looking at and one second from the presen
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
 3. **Interference.** *Power from every station* also writes how strongly each chosen user receives each station of the run, including those whose links you do not export. From this you compute the interference of the stations that serve others. It is on for a training dataset and off otherwise, until you choose. The links that are not exported have to be computed for it, and the page says how much longer that takes.
 4. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
-5. **Frequency and antennas.** They start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
+5. **Frequency and antennas.** The antennas start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. Click a row to design another one, or take those of the other view with *As in Explore*. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
 
 The page runs a small piece first and shows the time and size of the whole. For *full*, which takes the GPU for about a minute, it waits for *Try now*.
 
@@ -237,7 +264,7 @@ The page runs a small piece first and shows the time and size of the whole. For 
 | `RTV_SITE` | the site folder for Simulation, when it is not next to the viewer |
 | `RTV_ENGINE_PYTHON` | the Python with sionna-rt-weber installed, for simulations on this computer, the full diffuse pass and trying an instant |
 | `RT_PROJECTS` | the folder that fetched projects go to, when it is not `rt_projects` beside the site folder |
-| `RTV_SETTINGS` | the folder in which the viewer remembers open projects and servers, `~/.rtviewer` by default |
+| `RTV_SETTINGS` | the folder in which the viewer remembers open projects, servers and your antennas, `~/.rtviewer` by default |
 
 A page address keeps the run, link, time and view, so it can be sent to a colleague or saved.
 

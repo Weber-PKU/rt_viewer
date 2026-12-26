@@ -34,6 +34,8 @@ A project is a folder with one run and all that belongs to it. The engine makes 
 
 ![Compare: the same link with and without diffuse scattering](screenshots/compare.png)
 
+Click an antenna in the scene to design it: a regular array, a phone, subarrays, or single elements that you place and turn yourself. The page shows its gain, and whether the paths come from far enough away for its size.
+
 Select a path to see how its wave arrives. The Polarisation card draws the ellipse as the user sees it and says how much of it the user's antenna takes, and both follow while you turn an antenna.
 
 ![Polarisation: the ellipse of a path, and the power of every pair of ports](screenshots/polarisation.png)
@@ -68,6 +70,6 @@ A user may be inside a building or in a car. The building is then opened down to
 
 ## Versions
 
-This is v2.1.1. The number is shown next to the name in the page. The viewer checks that the engine it finds fits it, and says what to update when it does not. What changed in each version is in the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
+This is v2.2.0. The number is shown next to the name in the page. The viewer checks that the engine it finds fits it, and says what to update when it does not. What changed in each version is in the [releases](https://github.com/Weber-PKU/rt_viewer/releases).
 
 License: Apache-2.0. The building outlines in the pictures are © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Bundled third-party files are listed in [static/vendor/README.md](static/vendor/README.md).

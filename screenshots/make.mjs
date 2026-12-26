@@ -1,8 +1,9 @@
 // Takes the pictures of the documents from a running viewer.
 //
-//     node screenshots/make.mjs <address of the viewer> [name ...] [--runs <file>]
+//     node screenshots/make.mjs <address of the viewer> [name ...] [--runs <file>] [--software]
 //
-// The viewer shows the example of the release (demo_200ms or demo) and has the campus as its site. It draws on the graphics card.
+// The viewer shows the example of the release (demo_200ms or demo) and has the campus as its site. It draws on the graphics card, or on
+// the processor with --software.
 // --runs: the answer of `sim status --json` on a server while a run is at work, for the picture of the list of runs. The server is called
 // my_server in it, and its folders lie below ~.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -11,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { openChrome, wait } from '../tests/chrome.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), args = process.argv.slice(2), at = args.indexOf('--runs'), told = at < 0 ? null : JSON.parse(readFileSync(args.splice(at, 2)[1], 'utf8'));
-const [url, ...only] = args;
+const soft = args.includes('--software'), [url, ...only] = args.filter(a => a !== '--software');
 const home = x => typeof x === 'string' ? x.replace(/\/(home|Users)\/[^/\s]+(\/[^\s]*)?\/projects\//g, '~/rt_projects/') : Array.isArray(x) ? x.map(home) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, home(v)])) : x;
 
-const { send, run, errors, stop } = await openChrome({ gpu: true, more: `
+const { send, run, errors, stop } = await openChrome({ gpu: !soft, more: `
   const { S, scene } = await M('state'), X = await M('shape'), { B, openStep, changed, redraw } = await M('bench'), Q = await M('request'), L = await M('links'), $ = s => document.querySelector(s);
   const calm = async () => { await until(() => S.resp.A && !S.pending); await W(500); }, show = async (link, tick) => { await until(() => S.resp.A); L.selectLink(link); if (tick !== undefined) (await M('timeline')).setTick(tick); await W(300); await calm(); };
   // The link between a station and a user, the camera [m] from the user, and what it looks at.
@@ -34,6 +35,8 @@ const PICTURES = {
   polarisation: ['', `await show(link('J', 1)); S.settings.draw.n = 300; Q.refresh(); await W(300); await calm(); const P = await M('polar'), A = S.resp.A.resolved, rad = a => a.map(x => x * Math.PI / 180), found = [];
     for (const r of S.resp.A.paths.rays) { const t = A.traced[r.pass], E = P.arrivingFields(r, { tx: t.tx, txOrientation: t.tx_orientation }, A.bs_array, rad(A.bs_orientation_deg), A.wavelength_m)[0], e = P.ellipse(E, r.kr); if (r.depth > 0) found.push([r, e.axialRatioDb]); }
     found.sort((a, b) => b[0].rel_db - a[0].rel_db); const [best] = found.find(([, r]) => r > 1.5 && r < 20) || found[0]; L.selectPath(best); const k = best.kr; high(460); look([-5 * k[0] - 5 * k[1], -5 * k[1] + 5 * k[0], 4], [2 * k[0], 2 * k[1], 2 * k[2]]); await W(500); $('#right').scrollTop = 520; await W(300);`],
+  designer: ['', `await show(link('J', 1), 3210); high(460); across(-0.75, 0.95); const Z = await M('designer'), press_ = t => [...document.querySelectorAll('#designer button')].find(b => b.textContent === t).click(); localStorage.setItem('rtv.antenna.gain', 'all'); await Z.openDesigner('station');
+    $('.dn-group .toggle').click(); document.querySelectorAll('.dn-st .toggle')[1].click(); await W(100); press_('8 × 8 ±45°, 32 ports'); await until(() => /downtilt/.test(document.querySelector('.dn-side').textContent)); const tilt = [...document.querySelectorAll('#designer .prow')].find(r => /downtilt/.test(r.textContent)).querySelector('input'); tilt.value = 8; tilt.onchange(); await W(700); press_('Apply'); await calm(); await W(400);`],
   realistic: ['', `await show(link('J', 1)); high(640); X.setShape('real'); X.shapePills(); await until(() => X.realOn() && !X.realView().asked); const v = X.realView(); v.setLevel('high'); v.levelName = 'high'; X.locateInReal(); await W(6000);`],
   indoors: ['', `await show(link('J', 4)); high(460); across(-0.55, 0.85); await W(700);`],
   export: ['?view=export', `await until(() => $('#exRight .card')); await W(5000);`],

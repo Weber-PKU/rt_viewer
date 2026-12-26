@@ -2,11 +2,11 @@
 
 ## How the channel is computed
 
-For each path, `port_weights` of the engine (`sim/data/synth.py`) maps the traced port matrix to the real station element and user element, and `element_positions` adds the synthetic-array phase of every panel element at the run's carrier. These are the per-path terms of its `synthesize`. The viewer (`engine.py`) then sums the paths on the GPU in chunks over paths and frames, because `synthesize` would hold a paths × frames × frequencies array (several GB for 100,000 diffuse paths and 100 frames). It computes only what the views use: the RBG centres for the metrics, the PRBs for the views (frames thinned when frames × PRBs × ports exceeds 700,000), and one element for time × frequency. A request whose outputs would exceed 1.5 GB on the GPU is refused with the reason. At the run's settings the result equals `H.npy` (see Tests).
+For each path, `port_response` of the engine (`sim/data/synth.py`) says what every port of the station's antenna and of the user's makes of the traced ports. These are the per-path terms of its `synthesize`, for arrays and for lists of elements. The viewer (`engine.py`) then sums the paths on the GPU in chunks over paths and frames, because `synthesize` would hold a paths × frames × frequencies array (several GB for 100,000 diffuse paths and 100 frames). What the antennas may be is decided by the engine's `exportspec.plan`, for Explore as for an export (`antennas_of`). It computes only what the views use: the RBG centres for the metrics, the PRBs for the views (frames thinned when frames × PRBs × ports exceeds 700,000), and one pair of ports for time × frequency. A request whose outputs would exceed 1.5 GB on the GPU is refused with the reason. At the run's settings the result equals `H.npy` (see Tests).
 
 The paths fall into four exclusive classes, so their shares add up to one. A path is *diffuse* if it has a diffuse interaction, *diffraction* if it has a diffraction and no diffuse interaction, *specular* if it has only specular reflections, and *line of sight* if it has none. Transmission through thin sheets, traced in a third pass, counts as specular.
 
-The first pass was traced with V/H ports at both ends, so any panel, polarisation and orientation of the station and any user element and orientation apply to it. The diffuse pass was traced at the station's real orientation with the station's polarisation (±45° by default). Its array geometry and element gain may change, but Sionna's diffuse model depends on the incident polarisation. When the station's polarisation or orientation (compared modulo 360°) differs from the traced one, the whole diffuse pass, recognised by its trace settings, is therefore left out of the panel channel. The page says so, and the panel shares then cover the first pass only. Any other failure to apply the antennas to a pass is reported as an error, never as an exclusion.
+The first pass was traced with V/H ports at both ends, so any antenna and orientation at either end applies to it. The diffuse pass was traced at the station's real orientation with the station's polarisation (±45° by default). Where its elements are and how they radiate may change, but Sionna's diffuse model depends on the incident polarisation. When an element of the station has another polarisation or orientation than was traced (`channel.mismatched` of the engine), the whole diffuse pass, recognised by its trace settings, is therefore left out of the channel. The page says so, and the panel shares then cover the first pass only. Any other failure to apply the antennas to a pass is reported as an error, never as an exclusion.
 
 The carrier phase uses one reference delay per link, kept over all frames. *Absolute* (the default) uses zero, as `H.npy` does. *LOS delay* uses the line-of-sight distance divided by c, which removes the steep phase ramp over frequency and is the same for every run over that link.
 
@@ -14,11 +14,21 @@ Before a station is used, the viewer checks its pass files against the run: the 
 
 **Path gain** is the power for a V-polarised isotropic transmitter, summed over both receive ports (`v_port` in `sim/data/metrics.py`). A diffuse pass traced with ±45° ports has no V port and cannot be mixed into one, so its two slants stand in with equal shares. One traced with H alone counts as zero.
 
-**SNR** is that of one layer over all ports (`engine.layer_gain`): per resource-block group the largest eigenvalue of H Hᴴ, averaged over the groups. For a user with one port this is maximum-ratio transmission. The training datasets of an export combine a user's two ports the same way.
+**SNR** is that of one layer over all ports (`engine.layer_gain`): per resource-block group the largest eigenvalue of H Hᴴ in double precision, averaged over the groups. For a user with one port this is maximum-ratio transmission. The training datasets of an export combine a user's ports the same way.
 
 ## Polarisation in the page
 
-A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives the arriving field for any station antenna. `/api/link` sends the matrix and the two directions with every drawn path, and `static/js/polar.js` computes the rest in the page, which is why it follows a slider without a request. It works with vectors in the world frame. An element at a given orientation has the field direction f in the direction of a path, the arriving field E is the sum of the traced ports with the station element's share in each, and the element of the user receives f · E. `tests/test_polar.py` checks the ellipse with hand-made fields and the received power against the engine's path powers.
+A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives the arriving field for any station antenna. `/api/link` sends the matrix and the two directions with every drawn path, and `static/js/polar.js` computes the rest in the page, which is why it follows a slider without a request. It works with complex vectors in the world frame. A port has the field f in the direction of a path, summed over its elements. The arriving field E is the sum of the traced ports with the station port's share in each, and a port of the user receives f · E, without a conjugate. `tests/test_polar.py` checks the ellipse with hand-made fields and the received power against the engine's path powers.
+
+## The antenna designer
+
+`static/js/antenna.js` holds what the page has to know of an antenna without asking: the elements of an array, the numbering of ports, how elements radiate, which of them do not fit the diffuse paths, and how large the antenna is. It repeats rules of the engine (`sim/data/antenna.py`), because the picture and the hints have to follow a drag. `tests/test_antennas.py` compares it with the engine for every pattern, polarisation and preset, so a change of either is noticed. Presets and what is allowed come from the engine itself.
+
+The panel (`designer.js`) holds a draft: the common antenna, those of single stations, and copies of it for undo. A preset is kept with its settings, and changing one element turns it into a list. *Apply* writes the draft into `S.settings`, where fields equal to the run's stay null, or into the form of Export. `antennaview.js` draws the draft and tells the panel about picks, moves and turns. `antennadraw.js` is shared with the scene, so an antenna looks alike in both.
+
+Antennas kept under a name are in `antennas.json` in the settings folder of the viewer (`antennas.py`). One that is a preset is kept as its settings and made anew for the carrier of the run. One of single elements keeps its places in metres.
+
+**Near or far.** `wave_centres` in `engine.py` finds where the nearest wave of a link begins: for a path with only mirrors or thin sheets as far away as the path is long, for one with diffraction or diffuse scattering at the nearest such point along it. The power that decides which paths count is the one between all ports.
 
 ## The realistic view
 
@@ -81,10 +91,10 @@ A change that the other side must follow raises `INTERFACE` and `NEEDS` together
 ## Tests
 
 ```
-python -s -m pytest tests -q -p no:cacheprovider        # about four minutes, two projects and the engine needed (below)
+python -s -m pytest tests -q -p no:cacheprovider        # about ten minutes, three projects and the engine needed (below)
 ```
 
-The tests read two projects, `static_32` and `pilot_8s`, from `../rt_projects` (`RTVIEWER_TEST_PROJECTS` for another folder). They are not public, because they contain our scene. Without them only `test_dsp.py` runs. The engine is the one next to the viewer, or `RTV_ENGINE`.
+The tests read three projects, `static_32`, `pilot_8s` and `demo_8s`, from `../rt_projects` (`RTVIEWER_TEST_PROJECTS` for another folder). They are not public, because they contain our scene. Without them only `test_dsp.py` runs. The engine is the one next to the viewer, or `RTV_ENGINE`.
 
 Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then sometimes fails to link a kernel and Dr.Jit ends the process ("could not resolve symbol"), which says nothing about the viewer. Run the file again.
 
@@ -94,6 +104,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_cases.py` | single answers: empty selections, links without paths, pruning, slant pairs, the SNR against a singular value decomposition, refused settings, runs with damaged files |
 | `test_track.py`, `export_check.mjs` | tracking runs against the reader; an export equals the page's channel; stopping, continuing and restarting give the same files; an export whose viewer is gone |
 | `test_steps.py` | runs solved every 0.4, 0.5 and 4 ms, curves stored with a run against its blocks, the stored SNR against the metrics, a user who leaves the scene, users who walk without bodies |
+| `test_antennas.py`, `designer_check.mjs` | on `demo_8s`: page, export and `run.channel` give one channel for an 8-port array, a phone, subarrays, a mixed antenna with circular elements and a station of its own; the run's antennas give the numbers of v2.1.1; the page's antenna model against the engine; the far-field distances on made-up paths; own antennas; the designer in Chrome with mouse and keys |
 | `test_polar.py` | ellipses of hand-made fields, path powers computed in the page against the engine, power of every pair of ports |
 | `test_bench.py` | Simulation: floors and depth against the engine's buildings, a user on a floor as a job that the engine takes, worlds with more people, what the site offers, that every field of a job is on the page or left out for a reason, the job a draft stands for, the switches of the mechanisms, times that fit, setting back, the commands of a saved job, movement in the page against the stored world, the trial client with `fake_trial.py` in place of a GPU and how it is cancelled |
 | `test_runs.py` | what a page may name, the list of runs while servers are slow or away, the steps of a start and what each failure says, giving up, fetching, and who may do it, with the real engine and `fake_ssh.py` in place of a server |
@@ -113,6 +124,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `track.py` | tracking runs: who is where in the world, decoded blocks and previews with their caches, a link at a time as engine paths, curves over time |
 | `tools.py` | how the command line of the engine is called, and the site folder |
 | `newrun.py` | Simulation: passes the page's job to the engine, has it make worlds and files of users, reads meshes and worlds for the map, writes the commands |
+| `antennas.py` | the designer: presets of the engine, and the antennas kept under a name |
 | `computers.py`, `there.py` | this computer and the servers: how their engines are asked, which ones are in use, and the program that a server runs for it |
 | `runs.py`, `processtree.py` | the list of runs, starting, steering and fetching; ending a script with all it started |
 | `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
@@ -126,6 +138,8 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/world.js`, `reference.js`, `projectmenu.js`, `saveview.js`, `controls.js` | a tracking run in the scene, comparing, the project menu, saving images and numbers, small form controls |
 | `static/js/dsp.js` | the computations of the channel views (beam domain, antenna grids), also run by the tests |
 | `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
+| `static/js/antenna.js`, `antennadraw.js` | what an antenna is and how it radiates, and how it is drawn |
+| `static/js/designer.js`, `antennaview.js`, `antennarow.js` | the antenna designer: its panel, its picture, and the row in Parameters and Export that opens it |
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
 | `static/js/benchusers.js`, `floorplan.js` | step 3: who takes part, the buildings, the plan of a floor, and whoever is to be added to a world |

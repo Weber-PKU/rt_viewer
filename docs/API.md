@@ -16,6 +16,10 @@ All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32,
 | `GET /api/track/mesh?run=<run>&part=<name>` | a PLY of `scene/agents/` |
 | `GET /api/scene?run=<run>&file=<name>.ply` | the PLY file of the radio mesh (other files of `scene/` are not served) |
 | `POST /api/link` | body `{run, link, settings, want_h}` (and `tick` for a tracked run), see below |
+| `GET /api/antennas` | the designer: `presets` (each with its settings and ready-made choices), `patterns` and `polarizations` of elements in words, all as the engine's `presets.py` has them, and `own`, the antennas kept under a name (empty in a viewer that is read only) |
+| `POST /api/antennas/build` | body `{preset, params, carrier_hz}`: `antenna`, as `settings.bs` takes it, and `outline`, boxes `{center, size}` in metres to draw behind it |
+| `POST /api/antennas/save` | body `{name, for: "station" or "user", carrier_hz}` with `{preset, params}` or `{antenna, outline}`: keeps an antenna for every project, over one of the same name only with `replace`. Returns `own` |
+| `POST /api/antennas/rename`, `/delete` | body `{name, to}` and `{name}`. Return `own` |
 | `POST /api/preload` | body `{run, station}`: load a run's stations in the background |
 | `GET /api/about` | this viewer's version, its environment, and `tools`: the engine it uses (path, commit, interface) with `problem` when they do not fit |
 | `GET /api/track/motion?run=<run>` | the movement of a tracking run's world: `state` [steps, rows, 8] (x, y, z, yaw and their rates per second) and `present` every `step_ms`, `agents` (id, class, asset, and for a person inside `building` and `floor`, 1 for the ground floor) and `users` (id, row, mount). The rows of `state` are the agents, then the users who walk without a body |
@@ -49,9 +53,11 @@ A `computer` is `{alias, projects, remote}`, a server by its name for ssh, the f
 `settings` overrides any part of the defaults (`defaults` in `/api/run`, `DEFAULTS` in `engine.py`). `null` means "as in the run". An invalid or unknown field is named in the 400 answer.
 
 ```
-bs:           num_rows, num_cols, vertical_spacing, horizontal_spacing (wavelengths), pattern, polarization,
+bs:           num_rows, num_cols, vertical_spacing, horizontal_spacing (wavelengths), pattern, polarization, or
+              elements [{position, orientation_deg, pattern, polarization, port, gain_db, phase_deg}] and unit ("m", "wavelength");
               orientation_deg [azimuth, downtilt, roll]
-ue:           pattern, polarization, orientation_deg [yaw, pitch, roll]
+ue:           the same; orientation_deg [yaw, pitch, roll]
+stations:     {name: antenna} for stations with an antenna of their own, which take nothing from bs
 motion:       speed_kmh (3), heading_deg (0)
 freq:         num_prb (1-275), scs_khz (15, 30, 60, 120), rbg_size
 time:         span_ms (100), step_ms (1)        span 0 gives the single instant t = 0; at most 2001 frames
@@ -59,22 +65,26 @@ noise:        p_tot_dbm (44), nf_db (9), iot_db (20), noise_dbm_hz (-174)
 tau_ref:      "absolute" | "los"
 filters:      classes [los, specular, diffraction, diffuse], depths (null = all), materials_off [], prune_channel
 draw:         n (100), rel_db (-40), basis ("panel" | "omni"), diffuse_points
-port:         q (user slant), s (station slant), m (element of the time x frequency view)
+port:         user, station (the pair of ports in views that show one, counted from 0)
 ```
+
+The antennas are those of an export request, checked by the same code of the engine ([Antennas](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/antennas.md)). Ports count the first feeds of all elements, then the second ones. The ports of one *feed* are, for elements with two polarisations, those of one of them.
 
 The response of `/api/link`:
 
 | Field | Content |
 |---|---|
 | `link`, `station`, `stored_metrics` | the link, its station and its row of `metrics.json` |
-| `settings`, `resolved` | the merged settings, and what they resolve to: arrays, orientations, velocity, carrier and wavelength, frequencies of the PRBs and RBGs, SCS, frame times with the effective span and step, reference delay, the clamped ports, the power basis (slant pair, ranking basis), the time over which the frames hold |
+| `settings`, `resolved` | the merged settings, and what they resolve to: `bs_array` and `ue_array` (an array, or its `elements` in metres), `station_antenna` and `user_antenna` (`ports`, `elements`, `aperture_m`, `far_field_m`, and `feeds`, the number of ports of each feed), orientations, velocity, carrier and wavelength, frequencies of the PRBs and RBGs, SCS, frame times with the effective span and step, reference delay, the clamped ports, the power basis (pair of ports, ranking basis), the time over which the frames hold |
 | `diffuse_excluded`, `excluded_passes`, `warnings`, `no_power` | whether the diffuse pass was left out of the channel and why; the other warnings (coarser step, metrics unavailable, frames beyond 0.25 m); whether no selected path enters the channel |
+| `misfit` | why the diffuse pass was left out, or null: the engine's sentence `why`, how many `elements` `of` the station's do not fit, and which ones by `polarization` and by `orientation` |
+| `far_field` | for `station` and `user`: `aperture_m`, `need_m` (2D²/λ), `nearest`, the path whose wave begins nearest (`distance_m`, `i`, `pass`, `cls`, `types`, `at`, the interaction it begins at or null for the whole path, and its `material`), and `error_deg`, by how much the phase of the outermost element is off for it. Only paths with at least 1 % of the power between all ports count. `without_points`: how many of these could not be judged because their points are not stored, and their share of the power |
 | `classes`, `materials`, `counts` | path counts by class, interaction count, material and pass: all paths and those in the effective selection; `total.filtered` counts the paths that pass the filters before pruning |
 | `shares` | per basis (`panel`, `omni`): shares by class, interaction count and material over all paths, the share held by the effective selection, the total power; all null for a link without power |
 | `spectra` | per view (`delay`, `aod_az`, `aoa_az`, `aod_el`, `aoa_el`, `doppler`): bin range, label, and power per class and bin `[4, bins]` for both bases, effective selection only; `delay.overflow` is the share of the selected power beyond the window, `doppler.unknown` the share of paths without a stored shift |
-| `metrics` | `omni`: `propagation_metrics` of the effective selection. `panel`: panel power, SNR, eType II loss and participation ratio per frame (null where the frame has no power) |
+| `metrics` | `omni`: `propagation_metrics` of the effective selection. `panel`, per frame, null where it has no power: panel power, eType II loss and participation ratio of the chosen user port and the station ports of one feed, the SNR over all ports, and `port_pair_db` [frame][user feed][station feed], the mean power between them |
 | `paths` | `rays` (the drawn paths: points, class, interaction types and materials, delay, power in both bases and relative to the strongest, departure and arrival angles, Doppler (`fd_hz`: in a tracked run the solved shift, null where the run stores none), and for its polarisation the traced matrix `m` [user port][station port] with the unit directions `kt` and `kr`), `scatter` (diffuse scatter points and their relative power), the ranking basis and why it fell back to omni, counts of selected, drawable and drawn paths and points |
-| `channel` | `H` [frames, PRBs, ports] with the indices and times of the frames it holds, `tf` [frames, PRBs] for one element, the port layout (Q, S, rows, cols) |
+| `channel` | `H` [frames, PRBs, ports] with the indices and times of the frames it holds, `tf` [frames, PRBs] for the chosen pair of ports, `port_power_db` [frames, user port, station port], and the layout: `user_ports`, `station_ports`, `user_feeds`, `station_feeds`, and `rows`, `cols` (null for a list of elements). Ports run over the user's first, then the station's |
 | `H0` | the channel at the RBG centres and t = 0 [RBGs, ports], the counterpart of `H.npy` |
 | `timing` | seconds spent loading, on the antenna terms, on the channel and on the paths |
 
@@ -84,7 +94,7 @@ The body of the first four is `{spec}`: the run id (`run`), a `name` for the fol
 
 | Request | Returns |
 |---|---|
-| `POST /api/export/plan` | shape, axes, frequency and antenna facts, `station_gain` and `links_computed` (more than `links` when the power of every station is asked for), size and time of the export, how the time is known (`test`, `earlier`, `typical`), and `blocked` when this computer cannot do it. A request that cannot be carried out is answered with 400 and the reason |
+| `POST /api/export/plan` | shape, axes, frequency and antenna facts (`station_antennas` by name, `user_antenna`), `station_gain` and `links_computed` (more than `links` when the power of every station is asked for), size and time of the export, how the time is known (`test`, `earlier`, `typical`), and `blocked` when this computer cannot do it. A request that cannot be carried out is answered with 400 and the reason |
 | `POST /api/export/test` | tries a small piece in the background. `plan` then uses the result |
 | `POST /api/export/start` | starts the export and returns its state |
 | `POST /api/export/server` | `text`: the same export as commands for the server that made the run |

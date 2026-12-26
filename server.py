@@ -47,7 +47,7 @@ import track  # noqa: E402
 
 STATIC = HERE / "static"
 STAMP = str(int(time.time()))     # static URLs carry it, so a restarted server is never hidden by the browser cache
-MAX_BODY = 1 << 20
+MAX_BODY = 4 << 20                  # two stations with a list of 4096 elements each
 READ_S = 20                       # a request must have arrived, with its body, after this time
 WRITE_S = 60                      # each MiB of an answer must have left after this time
 LINGER_S = 2                      # how long the rest of a refused request is still taken in, so that the answer arrives
@@ -55,7 +55,7 @@ REQUESTS = 64                     # answered at the same time; one more is told 
 REFUSALS = 16                     # told so at the same time; beyond that a connection is closed without a word
 WORKERS = 8                       # of the requests, how many may compute, load data or run the engine's tools at the same time
 TURN_S = 60                       # how long a request waits for one of these places
-COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
+COSTLY = {"/api/link", "/api/antennas/build", "/api/antennas/save", "/api/preload", "/api/run", "/api/export/plan", "/api/export/server", "/api/export/test", "/api/export/start",
           "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/more", "/api/new/drop", "/api/new/save", "/api/new/brief", "/api/sim/doctor"}
 # What changes files, takes a GPU for work of its own, runs code or reaches another computer: only for someone at this computer, or with the
 # access key.

@@ -2,7 +2,7 @@
 
 The page uses this interface, and scripts can too. The server listens on `http://localhost:8765` by default and accepts requests from its own page or from programs, not from other web sites.
 
-All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32, with complex values as a trailing [re, im] axis. POST bodies are JSON (`Content-Type: application/json`, at most 1 MiB). Errors carry `{error}` with status 400 (invalid request or settings), 401 (the access key is missing), 403 (another host or origin, or the viewer is read only), 404 (unknown run, link or path), 408 (the request did not arrive within 20 s), 413 (body too large), 415 (not JSON), 422 (the run's files are inconsistent or unsupported) or 503 (too many requests at the same time: 64 are answered, 8 of them may compute or load data).
+All responses are JSON. Arrays are `{dtype, shape, b64}`: little-endian float32, with complex values as a trailing [re, im] axis. POST bodies are JSON (`Content-Type: application/json`, at most 4 MiB). Errors carry `{error}` with status 400 (invalid request or settings), 401 (the access key is missing), 403 (another host or origin, or the viewer is read only), 404 (unknown run, link or path), 408 (the request did not arrive within 20 s), 413 (body too large), 415 (not JSON), 422 (the run's files are inconsistent or unsupported) or 503 (too many requests at the same time: 64 are answered, 8 of them may compute or load data).
 
 | Request | Returns |
 |---|---|

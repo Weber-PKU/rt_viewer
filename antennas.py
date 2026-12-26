@@ -11,6 +11,7 @@ import json
 import os
 import threading
 import time
+import unicodedata
 
 import engine
 import projects
@@ -34,12 +35,13 @@ def build(b: dict) -> dict:
     params = b.get("params") or {}
     if not isinstance(params, dict):
         raise BadRequest("params must be an object")
-    return _engine(lambda p: p.build(str(b.get("preset")), params, _carrier(b)))
+    return _engine("presets", lambda p: p.build(str(b.get("preset")), params, _carrier(b)))
 
 
 def own() -> list:
     try:
-        return _read()
+        with _LOCK:                                    # Windows does not replace a file that is being read
+            return _read()
     except BadRequest:                                 # said when something is to be written
         return []
 
@@ -57,14 +59,10 @@ def save(b: dict) -> list:
         if not isinstance(antenna, dict):
             raise BadRequest("antenna must be an object")
         antenna = {k: v for k, v in antenna.items() if v is not None}
-        if unknown := sorted(set(antenna) - set(engine.ANTENNA)):
-            raise BadRequest(f"an antenna has no field {unknown[0]!r}")
+        _engine("exportspec", lambda x: x.check_antenna(antenna, _carrier(b)))                  # refuses what a request would
+        engine._angles(antenna.get("orientation_deg"), "antenna.orientation_deg")
         kept.update(antenna=antenna, outline=_outline(b.get("outline")))
-    made = _engine(lambda p: p.as_elements(antenna, _carrier(b)))
-    for e in made["elements"]:                         # another name may be registered in Sionna, and the page could not draw it
-        if not reader.load().module("antenna").known(e["pattern"]):
-            raise BadRequest(f"there is no element pattern {e['pattern']!r}")
-    kept["elements"] = len(made["elements"])
+    kept["elements"] = len(_engine("presets", lambda p: p.as_elements(antenna, _carrier(b)))["elements"])
     with _LOCK:
         rows = _read()
         if any(r["name"] == name for r in rows) and not b.get("replace"):
@@ -118,9 +116,9 @@ def _write(rows: list) -> list:
 
 
 # ----------------------------------------------------------------------------------------------- what a body may hold
-def _engine(ask):
+def _engine(module: str, ask):
     try:
-        return ask(reader.load().module("presets"))
+        return ask(reader.load().module(module))
     except (ValueError, TypeError, KeyError) as e:
         raise BadRequest(str(e)) from None
 
@@ -133,6 +131,8 @@ def _name(v) -> str:
     v = " ".join(v.split()) if isinstance(v, str) else ""
     if not 0 < len(v) <= LONGEST:
         raise BadRequest(f"a name needs 1 to {LONGEST} letters")
+    if any(unicodedata.category(c) == "Cc" for c in v):
+        raise BadRequest("a name holds no control characters")
     return v
 
 
@@ -150,4 +150,7 @@ def _outline(boxes) -> list | None:
     if not good:
         raise BadRequest("outline must be a list of boxes")
     three = lambda v, what: [engine._num(x, what, -1e4, 1e4) for x in v] if isinstance(v, list) and len(v) == 3 else engine._num(None, what)
-    return [{"center": three(x.get("center"), "outline[].center"), "size": three(x.get("size"), "outline[].size")} for x in boxes]
+    out = [{"center": three(x.get("center"), "outline[].center"), "size": three(x.get("size"), "outline[].size")} for x in boxes]
+    if any(min(x["size"]) < 0 or max(x["size"]) == 0 for x in out):
+        raise BadRequest("outline[].size must be three lengths, none negative and not all 0")
+    return out

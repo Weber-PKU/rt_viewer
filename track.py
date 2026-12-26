@@ -581,9 +581,10 @@ class Service:
         s, sy = engine.merge(engine.DEFAULTS, settings or {}), info.system()
         same = lambda ask, have: all(v is None or v == have.get(k) for k, v in ask.items() if k != "orientation_deg")
         f, fr = s["filters"], s["freq"]
-        own = np.degrees(np.asarray(info.stations[link["station"]]["orientation"], float))
-        turned = s["bs"].get("orientation_deg")
-        if (not same(s["bs"], sy["panel"]) or not same(s["ue"], sy["ue"]) or s["ue"].get("orientation_deg") is not None
+        own, stations = np.degrees(np.asarray(info.stations[link["station"]]["orientation"], float)), s.get("stations") or {}
+        bs = (stations[link["station"]] or {}) if link["station"] in stations else s["bs"]          # one of its own takes nothing from bs
+        turned = bs.get("orientation_deg")
+        if (not same(bs, sy["panel"]) or not same(s["ue"], sy["ue"]) or s["ue"].get("orientation_deg") is not None
                 or turned is not None and np.abs(np.asarray(turned, float) - own).max() > 1e-6
                 or not same({"num_prb": fr.get("num_prb"), "rbg_size": fr.get("rbg_size"),
                              "scs_hz": None if fr.get("scs_khz") is None else fr["scs_khz"] * 1e3}, sy)

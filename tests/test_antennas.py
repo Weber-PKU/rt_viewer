@@ -131,6 +131,19 @@ def test_what_the_engine_refuses_the_page_refuses(store):
             E.compute_link(store, RUN, 0, bad, tick=0, want_h=False)
 
 
+@pytest.mark.parametrize("own, as_the_run", [({"num_rows": 1, "num_cols": 1, "pattern": "iso", "polarization": "V"}, False), ({"orientation_deg": [0, 0, 0]}, False), ({}, True), (None, True)])
+def test_the_snr_over_time_is_that_of_the_stations_own_antenna(store, own, as_the_run):
+    """What the run stores is for its own antennas. A station with one of its own, or turned, is computed, also when bs says something else."""
+    import track
+    svc, run = track.service(store), store.run(RUN)
+    link = next(l for l in run.links if l["station"] == "J")
+    assert (svc.stored_gain(run, link, {"stations": {"J": own}}) is not None) == as_the_run
+    assert (svc.stored_gain(run, link, {"bs": {"num_rows": 2}, "stations": {"J": own}}) is not None) == as_the_run                 # it takes nothing from bs
+    assert svc.stored_gain(run, link, {"stations": {"N": {"num_rows": 1}}}) is not None and svc.stored_gain(run, link, {"bs": {"num_rows": 2}}) is None
+    page = E.compute_link(store, RUN, link["id"], {"stations": {"J": own}}, tick=0, want_h=False)["metrics"]["panel"]["snr_db"][0]
+    assert (abs(page - BEFORE[5, 0][0]) < 1e-4) == as_the_run
+
+
 def test_the_ports_shown_stay_within_the_antennas(store):
     r = E.compute_link(store, RUN, 6, {"port": {"user": 99, "station": 99}, "ue": preset("handheld")}, tick=100)
     assert r["resolved"]["port"] == {"user": 7, "station": 63} and r["channel"]["station_feeds"] == [32, 32] and r["channel"]["user_feeds"] == [8]
@@ -276,7 +289,9 @@ def test_own_antennas_are_kept_renamed_and_deleted(own):
 def test_own_antennas_refuse_what_no_request_may_hold(own):
     good = {"antenna": preset("cpe"), "carrier_hz": CARRIER}
     for bad, says in (({"name": ""}, "name"), ({"name": "x" * 61}, "name"), ({"antenna": {"elements": []}}, "at least one"), ({"antenna": 5}, "object"), ({"carrier_hz": None}, "carrier"),
-                      ({"antenna": {"elements": [{"pattern": "horn"}]}}, "horn"), ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
+                      ({"antenna": {"elements": [{"pattern": "horn"}]}}, "horn"), ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"outline": [{"center": [0, 0, 0], "size": [0, 0, 0]}]}, "size"), ({"outline": [{"center": [0, 0, 0], "size": [1, -1, 1]}]}, "size"),
+                      ({"name": "a\x00b"}, "control"), ({"name": "\x1b[31mred"}, "control"), ({"antenna": {**preset("cpe"), "orientation_deg": "NOT_ANGLES"}}, "orientation_deg"),
+                      ({"antenna": {**preset("cpe"), "orientation_deg": [0, float("nan"), 0]}}, "orientation_deg"), ({"antenna": {"num_rows": 2, "vertical_spacing": -5.0}}, "vertical_spacing"), ({"antenna": {"num_cols": 65}}, "num_cols"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
         with pytest.raises(E.BadRequest, match=says):
             antennas.save({"name": "x", **good, **bad})
     assert antennas.own() == []
@@ -285,6 +300,29 @@ def test_own_antennas_refuse_what_no_request_may_hold(own):
     with pytest.raises(E.BadRequest, match="repair"):
         antennas.save({"name": "x", **good})
     assert own.read_text() == "{ broken" and antennas.own() == []
+
+
+
+def test_own_antennas_can_be_read_while_they_are_written(own):
+    """Windows refuses to replace a file that somebody reads at that moment."""
+    import threading
+    said, done = [], threading.Event()
+
+    def look():
+        while not done.is_set():
+            said.append(len(antennas.own()))
+    readers = [threading.Thread(target=look) for _ in range(4)]
+    antennas.save({"name": "0", "preset": "cpe", "carrier_hz": CARRIER})
+    for t in readers:
+        t.start()
+    try:
+        for k in range(1, 40):
+            antennas.save({"name": str(k), "preset": "cpe", "carrier_hz": CARRIER})
+    finally:
+        done.set()
+        for t in readers:
+            t.join()
+    assert min(said) >= 1 and len(antennas.own()) == 40
 
 
 def test_the_engine_makes_every_preset_that_is_offered():

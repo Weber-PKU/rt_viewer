@@ -45,7 +45,7 @@ Click the antenna of a station or of the user in the scene, or its row under *Pa
 
 **Presets** come first. The buttons are ready-made antennas, for example *2 × 2 V/H, 8 ports* for the user. The list below them has every kind: one element, an array, a line, a ring, several panels, subarrays whose elements share ports, the phone of 3GPP with eight places and the losses by a hand, and a fixed terminal. Each shows its few settings. When a setting does not go with the others, for example panels that would overlap, the panel says why and keeps what you typed, and the antenna stays the last one that could be made.
 
-**The picture** shows the elements on the thing they stand on. The coloured lines are the field directions, one colour for each polarisation, and a ring with an arrow head is a circular one. x is where the antenna looks, y its left, z up. *Gain* draws the radiation of the chosen element or of all ports sent together with equal shares. Length and colour count the dB down to 30 dB below the peak.
+**The picture** shows the elements on the thing they stand on. The coloured lines are the field directions, one colour for each polarisation, and a ring with an arrow head is a circular one. x is where the antenna looks, y its left, z up. *Gain* draws the radiation of the chosen element or of all ports sent together with equal shares. Length and colour count the dB down to 30 dB below the peak. For very many elements of your own the peak is marked *about*, because a very narrow beam can lie between the directions that are tried.
 
 **Elements and ports** opens the numbers behind it. A change here turns the preset into elements of your own.
 
@@ -60,7 +60,7 @@ Click the antenna of a station or of the user in the scene, or its row under *Pa
 
 **Each station its own**, at the top for stations, lists them. A station either takes the common antenna or gets one that you design for it alone.
 
-**Keep as…** saves the antenna under a name. It then stands under *My antennas* in every project. Loading the page again forgets the antennas that were applied, and those kept under a name stay.
+**Keep as…** saves the antenna under a name. It then stands under *My antennas* in every project. One marked *unusable* was damaged or comes from another version: choose it to see why, and delete it if you like. Loading the page again forgets the antennas that were applied, and those kept under a name stay.
 
 A draft that you have not applied stays when you close the panel or look at something else. The row under *Parameters* then says *draft*, and the designer goes on with it, undo included.
 

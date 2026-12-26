@@ -271,36 +271,54 @@ def own(tmp_path, monkeypatch):
 
 def test_own_antennas_are_kept_renamed_and_deleted(own):
     list_ = {"antenna": preset("ring"), "outline": [{"center": [0, 0, 0], "size": [0.1, 0.1, 0.04]}], "carrier_hz": CARRIER, "for": "station"}
-    antennas.save({"name": "  my   ring ", **list_})
-    rows = antennas.save({"name": "Arr", "preset": "array", "params": {"num_rows": 2}, "carrier_hz": CARRIER, "for": "user"})
-    assert [(r["name"], r["for"], r["elements"]) for r in rows] == [("Arr", "user", 4), ("my ring", "station", 8)] == [(r["name"], r["for"], r["elements"]) for r in antennas.own()]
+    first = antennas.save({"name": "  my   ring ", **list_})
+    r = antennas.save({"name": "Arr", "preset": "array", "params": {"num_rows": 2}, "carrier_hz": CARRIER, "for": "user"})
+    rows = r["own"]
+    assert [(x["name"], x["for"]) for x in rows] == [("Arr", "user"), ("my ring", "station")] and rows == antennas.own()["own"] and r["item"] == {"name": "Arr", "rev": rows[0]["rev"]}
+    assert first["at"] < r["at"] < antennas.own()["at"]                                             # answers can be put in order
     assert rows[0]["params"] == {"num_rows": 2} and "antenna" not in rows[0] and rows[1]["antenna"]["elements"] == list_["antenna"]["elements"]
     with pytest.raises(E.BadRequest, match="already"):
         antennas.save({"name": "Arr", **list_})
-    assert len(antennas.save({"name": "Arr", "replace": True, **list_})) == 2
+    for no in ("false", "true", 1, 0, []):
+        with pytest.raises(E.BadRequest, match="true or false"):
+            antennas.save({"name": "Arr", "replace": no, **list_})
+    with pytest.raises(E.BadRequest, match="already"):
+        antennas.save({"name": "Arr", "replace": False, **list_})
+    assert antennas.own()["own"] == rows
+    new = antennas.save({"name": "Arr", "replace": True, **list_})
+    assert len(new["own"]) == 2 and new["item"]["rev"] != rows[0]["rev"]                              # another antenna under the same name
+    with pytest.raises(E.BadRequest, match="changed meanwhile"):
+        antennas.delete({"name": "Arr", "rev": rows[0]["rev"]})
     with pytest.raises(E.BadRequest, match="already"):
         antennas.rename({"name": "Arr", "to": "my ring"})
-    assert [r["name"] for r in antennas.rename({"name": "Arr", "to": "Zed"})] == ["my ring", "Zed"]
-    assert [r["name"] for r in antennas.delete({"name": "my ring"})] == ["Zed"]
+    z = antennas.rename({"name": "Arr", "rev": new["item"]["rev"], "to": "Zed"})
+    assert [x["name"] for x in z["own"]] == ["my ring", "Zed"] and z["item"] == {"name": "Zed", "rev": new["item"]["rev"]}
+    assert [x["name"] for x in antennas.delete({"name": "my ring"})["own"]] == ["Zed"]
     with pytest.raises(E.NotFound):
         antennas.delete({"name": "my ring"})
 
 
-def test_own_antennas_refuse_what_no_request_may_hold(own):
-    good = {"antenna": preset("cpe"), "carrier_hz": CARRIER}
-    for bad, says in (({"name": ""}, "name"), ({"name": "x" * 61}, "name"), ({"antenna": {"elements": []}}, "at least one"), ({"antenna": 5}, "object"), ({"carrier_hz": None}, "carrier"),
-                      ({"antenna": {"elements": [{"pattern": "horn"}]}}, "horn"), ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"outline": [{"center": [0, 0, 0], "size": [0, 0, 0]}]}, "size"), ({"outline": [{"center": [0, 0, 0], "size": [1, -1, 1]}]}, "size"),
-                      ({"name": "a\x00b"}, "control"), ({"name": "\x1b[31mred"}, "control"), ({"antenna": {**preset("cpe"), "orientation_deg": "NOT_ANGLES"}}, "orientation_deg"),
-                      ({"antenna": {**preset("cpe"), "orientation_deg": [0, float("nan"), 0]}}, "orientation_deg"), ({"antenna": {"num_rows": 2, "vertical_spacing": -5.0}}, "vertical_spacing"), ({"antenna": {"num_cols": 65}}, "num_cols"), ({"antenna": {"num_rows": 1000000000}}, "num_rows"), ({"antenna": {"num_rows": True}}, "num_rows"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
-        with pytest.raises(E.BadRequest, match=says):
-            antennas.save({"name": "x", **good, **bad})
-    assert antennas.own() == []
-    own.parent.mkdir(parents=True, exist_ok=True)
-    own.write_text("{ broken")
-    with pytest.raises(E.BadRequest, match="repair"):
-        antennas.save({"name": "x", **good})
-    assert own.read_text() == "{ broken" and antennas.own() == []
+def test_what_is_kept_is_what_the_engine_makes_of_it(own):
+    """Whole numbers written as 2.0 and empty fields are put right; what an array leaves out stays out, for the run to fill in."""
+    kept = antennas.save({"name": "part", "antenna": {"num_rows": 2.0, "num_cols": None, "pattern": "iso"}, "carrier_hz": CARRIER})["own"][0]
+    assert kept["antenna"] == {"num_rows": 2, "pattern": "iso"} and type(kept["antenna"]["num_rows"]) is int
+    assert json.loads(own.read_text())[0]["antenna"] == {"num_rows": 2, "pattern": "iso"}
 
+
+def test_a_file_of_another_age_is_read_with_care(own):
+    good, ring = {"name": "good", "antenna": {"num_rows": 2.0, "num_cols": None}, "for": "user"}, preset("ring")
+    rows = [good, {"name": "Missing"}, {"name": "no such", "preset": "horn", "params": {}}, {"name": "bad fields", "preset": "array", "params": {"num_rows": 0}}, {"name": "huge", "antenna": {"num_rows": 1000000000}},
+            {"name": "flat", "antenna": ring, "outline": [{"center": [0, 0, 0], "size": [0, 0, 0]}]}, {"name": "turned", "antenna": {**ring, "orientation_deg": [21, 12, 60]}}, {"name": "a\x00b", "antenna": ring}, 5, {"antenna": ring}]
+    own.parent.mkdir(parents=True)
+    own.write_text(json.dumps(rows))
+    told = antennas.own()["own"]
+    assert told[0]["antenna"] == {"num_rows": 2} and "problem" not in told[0] and all(x["problem"] and "antenna" not in x and x["rev"] for x in told[1:])
+    assert json.loads(own.read_text()) == rows                                                         # looking changes nothing
+    antennas.save({"name": "new", "preset": "cpe", "carrier_hz": CARRIER})
+    assert all(r in json.loads(own.read_text()) for r in rows)                                         # nor does saving another
+    for x in told[1:]:
+        antennas.delete({"name": x["name"], "rev": x["rev"]})
+    assert [x["name"] for x in antennas.own()["own"]] == ["good", "new"]
 
 
 def test_own_antennas_can_be_read_while_they_are_written(own):
@@ -310,7 +328,7 @@ def test_own_antennas_can_be_read_while_they_are_written(own):
 
     def look():
         while not done.is_set():
-            said.append(len(antennas.own()))
+            said.append(len(antennas.own()["own"]))
     readers = [threading.Thread(target=look) for _ in range(4)]
     antennas.save({"name": "0", "preset": "cpe", "carrier_hz": CARRIER})
     for t in readers:
@@ -322,7 +340,7 @@ def test_own_antennas_can_be_read_while_they_are_written(own):
         done.set()
         for t in readers:
             t.join()
-    assert min(said) >= 1 and len(antennas.own()) == 40
+    assert min(said) >= 1 and len(antennas.own()["own"]) == 40
 
 
 def test_the_engine_makes_every_preset_that_is_offered():
@@ -367,7 +385,7 @@ def test_the_designer_over_http(served, monkeypatch):
     assert req(served, "GET", "/api/antennas")[1]["own"] == [] and req(served, "POST", "/api/antennas/build", {"preset": "ring", "carrier_hz": CARRIER})[0] == 200
     for what in ("save", "rename", "delete"):
         assert req(served, "POST", f"/api/antennas/{what}", {"name": "a", "to": "c"})[0] == 403
-    assert [r["name"] for r in antennas.own()] == ["a"]
+    assert [r["name"] for r in antennas.own()["own"]] == ["a"]
 
 
 def in_chrome(script: str, *args) -> list[dict]:

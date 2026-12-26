@@ -556,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/antennas/build":                  # a preset with its settings, for a carrier
             return self._json(antennas.build(b))
         if u.path in ("/api/antennas/save", "/api/antennas/rename", "/api/antennas/delete"):
-            return self._json({"own": getattr(antennas, u.path.rsplit("/", 1)[1])(b)})
+            return self._json(getattr(antennas, u.path.rsplit("/", 1)[1])(b))
         if u.path == "/api/track/world":                     # agents and UEs at a tick of a tracked run
             return self._json(track.service(self.store).world_at(self._need(b, "run"), self._need(b, "tick")))
         if u.path == "/api/track/series":                    # power over time of a link (a background job; poll with from)

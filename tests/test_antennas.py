@@ -94,6 +94,24 @@ def test_page_export_and_reader_give_one_channel(store, tmp_path, case):
         assert H.shape == (14, users, stations[s]) and np.linalg.norm(page - H.reshape(page.shape)) < 1e-5 * np.linalg.norm(page)
 
 
+# What v2.1.1 said with the antennas of the run: (link, ms) -> SNR, panel power, power between the second polarisations, total through the pair of ports,
+# eType II loss and path gain, all in dB.
+BEFORE = {(0, 0): (31.72897, -103.125008, -101.870318, -102.673763, -5.386758, -105.354409), (0, 3210): (31.529881, -102.921136, -102.263826, -103.059435, -5.142955, -105.865824),
+          (5, 0): (34.842704, -101.431318, -101.599738, -97.918354, -2.275193, -82.427963), (10, 3210): (46.665328, -89.089251, -93.584466, -84.173445, -9.893967, -86.525645)}
+
+
+@pytest.mark.parametrize("at", BEFORE)
+def test_with_the_antennas_of_the_run_every_number_is_as_before(store, at):
+    run = store.run(RUN)
+    r = E.compute_link(store, RUN, at[0], {}, tick=at[1], want_h=False)
+    p = r["metrics"]["panel"]
+    assert (p["snr_db"][0], p["panel_power_db"][0], p["port_pair_db"][0][1][1], r["shares"]["panel"]["total_db"], p["et2_loss_db"][0], r["metrics"]["omni"]["path_gain_db"]) == pytest.approx(BEFORE[at], abs=2e-5)
+    H = run.data.channel(at[0], at[1])
+    assert np.linalg.norm(dec(r["H0"]).reshape(H.shape) - H) < 1e-5 * np.linalg.norm(H)
+    named = E.compute_link(store, RUN, at[0], {"bs": run.system()["panel"], "ue": run.system()["ue"]}, tick=at[1], want_h=False)
+    assert named["H0"] == r["H0"] and named["metrics"] == r["metrics"]
+
+
 @pytest.mark.parametrize("shape", [(1, 4), (2, 64), (3, 8), (8, 3), (8, 64)])
 def test_layer_gain_for_any_number_of_ports(shape):
     import torch
@@ -120,3 +138,197 @@ def test_the_ports_shown_stay_within_the_antennas(store):
     pair = np.array(r["metrics"]["panel"]["port_pair_db"])
     assert each.shape == (1, 8, 64) and pair.shape == (1, 1, 2)
     assert np.allclose(10 * np.log10((10 ** (each[0, :, :32].astype(float) / 10)).mean()), pair[0, 0, 0], atol=1e-3)
+
+
+# ----------------------------------------------------------------------------------------------- what the page works out by itself
+KINDS = [p["id"].replace("<n>", n) for p in PRESETS.PATTERN_INFO for n in (("1", "4", "40") if "<" in p["id"] else ("",))]
+LISTS = {"array": {"num_rows": 3, "num_cols": 2, "vertical_spacing": 0.7, "horizontal_spacing": 0.5, "pattern": "tr38901", "polarization": "cross"}, "mixed": MIXED,
+         **{name: preset(name) for name in ("ring", "panels", "subarrays", "handheld", "cpe")}}
+spec = lambda a: ANT.Antenna.of(a if "elements" in a else LIB.ArraySpec.from_dict(a), LAM)
+
+
+def directions(n: int) -> np.ndarray:
+    k = np.random.default_rng(3).normal(size=(n, 3))
+    return np.concatenate([k / np.linalg.norm(k, axis=1, keepdims=True), np.eye(3), -np.eye(3)])
+
+
+@needs_node
+def test_every_element_there_is_radiates_as_in_the_engine():
+    k = directions(300)
+    asked = [{"elements": [{"pattern": p, "polarization": q, "orientation_deg": [30, -20, 50], "gain_db": -2}]} for p in KINDS for q in ANT.FEEDS]
+    got = np.array(run_js("return given.asked.map(a => Array.from(A.gainTogether(A.model(a, given.lam), given.k)))", {"asked": asked, "lam": LAM, "k": k.ravel().tolist()}))
+    for a, mine in zip(asked, got):
+        x = spec(a)
+        want = ANT.gain(x, k, LAM, np.full(x.num_ports, x.num_ports ** -0.5))
+        assert np.abs(mine - want).max() < 3e-4 * max(want.max(), 1), a["elements"][0]                       # the patch is normalised by an integral in both
+
+
+@needs_node
+@pytest.mark.parametrize("name", LISTS)
+def test_the_model_of_the_page_is_that_of_the_engine(name):
+    a, k = LISTS[name], directions(200)
+    x = spec(a)
+    m = run_js("""const m = A.model(given.a, given.lam); return { ports: m.ports, n: m.numPorts, feeds: m.feeds, at: m.elements.map(e => e.position), weights: m.weights, wide: A.apertureM(m),
+        gain: Array.from(A.gainTogether(m, given.k)), again: A.model(A.asList(given.a, given.lam), given.lam).ports, far: A.farFieldM(A.apertureM(m), given.lam), off: A.phaseErrorDeg(A.apertureM(m), given.lam, 7) }""",
+               {"a": a, "lam": LAM, "k": k.ravel().tolist()})
+    assert m["ports"] == m["again"] == x.ports.tolist() and m["n"] == x.num_ports and m["feeds"] == E.blocks(x)
+    assert np.allclose(m["at"], x.positions, atol=1e-12) and np.allclose(np.array(m["weights"]) @ [1, 1j], x.weights)
+    want = ANT.gain(x, k, LAM, np.full(x.num_ports, x.num_ports ** -0.5))
+    assert np.abs(np.array(m["gain"]) - want).max() < 3e-4 * want.max()
+    assert m["wide"] == pytest.approx(x.aperture_m) and m["far"] == pytest.approx(ANT.far_field_m(x.aperture_m, LAM)) and m["off"] == pytest.approx(ANT.phase_error_deg(x.aperture_m, LAM, 7))
+
+
+@needs_node
+@pytest.mark.parametrize("name", LISTS)
+def test_the_page_finds_the_elements_that_do_not_fit_as_the_engine_does(name):
+    a, ch = LISTS[name], LIB.module("channel")
+    for turn in ([0.3, 0.1, 0], [0.3 + 2 * np.pi, 0.1, 0], [0.5, 0.1, 0]):
+        station = {"traced_ports": {"pass2": {"polarization": "cross"}}, "orientation": [0.3, 0.1, 0]}
+        want = ch.mismatched(station, spec(a), np.array(turn))
+        got = run_js("const o = A.mismatched(A.model(given.a, given.lam), A.rotation(given.turn), { polarization: 'cross', orientation: [0.3, 0.1, 0] }); return [o.polarization, o.orientation];", {"a": a, "lam": LAM, "turn": turn})
+        assert got == [list(want[0]), list(want[1])]
+
+
+@needs_node
+@pytest.mark.parametrize("case", ["subarrays", "mixed", "phone"])
+def test_the_page_computes_the_path_powers_of_any_pair_of_ports(store, case):
+    settings = CASES[case][0]
+    r = E.compute_link(store, RUN, 6, {**settings, "port": {"user": 3, "station": 5}, "draw": {"n": 80, "rel_db": -60}}, tick=3210, want_h=False)
+    got = run_js("""const R = given.resolved, rad = a => a.map(x => x * Math.PI / 180), p = R.port, t = k => ({ tx: R.traced[k].tx, txOrientation: R.traced[k].tx_orientation });
+        return given.rays.map(x => { const E = P.arrivingFields(x, t(x.pass), R.bs_array, rad(R.bs_orientation_deg), R.wavelength_m)[p.station]; return 10 * Math.log10(P.received(P.fieldsOf(R.ue_array, rad(R.ue_orientation_deg), x.kr, R.wavelength_m)[p.user], E) + 1e-40); })""",
+                 {"resolved": r["resolved"], "rays": r["paths"]["rays"]})
+    pairs = [(a, b["p_panel_db"]) for a, b in zip(got, r["paths"]["rays"]) if b["p_panel_db"] is not None]
+    top = max(b for _, b in pairs)
+    assert len(pairs) > 20 and max(abs(a - b) for a, b in pairs if b > top - 50) < 0.02
+
+
+@needs_node
+def test_a_circular_antenna_takes_the_wave_of_its_like():
+    """A right-handed wave is taken whole by a right-handed element and not at all by a left-handed one, and its ellipse says so."""
+    path = {"m": [[[1, 0], [0, 0]], [[0, 0], [-1, 0]]], "kt": [1, 0, 0], "kr": [-1, 0, 0]}                                   # free space: what is sent arrives (phi runs the other way at the user)
+    one = lambda pol: {"elements": [{"pattern": "iso", "polarization": pol}]}
+    got = run_js("""return ['R', 'L', 'V'].map(p => { const g = P.arrival(given.path, { tx: { polarization: 'VH' }, txOrientation: [0, 0, 0], diffuse: false }, { station: given.R, stationAngles: [0, 0, 0], user: { elements: [{ polarization: p }] }, userAngles: [Math.PI, 0, 0], lam: 0.1 }, 0); return [g.shape.sense, g.shares[0]]; })""",
+                 {"path": path, "R": one("R")})
+    assert [s for s, _ in got] == ["right"] * 3 and [x for _, x in got] == pytest.approx([1, 0, 0.5], abs=1e-9)
+
+
+# ----------------------------------------------------------------------------------------------- near or far
+def made_up(paths: list, bs=(0, 0, 0), ue=(30, 0, 0)):
+    """The paths of a link made up: [(power, types, points or None)], and the length of each from its points, or given in place of them."""
+    d = max(len(t) for _, t, _ in paths) or 1
+    pad = lambda x, v: np.array([list(t) + [v] * (d - len(t)) for t in x])
+    length = [p if isinstance(p, (int, float)) else np.linalg.norm(np.diff([bs, *(p or []), ue], axis=0), axis=1).sum() for _, _, p in paths]
+    types, n = pad([t for _, t, _ in paths], 0).astype(np.uint8), len(paths)
+    verts = {j: np.array(p, float) for j, (_, t, p) in enumerate(paths) if t and isinstance(p, list)}
+    part = E.PassPaths(1, None, np.array(length) / E.C0, None, None, None, types, None, None, None, None, False, verts)
+    lp = E.LinkPaths("u", {"id": 0, "position": list(ue)}, {"position": list(bs)}, [part], E._classify(types), None, None, None, None, part.tau, None, None, types, np.where(types > 0, 7, -1))
+    assert lp.n == n
+    return E.wave_centres(lp, np.array([p for p, _, _ in paths], float))
+
+
+def test_how_near_the_waves_begin():
+    mirror, edge, rough = 1, 8, 2
+    c = made_up([(1, [], None), (0.5, [mirror], [[2, 1, 0]])])                           # a mirror 2 m away does not bring its wave nearer
+    assert c["station"]["distance_m"] == c["user"]["distance_m"] == pytest.approx(30) and c["station"]["at"] is None and c["station"]["cls"] == 0
+    c = made_up([(1, [], None), (0.2, [mirror, edge, rough], [[0, 4, 0], [3, 4, 0], [30, 5, 0]])])
+    assert c["station"]["distance_m"] == pytest.approx(4 + 3) and c["station"]["at"] == 1 and c["station"]["object"] == 7                 # along the path, to the first point with a wave of its own
+    assert c["user"]["distance_m"] == pytest.approx(5) and c["user"]["at"] == 2
+    c = made_up([(1, [], None), (0.005, [edge], [[1, 0, 0]])])                           # too weak to count
+    assert c["station"]["distance_m"] == pytest.approx(30) and c["without_points"] == {"paths": 0, "share": 0.0}
+    c = made_up([(3, [], None), (1, [edge], 31.0), (0.001, [edge], 31.0)])               # no points stored: left out, and said if it counts
+    assert c["station"]["distance_m"] == pytest.approx(30) and c["without_points"]["paths"] == 1 and c["without_points"]["share"] == pytest.approx(0.25, abs=1e-3)
+    assert made_up([(0, [], None)])["station"] is None
+
+
+@needs_node
+def test_the_far_field_line_of_a_response(store):
+    r = E.compute_link(store, RUN, 6, {"ue": preset("handheld")}, tick=3210, want_h=False)
+    f, x = r["far_field"], spec(preset("handheld"))
+    assert f["user"]["need_m"] == pytest.approx(ANT.far_field_m(x.aperture_m, LAM)) and f["user"]["error_deg"] == pytest.approx(ANT.phase_error_deg(x.aperture_m, LAM, f["user"]["nearest"]["distance_m"]))
+    assert (f["user"]["error_deg"] > 22.5) == (f["user"]["nearest"]["distance_m"] < f["user"]["need_m"])
+    assert f["station"]["nearest"]["distance_m"] <= r["link"]["d2d_m"] * 1.2 if "d2d_m" in r["link"] else True
+
+
+# ----------------------------------------------------------------------------------------------- own antennas
+@pytest.fixture
+def own(tmp_path, monkeypatch):
+    monkeypatch.setattr(antennas, "OWN", tmp_path / "remembered" / "antennas.json")
+    return antennas.OWN
+
+
+def test_own_antennas_are_kept_renamed_and_deleted(own):
+    list_ = {"antenna": preset("ring"), "outline": [{"center": [0, 0, 0], "size": [0.1, 0.1, 0.04]}], "carrier_hz": CARRIER, "for": "station"}
+    antennas.save({"name": "  my   ring ", **list_})
+    rows = antennas.save({"name": "Arr", "preset": "array", "params": {"num_rows": 2}, "carrier_hz": CARRIER, "for": "user"})
+    assert [(r["name"], r["for"], r["elements"]) for r in rows] == [("Arr", "user", 4), ("my ring", "station", 8)] == [(r["name"], r["for"], r["elements"]) for r in antennas.own()]
+    assert rows[0]["params"] == {"num_rows": 2} and "antenna" not in rows[0] and rows[1]["antenna"]["elements"] == list_["antenna"]["elements"]
+    with pytest.raises(E.BadRequest, match="already"):
+        antennas.save({"name": "Arr", **list_})
+    assert len(antennas.save({"name": "Arr", "replace": True, **list_})) == 2
+    with pytest.raises(E.BadRequest, match="already"):
+        antennas.rename({"name": "Arr", "to": "my ring"})
+    assert [r["name"] for r in antennas.rename({"name": "Arr", "to": "Zed"})] == ["my ring", "Zed"]
+    assert [r["name"] for r in antennas.delete({"name": "my ring"})] == ["Zed"]
+    with pytest.raises(E.NotFound):
+        antennas.delete({"name": "my ring"})
+
+
+def test_own_antennas_refuse_what_no_request_may_hold(own):
+    good = {"antenna": preset("cpe"), "carrier_hz": CARRIER}
+    for bad, says in (({"name": ""}, "name"), ({"name": "x" * 61}, "name"), ({"antenna": {"elements": []}}, "at least one"), ({"antenna": 5}, "object"), ({"carrier_hz": None}, "carrier"),
+                      ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
+        with pytest.raises(E.BadRequest, match=says):
+            antennas.save({"name": "x", **good, **bad})
+    assert antennas.own() == []
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text("{ broken")
+    with pytest.raises(E.BadRequest, match="repair"):
+        antennas.save({"name": "x", **good})
+    assert own.read_text() == "{ broken" and antennas.own() == []
+
+
+def test_the_engine_makes_every_preset_that_is_offered():
+    for p in antennas.offered()["presets"]:
+        for params in [{}, *(q["params"] for q in p["quick"])]:
+            made = antennas.build({"preset": p["id"], "params": params, "carrier_hz": CARRIER})
+            assert made["outline"] and spec(made["antenna"]).num_ports > 0
+    with pytest.raises(E.BadRequest):
+        antennas.build({"preset": "array", "params": [1], "carrier_hz": CARRIER})
+
+
+# ----------------------------------------------------------------------------------------------- over HTTP and in Chrome
+@pytest.fixture
+def served(store, own):
+    import threading
+
+    import server
+    s = server.make_server(store, port=0)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s.server_address[1]
+    s.shutdown()
+
+
+def test_the_designer_over_http(served, monkeypatch):
+    import server
+    from test_server import req
+    st, out = req(served, "GET", "/api/antennas")
+    assert st == 200 and {p["id"] for p in out["presets"]} == {p["id"] for p in PRESETS.PRESETS} and out["patterns"] and out["polarizations"] and out["own"] == []
+    st, made = req(served, "POST", "/api/antennas/build", {"preset": "cpe", "params": {}, "carrier_hz": CARRIER})
+    assert st == 200 and len(made["antenna"]["elements"]) == 4
+    assert req(served, "POST", "/api/antennas/build", {"preset": "cpe", "params": {"places": [12]}, "carrier_hz": CARRIER})[0] == 400
+    assert req(served, "POST", "/api/antennas/save", {"name": "a", "for": "user", "carrier_hz": CARRIER, **made})[1]["own"][0]["name"] == "a"
+    assert req(served, "POST", "/api/antennas/delete", {"name": "b"})[0] == 404
+    monkeypatch.setattr(server.Handler, "_trusted", lambda self: False)                                    # a viewer that anyone may look at
+    assert req(served, "GET", "/api/antennas")[1]["own"] == [] and req(served, "POST", "/api/antennas/build", {"preset": "ring", "carrier_hz": CARRIER})[0] == 200
+    for what in ("save", "rename", "delete"):
+        assert req(served, "POST", f"/api/antennas/{what}", {"name": "a", "to": "c"})[0] == 403
+    assert [r["name"] for r in antennas.own()] == ["a"]
+
+
+@needs_node
+def test_the_designer_in_chrome(served):
+    r = subprocess.run([NODE, str(Path(__file__).with_name("designer_check.mjs")), f"http://localhost:{served}/"], capture_output=True, text=True, encoding="utf-8", timeout=300)
+    if r.returncode == 2:
+        pytest.skip(r.stderr.strip()[-200:])
+    found = [json.loads(line) for line in r.stdout.splitlines()]
+    assert r.returncode == 0 and len(found) == 16, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])

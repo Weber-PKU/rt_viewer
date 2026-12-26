@@ -16,7 +16,7 @@ import antennas
 import engine as E
 import export
 import reader
-from conftest import PROJECTS
+from conftest import BASE_RUN, PROJECT, PROJECTS
 
 DEMO = PROJECTS / "demo_8s"
 RUN, CARRIER = "demo:campus_pku/demo", 3.5e9
@@ -291,7 +291,7 @@ def test_own_antennas_refuse_what_no_request_may_hold(own):
     for bad, says in (({"name": ""}, "name"), ({"name": "x" * 61}, "name"), ({"antenna": {"elements": []}}, "at least one"), ({"antenna": 5}, "object"), ({"carrier_hz": None}, "carrier"),
                       ({"antenna": {"elements": [{"pattern": "horn"}]}}, "horn"), ({"antenna": {"num_rows": 2, "colour": "red"}}, "colour"), ({"outline": "a box"}, "outline"), ({"outline": [{"center": [0, 0, 0], "size": [0, 0, 0]}]}, "size"), ({"outline": [{"center": [0, 0, 0], "size": [1, -1, 1]}]}, "size"),
                       ({"name": "a\x00b"}, "control"), ({"name": "\x1b[31mred"}, "control"), ({"antenna": {**preset("cpe"), "orientation_deg": "NOT_ANGLES"}}, "orientation_deg"),
-                      ({"antenna": {**preset("cpe"), "orientation_deg": [0, float("nan"), 0]}}, "orientation_deg"), ({"antenna": {"num_rows": 2, "vertical_spacing": -5.0}}, "vertical_spacing"), ({"antenna": {"num_cols": 65}}, "num_cols"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
+                      ({"antenna": {**preset("cpe"), "orientation_deg": [0, float("nan"), 0]}}, "orientation_deg"), ({"antenna": {"num_rows": 2, "vertical_spacing": -5.0}}, "vertical_spacing"), ({"antenna": {"num_cols": 65}}, "num_cols"), ({"antenna": {"num_rows": 1000000000}}, "num_rows"), ({"antenna": {"num_rows": True}}, "num_rows"), ({"preset": "horn", "antenna": None}, "no preset"), ({"preset": "array", "params": {"num_rows": 0}}, "num_rows")):
         with pytest.raises(E.BadRequest, match=says):
             antennas.save({"name": "x", **good, **bad})
     assert antennas.own() == []
@@ -336,11 +336,14 @@ def test_the_engine_makes_every_preset_that_is_offered():
 
 # ----------------------------------------------------------------------------------------------- over HTTP and in Chrome
 @pytest.fixture
-def served(store, own):
+def served(own):
+    """A viewer with the demo and with a still run that has the stations J and S only."""
     import threading
 
     import server
-    s = server.make_server(store, port=0)
+    if not (DEMO / ".rtviewer").exists():
+        pytest.skip("the project demo_8s is not here")
+    s = server.make_server(E.Store([DEMO, PROJECT], cache_gb=1), port=0)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield s.server_address[1]
     s.shutdown()
@@ -356,6 +359,10 @@ def test_the_designer_over_http(served, monkeypatch):
     assert req(served, "POST", "/api/antennas/build", {"preset": "cpe", "params": {"places": [12]}, "carrier_hz": CARRIER})[0] == 400
     assert req(served, "POST", "/api/antennas/save", {"name": "a", "for": "user", "carrier_hz": CARRIER, **made})[1]["own"][0]["name"] == "a"
     assert req(served, "POST", "/api/antennas/delete", {"name": "b"})[0] == 404
+    st, out = req(served, "POST", "/api/antennas/build", {"preset": "panels", "params": {"panels_v": 8, "panels_h": 8, "num_rows": 64, "num_cols": 64, "pitch_v": 10, "pitch_h": 10}, "carrier_hz": CARRIER})
+    assert st == 400 and "4096 elements at most" in out["error"] and {"/api/antennas/build", "/api/antennas/save"} <= server.COSTLY                      # few at a time: anyone may ask for them
+    large = PRESETS.as_elements({"num_rows": 64, "num_cols": 64, "polarization": "cross"}, CARRIER)
+    assert 2 * len(json.dumps(large)) < server.MAX_BODY                                                                                       # two stations with such a list each
     monkeypatch.setattr(server.Handler, "_trusted", lambda self: False)                                    # a viewer that anyone may look at
     assert req(served, "GET", "/api/antennas")[1]["own"] == [] and req(served, "POST", "/api/antennas/build", {"preset": "ring", "carrier_hz": CARRIER})[0] == 200
     for what in ("save", "rename", "delete"):
@@ -363,10 +370,37 @@ def test_the_designer_over_http(served, monkeypatch):
     assert [r["name"] for r in antennas.own()] == ["a"]
 
 
-@needs_node
-def test_the_designer_in_chrome(served):
-    r = subprocess.run([NODE, str(Path(__file__).with_name("designer_check.mjs")), f"http://localhost:{served}/"], capture_output=True, text=True, encoding="utf-8", timeout=300)
+def in_chrome(script: str, *args) -> list[dict]:
+    r = subprocess.run([NODE, str(Path(__file__).with_name(script)), *args], capture_output=True, text=True, encoding="utf-8", timeout=300)
     if r.returncode == 2:
         pytest.skip(r.stderr.strip()[-200:])
     found = [json.loads(line) for line in r.stdout.splitlines()]
-    assert r.returncode == 0 and len(found) == 19, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])
+    assert r.returncode == 0, "\n".join([*(json.dumps(x, ensure_ascii=False) for x in found if not x["ok"]), r.stderr])
+    return found
+
+
+@needs_node
+def test_the_designer_in_chrome(served):
+    assert len(in_chrome("designer_check.mjs", f"http://localhost:{served}/")) == 19
+
+
+@needs_node
+def test_what_the_designer_keeps_and_whom_it_follows(served, store, tmp_path):
+    """Drafts, keys, orientations, two windows and a change of run in Chrome. What Export then sends for a station given its own antenna there is written, and
+    the file is the channel of the station turned as the page says."""
+    found = in_chrome("designer_state_check.mjs", f"http://localhost:{served}/", f"base:{BASE_RUN}")
+    assert len(found) == 28
+    settings = next(x["settings"] for x in found if "settings" in x)
+    run = store.run(RUN)
+    for station in ("N", "J"):
+        lid = next(l["id"] for l in run.links if l["station"] == station and l["ue"] == 1)
+        job = export.start(store, {"run": RUN, "name": "turned", "links": [lid], "t0_ms": 3210, "t1_ms": 3210, "diffuse": "none", "settings": settings, "device": "cpu"}, tmp_path)
+        until = time.time() + 120
+        while job.status == "running" and time.time() < until:
+            time.sleep(0.05)
+        assert job.status == "done", job.error
+        plain = lambda a: {k: v for k, v in a.items() if k != "orientation_deg" and v is not None}
+        antennas_ = {"bs": plain(settings["stations"].get(station) or settings["bs"]), "ue": plain(settings["ue"]), "passes": (1, 3)}
+        H = np.load(job.out / f"H_link{lid}.npy")[0]
+        turned, own = run.data.channel(lid, 3210, bs_orientation=np.radians([100, 9, 0]), **antennas_), run.data.channel(lid, 3210, **antennas_)
+        assert np.linalg.norm(H - turned) < 1e-5 * np.linalg.norm(H) and np.linalg.norm(H - own) > 0.1 * np.linalg.norm(H)

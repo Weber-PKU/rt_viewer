@@ -37,6 +37,8 @@ export async function loadRun(id, keepLink, tick = null) {
   S.runA = id; S.det.A = d;
   if (S.fillProjects) S.fillProjects();
   if (!S.defaults) { S.defaults = clone(d.defaults); S.settings = clone(d.defaults); }
+  const gone = Object.keys(S.settings.stations).filter(n => !d.stations.some(s => s.name === n)); for (const n of gone) delete S.settings.stations[n];     // a run knows its own stations only
+  if (gone.length) d.notes = [...(d.notes || []), `Station${gone.length > 1 ? 's' : ''} ${gone.join(', ')} of the run before had an antenna of ${gone.length > 1 ? 'their' : 'its'} own, which is dropped: this run has no such station.`];
   S.resp.A = null; S.pinned = null; scene.highlight(null); S.series = new Map();
   if (d.track) { if (S.ref && S.ref.run !== id) clearRef(); S.tick = snap(tick ?? d.track.time.start_ms); }
   setTrackMode(!!d.track);

@@ -119,8 +119,8 @@ function pathPart({ ray, which }) {
   const tips = { Shape: 'The curve that the tip of the electric field runs along, as the user sees it looking into the wave', Tilt: 'Of the long axis; positive to the right, seen by the user',
     'Axial ratio': 'Long over short axis: 0 dB is a circle, large is a line', 'Cross-polar': CROSS_TIP,
     'User takes': 'Share of the arriving power that lies along the field direction of each element of the user' };
-  const other = swap && swap.ports.find(x => x.includes(g.port.station)), choose = v => { if (+v !== g.port.feed && other.every(p => p >= 0)) { S.settings.port.station = other[+v]; buildParams(); polarNow(); refresh(); } };
-  return [head, h('div', { class: 'pe' }, ellipseSvg(g, ray.kr, PORT[g.port.feed]), h('div', {}, swap ? h('div', { class: 'pe-port' }, h('span', { class: 'mini' }, 'Station port'), pillsEl(names.slice(0, 2).map((n, i) => [i, n]), g.port.feed, choose)) : null,
+  const other = swap && swap.ports.find(x => x.includes(g.port.station)), choose = v => { if (+v !== g.port.feed) { S.settings.port.station = other[+v]; buildParams(); polarNow(); refresh(); } };
+  return [head, h('div', { class: 'pe' }, ellipseSvg(g, ray.kr, PORT[g.port.feed]), h('div', {}, swap && other.every(p => p >= 0) ? h('div', { class: 'pe-port' }, h('span', { class: 'mini' }, 'Station port'), pillsEl(names.slice(0, 2).map((n, i) => [i, n]), g.port.feed, choose)) : null,
       h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'k', title: tips[k] }, k), h('span', { class: 'v', title: tips[k] }, v)]))))];
 }
 

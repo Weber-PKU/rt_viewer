@@ -250,7 +250,7 @@ export class SceneView {
   // The mark of the user whose antenna is drawn element by element gives way to it.
   _makeRoom() {
     const a = this.side.A, m = new THREE.Matrix4(); if (!this.userMesh || !a.link) return;
-    this.userLinks.forEach((l, i) => { if (l.ue !== a.link.ue) return; const k = a.manyElements && this.opts.link ? 0.2 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
+    this.userLinks.forEach((l, i) => { const k = l.ue === a.link.ue && a.manyElements && this.opts.link ? 0.2 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
     this.userMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -272,6 +272,7 @@ export class SceneView {
       const v = new THREE.Vector3().fromArray(resolved.velocity).normalize();
       ue.add(new THREE.ArrowHelper(v, new THREE.Vector3(0, 0, -link.position[2] + 0.1), 6, 0x8a8a8a, 1.2, 0.7));
     }
+    if (which === 'A') this._makeRoom();
     g.add(ue); sd.ue = ue; sd.base = new THREE.Vector3().fromArray(link.position);
     this.setFrame(t);
   }

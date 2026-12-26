@@ -64,7 +64,8 @@ export const turnOf = (d, station) => 'facing' in d.draft ? facingTurn(d.draft.f
 
 // ------------------------------------------------------------------------------------------- undo
 // A step holds all that an action can change: the antennas, whose they are, and the way the stations look. What is typed only is no part of it.
-const step = d => JSON.stringify([d.draft, d.name], (k, v) => k === 'm' || k === 'typed' || k === 'sick' ? undefined : v);
+const bare = e => ({ ...e, m: undefined, typed: undefined, sick: undefined });      // of an entry, never by name alone: a station may be called anything
+const step = d => JSON.stringify([{ ...d.draft, common: bare(d.draft.common), own: Object.fromEntries(Object.entries(d.draft.own).map(([n, e]) => [n, bare(e)])) }, d.name]);
 // Before every change; those of one drag or one field, told by a group, count as one.
 export function keep(d, group = null) {
   if (group !== null) group = `${d.name}|${group}`;

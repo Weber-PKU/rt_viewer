@@ -164,7 +164,7 @@ def _usable(text: str) -> dict:
             return {**about, **_antenna(row.get("antenna"), row.get("outline"), TRIED_AT_HZ)}
         build({**row, "carrier_hz": TRIED_AT_HZ})
         return {**about, "preset": row["preset"], "params": row.get("params") or {}}
-    except BadRequest as e:
+    except (BadRequest, OverflowError) as e:                              # one bad row must not hide the others
         return {"problem": str(e)}
 
 
@@ -172,7 +172,7 @@ def _usable(text: str) -> dict:
 def _engine(module: str, ask):
     try:
         return ask(reader.load().module(module))
-    except (ValueError, TypeError, KeyError) as e:
+    except (ValueError, TypeError, KeyError, OverflowError) as e:
         raise BadRequest(str(e)) from None
 
 

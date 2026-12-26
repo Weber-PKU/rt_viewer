@@ -427,7 +427,7 @@ def test_the_designer_when_answers_come_late(served, own):
     """Builds, names, lists and curves whose answers are held back; a refusal of one station; kept antennas of another age; undo of an orientation."""
     own.parent.mkdir(parents=True, exist_ok=True)
     own.write_text(json.dumps([{"name": "Missing"}, {"name": "Partial", "antenna": {"num_rows": 2}}]))
-    assert len(in_chrome("designer_race_check.mjs", f"http://localhost:{served}/")) == 23
+    assert len(in_chrome("designer_race_check.mjs", f"http://localhost:{served}/")) == 26
 
 
 @needs_node
@@ -450,3 +450,13 @@ def test_what_the_designer_keeps_and_whom_it_follows(served, store, tmp_path):
         H = np.load(job.out / f"H_link{lid}.npy")[0]
         turned, own = run.data.channel(lid, 3210, bs_orientation=np.radians([100, 9, 0]), **antennas_), run.data.channel(lid, 3210, **antennas_)
         assert np.linalg.norm(H - turned) < 1e-5 * np.linalg.norm(H) and np.linalg.norm(H - own) > 0.1 * np.linalg.norm(H)
+
+
+def test_a_row_with_numbers_beyond_all_bounds_hides_no_other(tmp_path, monkeypatch):
+    import antennas
+    monkeypatch.setattr(antennas, "OWN", tmp_path / "antennas.json")
+    huge = 10 ** 400
+    antennas.OWN.write_text(json.dumps([{"name": "Many", "preset": "array", "params": {"num_rows": huge}}, {"name": "Wide", "antenna": {"elements": [{}]}, "outline": [{"center": [0, 0, 0], "size": [0, huge, 1]}]},
+                                        {"name": "Good", "preset": "array", "params": {}}]))
+    listed = {a["name"]: a for a in antennas.own()["own"]}
+    assert set(listed) == {"Many", "Wide", "Good"} and listed["Many"].get("problem") and listed["Wide"].get("problem") and not listed["Good"].get("problem")

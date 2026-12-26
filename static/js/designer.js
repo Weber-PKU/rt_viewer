@@ -267,6 +267,7 @@ function foot() { steady(buttons); }
 // The buttons stay the same ones, so that a press on one is not lost when something is drawn meanwhile.
 function buttons() {
   el.undo.disabled = !canUndo(D); el.redo.disabled = !D.redo.length;
+  if (D.asks && D.asks.at !== D.name) D.asks = null;                      // it was asked for the antenna of another station
   if (D.asks) return el.foot.replaceChildren(...nameForm(D.asks));
   const all = entriesOf(D), idle = !waits(D), wrong = all.some(e => e.m && e.m.problem), busy = all.some(making), refused = all.some(e => e.typed && !making(e));
   const why = busy ? 'The engine makes what you chose' : refused && !cur().typed ? 'The settings of a station do not go together' : wrong && !(cur().m || {}).problem ? 'The antenna of a station cannot be wired like this' : '';
@@ -275,7 +276,7 @@ function buttons() {
   el.save.hidden = !!S.readOnly; el.save.disabled = !!cur().typed || !!(cur().m || {}).problem;
   if (el.go.parentElement !== el.foot) el.foot.replaceChildren(el.reset, el.save, h('span', { class: 'spacer' }), el.go);
 }
-function askFor(a) { D.asks = a; foot(); const i = el.foot.querySelector('input'); i.focus(); i.select(); }
+function askFor(a) { a.at = D.name; D.asks = a; foot(); const i = el.foot.querySelector('input'); i.focus(); i.select(); }
 
 // ------------------------------------------------------------------------------------------- the right side
 function side(e, m) {
@@ -345,10 +346,13 @@ function nameForm(a) {
   i.oninput = () => { a.value = i.value; if (a.sure) { a.sure = null; foot(); } }; i.onchange = () => {};
   i.onkeydown = e => { if (e.key === 'Enter') go(); if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   const label = ask ? 'Replace it?' : a.what === 'keep' ? 'Save' : 'Rename';
-  return [i, text('Cancel', null, close), h('button', { class: 'xp-go' + (a.sending ? ' making' : ''), disabled: !!a.sending || a.what === 'keep' && !!cur().typed, title: ask ? `There is an antenna ${a.sure} already` : null, onclick: go }, label)];
+  return [i, text('Cancel', null, close), h('button', { class: 'xp-go' + (a.sending ? ' making' : ''), disabled: !!a.sending || notYet(a), title: ask ? `There is an antenna ${a.sure} already` : null, onclick: go }, label)];
 }
+// Why a name cannot be sent now, by click or by key: what would be kept is still being made, was refused, or has ports that do not go together.
+const notYet = a => a.what === 'keep' && !!(cur().typed || cur().sick || (cur().m || {}).problem);
 const tidy = name => name.trim().replace(/\s+/g, ' ');
 async function send(a, typed) {
+  if (!D || a.sending || D.asks !== a || a.at !== D.name || notYet(a)) return;
   const d = D, e = cur(), name = tidy(typed); a.value = typed;
   if (a.what === 'keep' && kept().some(x => x.name === name) && a.sure !== name) { a.sure = name; return foot(); }                  // a name that is taken is asked about once more
   a.sending = true; foot();

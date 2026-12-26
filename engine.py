@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import itertools
+from functools import lru_cache
 import json
 import math
 import sys
@@ -855,7 +856,8 @@ def port_gains(lp: LinkPaths, rs: Resolved, station, user, idx: np.ndarray, devi
             taken = synth.port_response(A, pp.traced_rx, A.real(np.zeros(3)), user, A.real(rs.ue_ort), A.real(pp.k_r[rows]), lam, "in")
         except ValueError as e:
             raise DataError(f"station {lp.bs['name']} pass {pp.k}: the antenna settings cannot be applied to the traced ports ({e})") from e
-        out[torch.as_tensor(here, device=device)] = (taken @ A.put(pp.a[rows], "complex128")) @ sent.transpose(1, 2)
+        whole = here[-1] - here[0] + 1 == len(here)       # the paths of a pass follow each other, unless somebody picks single ones
+        out[slice(int(here[0]), int(here[-1]) + 1) if whole else torch.as_tensor(here, device=device)] = (taken @ A.put(pp.a[rows], "complex128")) @ sent.transpose(1, 2)
     return out
 
 
@@ -914,10 +916,21 @@ def cis_cycles(x, double: bool = False):
     return torch.complex(torch.cos(f), torch.sin(f))
 
 
+@lru_cache(maxsize=64)
+def _on_card(content: bytes, device):
+    return torch_from(np.frombuffer(bytearray(content)), device)
+
+
+def torch_from(x: np.ndarray, device):
+    import torch
+    return torch.as_tensor(x, device=device, dtype=torch.float64)
+
+
 def cfr(G, dtau, fd, freqs, times, device, budget=6e7, out=None):
     """H [T, F, K] = sum_p G[p, k] exp(-j 2 pi f dtau_p) exp(j 2 pi fd_p t), chunked over time, in G's precision.
     The time factor multiplies the smaller of the frequency and port factors before the matrix product.
-    With out given, the sum is added to it."""
+    With out given, the sum is added to it. Each copy to a card that is busy with other work waits for milliseconds, so frequencies stay
+    there, dtau may be there already, and nothing goes that is not needed."""
     import torch
     V, K = G.shape
     T, F = len(times), len(freqs)
@@ -926,15 +939,13 @@ def cfr(G, dtau, fd, freqs, times, device, budget=6e7, out=None):
     if V == 0:
         return out
     dt = torch.as_tensor(dtau, device=device, dtype=torch.float64)
-    fdt = torch.as_tensor(fd, device=device, dtype=torch.float64)
-    f = torch.as_tensor(np.asarray(freqs, float), device=device, dtype=torch.float64)
-    t = torch.as_tensor(np.asarray(times, float), device=device, dtype=torch.float64)
+    f = _on_card(np.asarray(freqs, float).tobytes(), device)
     double = G.dtype == torch.complex128                                                  # sum in G's precision
     E = cis_cycles(-dt[:, None] * f[None, :], double)                                    # [V, F]
-    static = bool((fdt == 0).all()) or T == 1 and float(t[0]) == 0.0
-    if static:                                                                            # no Doppler: one product
+    if not np.any(fd) or T == 1 and float(times[0]) == 0.0:                               # no Doppler: one product
         out += (E.transpose(0, 1) @ G)[None]
         return out
+    fdt, t = torch_from(np.asarray(fd, float), device), torch_from(np.asarray(times, float), device)
     inner = min(F, K)
     pc = max(1, int(budget // max(inner, 1)))                                             # paths per chunk
     for p0 in range(0, V, pc):
@@ -974,6 +985,7 @@ def channel_sums(lp: LinkPaths, rs: Resolved, sel, dev, outputs: dict, cancelled
         if cancelled is not None and cancelled():
             raise Cancelled()
         G2, dtau, fd = path_gains(lp, rs, idx[piece], dev)                                 # complex128
+        dtau = torch_from(dtau, dev)
         power[idx[piece]] = _host((G2.real ** 2 + G2.imag ** 2).sum(1))
         G = None
         for name, (freqs, times, cols, double) in outputs.items():

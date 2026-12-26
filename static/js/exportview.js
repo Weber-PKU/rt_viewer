@@ -10,6 +10,7 @@ import { heatmap, empty } from './charts.js';
 import { S, stationAntenna, stationsWith, userAntenna } from './state.js';
 import { antennaText } from './antenna.js';
 import { antennaButton } from './antennarow.js';
+import { syncDesigner } from './designer.js';
 import { exportUsers, whereWords } from './userplace.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
@@ -172,7 +173,7 @@ function build() {
       facing ? row('Facing', facing) : '',
       row('User', antennaButton('user')), turned ? row('Turned', turned) : '', facts('fAnt'), sameAsExplore() ? '' : h('div', { class: 'xp-note' }, link('As in Explore', likeExplore, 'Take the antennas of the Explore view'))))),
     h('section', { class: 'card xp-foot' }, el.sum, el.cost, el.how, h('div', { class: 'xp-act' }, el.name, tr ? link('For the server', server, 'The same export as commands for the server that made the project') : '', el.go), el.cmd));
-  drawWorld();
+  drawWorld(); syncDesigner();
 }
 
 const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([X.bs, X.ue, X.stations]) === JSON.stringify([stationAntenna({ ...s, stations: {} }, det, null), userAntenna(s, det), s.stations || {}]); };

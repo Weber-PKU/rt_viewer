@@ -3,9 +3,9 @@
 //
 // A preset and its few settings come first. Elements, numbers and the wiring of ports are one step further, and changing one turns the
 // antenna into a list of elements. Presets and what is allowed are the engine's (/api/antennas); how it radiates is worked out here (antenna.js).
-import { $, clone, fmt, h, more } from './util.js';
+import { CLASS_NAME, CLASSES, clone, fmt, h, matName, more } from './util.js';
 import { S, curStation, currentLink, get, isTrack, postJson, scene, same, stationAntenna, stationsWith, userAntenna, wavelengthOf } from './state.js';
-import { ARRAY, antennaText, apertureM, asList, circular, element, farFieldM, feedNames, isArray, mismatched, model, MOST_ELEMENTS, outlineOf, patternText, phaseErrorDeg, rememberOutline, rotation, slants } from './antenna.js';
+import { ARRAY, antennaText, apertureM, asList, circular, farFieldM, feedNames, isArray, mismatched, model, MOST_ELEMENTS, outlineOf, phaseErrorDeg, rememberOutline, rotation, slants } from './antenna.js';
 import { AntennaView } from './antennaview.js';
 import { numInput, pills, pillsEl, prow, selectEl, toggle } from './controls.js';
 import { cssGradient, onTheme, seqStops } from './theme.js';
@@ -13,7 +13,6 @@ import { antennasChanged, exportAntennas } from './exportview.js';
 import { buildParams } from './params.js';
 import { polarNow } from './polarview.js';
 import { refresh } from './request.js';
-import { CLASS_NAME, CLASSES } from './util.js';
 
 let D = null, offer = null, view = null, el = {}, asked = 0;             // the open designer, what the engine offers, its picture, its parts, the last preset asked for
 const ORIGIN = new Map();                                                // antenna as text -> {preset, params, own}: where it came from, so that its settings can be shown again
@@ -39,13 +38,15 @@ function drafted(of) {
   return { common: entry(stationAntenna({ bs: s.bs }, d, null)), each: Object.keys(own).length > 0, own };
 }
 const cur = () => D.name ? D.draft.own[D.name] : D.draft.common;
-// Before every change; steps of one drag or one field count as one.
+// Before every change; steps of one drag or one field count as one. A preset that is still on its way is not wanted any more.
 function keep(group = null) {
+  asked++;
   if (group === null || group !== D.group) { D.undo.push(clone([D.draft, D.name])); if (D.undo.length > 100) D.undo.shift(); D.redo = []; }
   D.group = group;
 }
 function step(from, to) {
   if (!from.length) return;
+  asked++;
   to.push(clone([D.draft, D.name])); [D.draft, D.name] = from.pop(); D.group = null; draw();
 }
 function put(e) { if (D.name) D.draft.own[D.name] = e; else D.draft.common = e; }
@@ -61,7 +62,8 @@ export async function openDesigner(of, name = null) {
   if (D) draw();
 }
 export function closeDesigner() { if (el.panel) el.panel.hidden = true; D = null; }
-export const designerOpen = () => !!D;
+// What is open, for the checks: {draft, name, sel, view}, or null.
+export const designerNow = () => D && { ...D, view, now: cur() };
 // Called when the page draws its Parameters: settings that were changed elsewhere are taken over, and another run or view closes the panel.
 export function syncDesigner() {
   if (!D) return;
@@ -124,18 +126,20 @@ export function fitAgain() {
 
 // ------------------------------------------------------------------------------------------- near or far
 // The line under an antenna: {text, bad, title}, or null for a single point, which is far from everything. near: what the last answer says of the nearest wave
-// (far_field.station or .user), for this antenna's link; null if it says nothing.
-export function farLine(a, near, without) {
+// (far_field.station or .user), for this antenna's link; null if it says nothing. brief: for a narrow column.
+export function farLine(a, near, without, brief = false) {
   const l = lam(), D_ = apertureM(model(a, l)), need = farFieldM(D_, l); if (need < 1e-6) return null;
   const n = v => v < 1 ? `${fmt(v * 100, 0)} cm` : `${fmt(v, v < 100 ? 1 : 0)} m`, rule = `One direction per path holds for all elements from 2 D² / λ on, with D = ${n(D_)}, twice the way from the centre to the outermost element. There its phase is off by 22.5°.`;
   if (!near) return { text: `Far field: needs ${n(need)}`, bad: false, title: rule };
   const d = near.distance_m, ok = d >= need, kind = CLASS_NAME[CLASSES[near.cls]].toLowerCase();
-  const where = near.at === null ? `${kind}, ${n(d)} long${near.types.length ? '. A mirror moves the source as far away as the path is long' : ''}` : `${kind}, whose nearest ${near.types[near.at] === 8 ? 'edge' : 'rough surface'} is ${n(d)} away along the path`;
+  const where = near.at === null ? `${kind}, ${n(d)} long${near.types.length ? '. A mirror moves the source as far away as the path is long' : ''}` : `${kind}, whose nearest ${near.types[near.at] === 8 ? 'edge' : 'rough surface'}${near.material ? ` (${matName(near.material)})` : ''} is ${n(d)} away along the path`;
   const left = without && without.paths ? `\nLeft out: ${without.paths} path${without.paths > 1 ? 's' : ''} without stored points, ${fmt(without.share * 100, 0)} % of the power.` : '';
-  return { text: `Far field: needs ${n(need)}, nearest path ${n(d)}${ok ? ' ✓' : `, phase error up to ${fmt(phaseErrorDeg(D_, l, d), 0)}° ✗`}`, bad: !ok, title: `${rule}\nNearest path with at least 1 % of the power of link ${S.resp.A.link.id}: ${where}.${left}` };
+  const title = `${rule}\nNearest path with at least 1 % of the power of link ${S.resp.A.link.id}: ${where}.${left}`;
+  if (brief) return { text: `Far field: ${n(need)}, nearest path ${n(d)}${ok ? ' ✓' : `, ${fmt(phaseErrorDeg(D_, l, d), 0)}° off ✗`}`, bad: !ok, title };
+  return { text: `Far field: needs ${n(need)}, nearest path ${n(d)}${ok ? ' ✓' : `, phase error up to ${fmt(phaseErrorDeg(D_, l, d), 0)}° ✗`}`, bad: !ok, title };
 }
-export function farEl(a, of, name) {
-  const r = S.resp.A, mine = r && r.link.id === S.linkId && (of === 'user' || !name || name === r.link.station) ? r.far_field : null, f = farLine(a, mine && mine[of].nearest, mine && mine.without_points);
+export function farEl(a, of, name, brief) {
+  const r = S.resp.A, mine = r && r.link.id === S.linkId && (of === 'user' || !name || name === r.link.station) ? r.far_field : null, f = farLine(a, mine && mine[of].nearest, mine && mine.without_points, brief);
   return f ? h('div', { class: 'far-line' + (f.bad ? ' bad' : ''), title: f.title }, f.text) : h('div', { class: 'far-line' });
 }
 
@@ -195,8 +199,8 @@ function gains() {
 }
 const cm = v => fmt(v * 100, 1).replace(/\.0$/, '');
 function under(a, m) {
-  const p = m.elements.map(e => e.position), span = [1, 2, 0].map(i => Math.max(...p.map(x => x[i])) - Math.min(...p.map(x => x[i]))), plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
-  el.size.textContent = `${plural(m.elements.length, 'element')}, ${plural(m.numPorts, 'port')}${p.length > 1 ? `, ${(span[2] > 1e-6 ? span : span.slice(0, 2)).map(cm).join(' × ')} cm` : ''}`;
+  const p = m.elements.map(e => e.position), span = [0, 1, 2].map(i => Math.max(...p.map(x => x[i])) - Math.min(...p.map(x => x[i]))).filter(v => v > 1e-6), plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  el.size.textContent = `${plural(m.elements.length, 'element')}, ${plural(m.numPorts, 'port')}${span.length ? `, ${span.map(cm).join(' × ')} cm` : ''}`;
   el.far.replaceChildren(farEl(a, D.of, D.name));
 }
 export function renewFar() { if (D && !el.panel.hidden) under(cur().antenna, cur().m || model(cur().antenna, lam())); }
@@ -206,11 +210,11 @@ function hint(m, off) {
   if (!n) return el.hint.replaceChildren();
   const round = m.elements.some(e => circular(e.polarization)), solve = isTrack() && !round ? ' Export can solve them again (diffuse: full).' : round ? ' They cannot be solved for circular elements.' : '';
   el.hint.replaceChildren(h('span', { title: `Diffuse scattering depends on the polarisation that arrives, so stored paths hold for elements polarised ${feedNames({ num_rows: 1, polarization: off.traced.polarization }).join(' and ')} that look as the station did.${solve}` },
-    `${n === all ? all === 1 ? 'The element does' : `All ${all} elements do` : `${n} of ${all} elements ${n > 1 ? 'do' : 'does'}`} not fit the stored diffuse paths, which are left out`),
+    `${n === all ? all === 1 ? 'The element does not fit' : `None of the ${all} elements fits` : `${n} of ${all} elements ${n > 1 ? 'do' : 'does'} not fit`} the stored diffuse paths${S.mode === 'export' ? '' : ', which are left out'}`),
     text('Fit again', 'Give these elements the polarisation and orientation that were traced', () => { keep(); const o = cur().antenna; put({ ...entry(fitting(o, off.traced)) }); draw(); }));
 }
 function foot() {
-  const now = same(drawn(), D.of === 'user' ? applied() : applied()), save = S.readOnly ? '' : text('Keep as…', 'Save this antenna under a name, for every project', keepAs);
+  const now = same(drawn(), applied()), save = S.readOnly ? '' : text('Keep as…', 'Save this antenna under a name, for every project', keepAs);
   el.undo.disabled = !D.undo.length; el.redo.disabled = !D.redo.length;
   const go = h('button', { class: 'xp-go', disabled: now || !!(cur().m || {}).problem, onclick: apply }, now ? 'Applied' : 'Apply');
   el.foot.replaceChildren(text('Reset', 'Back to the antenna of the run', reset), save, h('span', { class: 'spacer' }), go);
@@ -253,7 +257,7 @@ function presets(e) {
   if (p) out.push(...p.params.map(x => param(x, e)));
   return out;
 }
-const words = (x, v) => x.words ? x.words[x.choices.indexOf(v)] : String(v), short = { V: 'V', H: 'H', VH: 'V H', cross: '±45°', R: 'R', L: 'L', RL: 'R L' };
+const words = (x, v) => x.words ? x.words[x.choices.indexOf(v)] : String(v);
 function param(x, e) {
   const v = e.params[x.name] ?? x.default, set = nv => choose(e.preset, { ...e.params, [x.name]: nv }, undefined, `param ${x.name}`), unit = { wavelengths: 'λ', degrees: '°' }[x.unit] || x.unit;
   if (x.kind === 'pattern') return patternRow(x.label, v, set);
@@ -329,7 +333,7 @@ function elements(e, m) {
   const n = D.sel.size, rows = [...D.sel].sort((a, b) => a - b), some = rows.map(i => m.elements[i]), body = [];
   const one = f => { const v = some.map(f); return v.every(x => x === v[0]) ? v[0] : null; };
   // A number that all chosen elements get; empty where they differ.
-  const num = (f, set, { k = 1, digits = 2, title, min = -1e4, max = 1e4, step = 1 } = {}) => { const v = one(f), i = h('input', { class: 'input sm num', type: 'number', value: v === null ? '' : +(v * k).toFixed(digits), placeholder: 'mixed', title, step, min, max }); i.onchange = () => { if (i.value === '' || !isFinite(+i.value)) return draw(); const x = Math.max(min, Math.min(max, +i.value)) / k; edit(q => set(q, x)); }; return i; };
+  const num = (f, set, { k = 1, digits = 2, title, min = -1e4, max = 1e4, step = 1 } = {}) => { const v = one(f), i = h('input', { class: 'input sm num', type: 'number', value: v === null ? '' : +(v * k).toFixed(digits), placeholder: '—', title, step, min, max }); i.onchange = () => { if (i.value === '' || !isFinite(+i.value)) return draw(); const x = Math.max(min, Math.min(max, +i.value)) / k; edit(q => set(q, x)); }; return i; };
   const three = (label, field, titles, o) => prow(label, ...[0, 1, 2].map(j => num(q => q[field][j], (q, x) => { q[field] = q[field].map((v, i) => i === j ? x : v); }, { ...o, title: titles[j] })));
   body.push(h('div', { class: 'dn-line' }, h('span', { class: 'mini' }, n ? n === 1 ? `Element ${rows[0] + 1}` : `${n} of ${m.elements.length} chosen` : 'None chosen'), h('span', { class: 'spacer' }),
     text('All', 'Choose all (Ctrl A)', () => { D.sel = new Set(m.elements.keys()); draw(); }), text('Add', 'Another element beside the last one', addOne), text('Copy', 'Copy the chosen ones (Ctrl D)', copy, !n), text('Delete', 'Delete the chosen ones (Del)', remove, !n)));

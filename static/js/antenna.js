@@ -6,10 +6,11 @@
 // along +x, y is to its left, z is up. Ports count the first feeds of all elements, then the second ones; elements with the same `port`
 // share theirs.
 
-const D = Math.SQRT1_2, RAD = Math.PI / 180;
-// What each feed excites: the shares [re, im] of the vertical (theta) and horizontal (phi) mode of its element.
-export const FEEDS = { V: [[[1, 0], [0, 0]]], H: [[[0, 0], [1, 0]]], VH: [[[1, 0], [0, 0]], [[0, 0], [1, 0]]], cross: [[[D, 0], [-D, 0]], [[D, 0], [D, 0]]],
-  R: [[[D, 0], [0, -D]]], L: [[[D, 0], [0, D]]], RL: [[[D, 0], [0, -D]], [[D, 0], [0, D]]] };
+const D = Math.SQRT1_2, RAD = Math.PI / 180, Q = Math.PI / 2;
+// The slants of the linear modes of an element, in rad from the vertical, and what each feed excites of them, as [re, im].
+const SLANTS = { V: [0], H: [Q], VH: [0, Q], cross: [-Q / 2, Q / 2], R: [0, Q], L: [0, Q], RL: [0, Q] };
+const ONE = [1, 0], NONE = [0, 0];
+export const FEEDS = { V: [[ONE]], H: [[ONE]], VH: [[ONE, NONE], [NONE, ONE]], cross: [[ONE, NONE], [NONE, ONE]], R: [[[D, 0], [0, -D]]], L: [[[D, 0], [0, D]]], RL: [[[D, 0], [0, -D]], [[D, 0], [0, D]]] };
 export const ARRAY = ['num_rows', 'num_cols', 'vertical_spacing', 'horizontal_spacing', 'pattern', 'polarization'];
 export const MOST_ELEMENTS = 1024;
 export const slants = p => (FEEDS[p] || [0]).length;
@@ -79,7 +80,7 @@ export const feedOf = (m, port) => port < m.feeds[0] ? 0 : 1;
 export const siblings = (m, port) => (m.ports.find(p => p.includes(port)) || [port, -1]).filter(p => p >= 0);
 
 // ------------------------------------------------------------------------------------------- how elements radiate
-export const VERTICAL = 1e-7;                                                 // a direction this close to the z axis has no azimuth: it counts as 0
+export const VERTICAL = 100 * 2 ** -23;                                // a direction this close to the z axis has the azimuth 0, as in Sionna (synth.POLE)
 // The angles and the unit vectors theta (down along the meridian) and phi (along the parallel) of a direction.
 export function spherical(k) {
   const rho = Math.hypot(k[0], k[1]), theta = Math.atan2(rho, k[2]), phi = rho < VERTICAL ? 0 : Math.atan2(k[1], k[0]);
@@ -101,36 +102,32 @@ function patchFactor() {
   for (let i = 0; i < N; i++) { const z = -1 + (2 * i + 1) / N, r = Math.sqrt(1 - z * z); for (let j = 0; j < N; j++) { const p = -Math.PI / 2 + (j + 0.5) * Math.PI / N; sum += patch(r * Math.sin(p), z) ** 2; } }
   return patchGain = Math.sqrt(4 * Math.PI / (sum * (2 / N) * (Math.PI / N)));
 }
-// Field amplitudes of the vertical and the horizontal mode of an element towards theta, phi in its own frame.
-export function amplitudes(pattern, t, p) {
-  let a;
-  if (pattern === 'iso') a = 1;
-  else if (pattern === 'dipole') a = Math.sqrt(1.5) * Math.abs(Math.sin(t));
-  else if (pattern === 'hw_dipole') a = halfWave(t);
-  else if (pattern === 'monopole') a = t <= Math.PI / 2 + 1e-9 ? Math.SQRT2 * halfWave(t) : 0;
-  else if (pattern === 'tr38901') a = lobe(t, p, 65, 30, 8);
-  else if (pattern === 'handheld') a = lobe(t, p, 125, 22.5, 5.3);
-  else {
-    const x = Math.sin(t) * Math.cos(p), y = Math.sin(t) * Math.sin(p), z = Math.cos(t);
-    if (pattern === 'patch') { const g = x > 0 ? patchFactor() : 0; return [g && g * patch(y, z), g && g * patch(z, y)]; }
-    const n = /^cos(\d+)$/.exec(pattern); if (!n) throw new Error(`no pattern ${pattern}`);
-    a = Math.sqrt(2 * (+n[1] + 1)) * Math.max(0, x) ** (+n[1] / 2);
-  }
-  return [a, a];
+// Field amplitude of an element towards theta, phi in its own frame; the field has the direction of the slant. The current of a patch runs along it.
+export function amplitude(pattern, t, p, slant = 0) {
+  if (pattern === 'iso') return 1;
+  if (pattern === 'dipole') return Math.sqrt(1.5) * Math.abs(Math.sin(t));
+  if (pattern === 'hw_dipole') return halfWave(t);
+  if (pattern === 'monopole') return t <= Math.PI / 2 + 1e-9 ? Math.SQRT2 * halfWave(t) : 0;
+  if (pattern === 'tr38901') return lobe(t, p, 65, 30, 8);
+  if (pattern === 'handheld') return lobe(t, p, 125, 22.5, 5.3);
+  const x = Math.sin(t) * Math.cos(p), y = Math.sin(t) * Math.sin(p), z = Math.cos(t), c = Math.cos(slant), s = Math.sin(slant);
+  if (pattern === 'patch') return x > 0 ? patchFactor() * patch(c * y + s * z, s * y - c * z) : 0;
+  const n = /^cos(\d+)$/.exec(pattern); if (!n) throw new Error(`no pattern ${pattern}`);
+  return Math.sqrt(2 * (+n[1] + 1)) * Math.max(0, x) ** (+n[1] / 2);
 }
 
-// The two modes of an element turned by R towards k, as vectors in the frame of R and k.
-function modes(pattern, R, k) {
-  const s = spherical(toLocal(R, k)), [v, h] = amplitudes(pattern, s.theta, s.phi);
-  return [toWorld(R, s.thetaHat).map(x => x * v), toWorld(R, s.phiHat).map(x => x * h)];
+// The fields of the modes of an element turned by R towards k, as vectors in the frame of R and k.
+function modes(pattern, polarization, R, k) {
+  const s = spherical(toLocal(R, k)), v = toWorld(R, s.thetaHat), u = toWorld(R, s.phiHat);
+  return SLANTS[polarization].map(a => { const g = amplitude(pattern, s.theta, s.phi, a), c = g * Math.cos(a), d = g * Math.sin(a); return [c * v[0] + d * u[0], c * v[1] + d * u[1], c * v[2] + d * u[2]]; });
 }
 // The field {re, im} of every port of a model turned by R towards k: a complex vector in the frame of k. ports: only these, the others are null.
 export function portFields(m, R, k, only = null) {
   const out = Array.from({ length: m.numPorts }, (_, p) => !only || only.includes(p) ? { re: [0, 0, 0], im: [0, 0, 0] } : null), own = toLocal(R, k);
   m.elements.forEach((e, i) => {
     if (m.ports[i].every(p => p < 0 || !out[p])) return;
-    const M = modes(e.pattern, times(R, m.turns[i]), k), w = weightAt(m, i, own);
-    FEEDS[e.polarization].forEach((f, n) => { const F = out[m.ports[i][n]]; if (F) for (const j of [0, 1]) { const re = w[0] * f[j][0] - w[1] * f[j][1], im = w[0] * f[j][1] + w[1] * f[j][0]; for (const c of [0, 1, 2]) { F.re[c] += re * M[j][c]; F.im[c] += im * M[j][c]; } } });
+    const M = modes(e.pattern, e.polarization, times(R, m.turns[i]), k), w = weightAt(m, i, own);
+    FEEDS[e.polarization].forEach((f, n) => { const F = out[m.ports[i][n]]; if (F) for (const j of f.keys()) { const re = w[0] * f[j][0] - w[1] * f[j][1], im = w[0] * f[j][1] + w[1] * f[j][0]; for (const c of [0, 1, 2]) { F.re[c] += re * M[j][c]; F.im[c] += im * M[j][c]; } } });
   });
   return out;
 }
@@ -149,8 +146,8 @@ export function gainTogether(m, dirs) {
     const k = [dirs[3 * d], dirs[3 * d + 1], dirs[3 * d + 2]], re = [0, 0, 0], im = [0, 0, 0];
     for (const { rows, e, R } of sets) {
       let a = 0, b = 0; for (const i of rows) { const w = weightAt(m, i, k); a += w[0]; b += w[1]; }
-      const M = modes(e.pattern, R, k);
-      for (const f of FEEDS[e.polarization]) for (const j of [0, 1]) { const x = a * f[j][0] - b * f[j][1], y = a * f[j][1] + b * f[j][0]; for (const c of [0, 1, 2]) { re[c] += x * M[j][c]; im[c] += y * M[j][c]; } }
+      const M = modes(e.pattern, e.polarization, R, k);
+      for (const f of FEEDS[e.polarization]) for (const j of f.keys()) { const x = a * f[j][0] - b * f[j][1], y = a * f[j][1] + b * f[j][0]; for (const c of [0, 1, 2]) { re[c] += x * M[j][c]; im[c] += y * M[j][c]; } }
     }
     out[d] = even * (re[0] ** 2 + re[1] ** 2 + re[2] ** 2 + im[0] ** 2 + im[1] ** 2 + im[2] ** 2);
   }
@@ -162,9 +159,9 @@ export const alone = (m, i) => model({ elements: [{ ...m.elements[i], port: null
 // The directions of an element's feeds, for drawing, in the antenna's frame: {axis} the field of a linear feed straight ahead as a unit vector, or
 // {turn, up, side}: a circular one, whose field runs from `up` to `side` and on; turn is 'R' or 'L'.
 export function feedSigns(e, R = turnOf(e)) {
-  return FEEDS[e.polarization].map(([v, h]) => {
-    if (!v[1] && !h[1]) return { axis: toWorld(R, [0, h[0], -v[0]]) };
-    const right = h[1] < 0;                                             // clockwise as seen from the antenna, which looks along +x with y to its left
+  if (!circular(e.polarization)) return SLANTS[e.polarization].map(a => ({ axis: toWorld(R, [0, Math.sin(a), -Math.cos(a)]) }));
+  return FEEDS[e.polarization].map(f => {
+    const right = f[1][1] < 0;                                          // clockwise as seen from the antenna, which looks along +x with y to its left
     return { turn: right ? 'R' : 'L', up: toWorld(R, [0, 0, 1]), side: toWorld(R, [0, right ? -1 : 1, 0]) };
   });
 }

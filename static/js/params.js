@@ -108,7 +108,7 @@ export function buildParams() {
 export function renderFar() {
   if (!$('farStation') || !S.det.A) return;
   const st = curStation().name;
-  $('farStation').replaceChildren(farEl(stationAntenna(S.settings, S.det.A, st), 'station', st)); $('farUser').replaceChildren(farEl(userAntenna(S.settings, S.det.A), 'user'));
+  $('farStation').replaceChildren(farEl(stationAntenna(S.settings, S.det.A, st), 'station', st, true)); $('farUser').replaceChildren(farEl(userAntenna(S.settings, S.det.A), 'user', null, true));
 }
 
 export function renderParamSummaries() {

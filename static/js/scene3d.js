@@ -243,8 +243,15 @@ export class SceneView {
     });
     mesh.instanceColor.needsUpdate = true;
     mesh.visible = this.opts.showUsers;
-    g.add(mesh); this.userMesh = mesh;
+    g.add(mesh); this.userMesh = mesh; this._makeRoom();
     this.render();
+  }
+
+  // The mark of the user whose antenna is drawn element by element gives way to it.
+  _makeRoom() {
+    const a = this.side.A, m = new THREE.Matrix4(); if (!this.userMesh || !a.link) return;
+    this.userLinks.forEach((l, i) => { if (l.ue !== a.link.ue) return; const k = a.manyElements && this.opts.link ? 0.2 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
+    this.userMesh.instanceMatrix.needsUpdate = true;
   }
 
   // The user of one side: its antenna (resolved orientation) and heading, moved to time t.
@@ -282,11 +289,12 @@ export class SceneView {
     if (sd.ueRot) {
       sd.ueRot.rotation.copy(euler(userAngles));
       const m = model(user, lam), one = m.elements.length === 1;
-      sd.ueBall.scale.setScalar(one ? 1 : 0.4);
+      sd.ueBall.scale.setScalar(one ? 1 : 0.2);
+      if (which === 'A' && sd.manyElements !== !one) { sd.manyElements = !one; this._makeRoom(); }
       if (one) put(sd.ueRot, segments(signLines(m, { scale: 0, front: 0, half: 1.7 }), 3.5));
       else {
         const boxes = outlineOf(user, lam), scale = USER_SIZE / Math.max(...boxes.flatMap(b => b.size.map((v, i) => 2 * Math.abs(b.center[i]) + v)));
-        const skin = outlineBoxes(boxes, scale, 0.05, () => new THREE.MeshLambertMaterial({ color: color.board, transparent: true, opacity: 0.35, depthWrite: false }));
+        const skin = outlineBoxes(boxes, scale, 0.05, () => new THREE.MeshLambertMaterial({ color: color.board, transparent: true, opacity: 0.55, depthWrite: false }));
         for (const b of skin) b.userData.antenna = { of: 'user' };
         put(sd.ueRot, ...skin, segments(signLines(m, { scale, front: 0.04, half: Math.max(0.12, 0.4 * roomOf(user, m) * scale) }), 2.6));
       }

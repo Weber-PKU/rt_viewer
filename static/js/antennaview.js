@@ -40,7 +40,7 @@ export class AntennaView {
     if (frame || !this.reach || reach > 1.7 * this.reach || reach < this.reach / 1.7) { this.reach = reach; this.frame(); }
     this.draw();
   }
-  frame() { this.orbit.target.set(0, 0, 0); this.camera.position.set(0.8, 0.52, 0.36).normalize().multiplyScalar(this.reach * 5.2); this.camera.near = this.reach / 50; this.camera.far = this.reach * 60; this.camera.updateProjectionMatrix(); this.orbit.update(); }
+  frame() { this.orbit.target.set(0, 0, 0); this.camera.position.set(0.8, 0.52, 0.36).normalize().multiplyScalar(this.reach * 5.8); this.camera.near = this.reach / 50; this.camera.far = this.reach * 60; this.camera.updateProjectionMatrix(); this.orbit.update(); }
   setSelected(s) { this.selected = new Set(s); this.draw(); }
   setMarked(s) { this.marked = new Set(s); }
   setGain(which) { this.gain = which; this.drawLobe(); this.render(); }
@@ -72,7 +72,7 @@ export class AntennaView {
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(this.reach * 0.045, 18, 12), new THREE.MeshLambertMaterial({ color: css(color.accent) })); this.ball.position.copy(to); this.ball.userData.length = l; g.add(this.ball);
   }
   _axes(g) {
-    const l = this.reach * 1.35; this.tips = [[l, 0, 0], [0, l, 0], [0, 0, l]].map(p => new THREE.Vector3(...p));
+    const l = this.reach * 1.3; this.tips = [[l, 0, 0], [0, l, 0], [0, 0, l]].map(p => new THREE.Vector3(...p));
     for (const t of this.tips) g.add(line(new THREE.Vector3(), t, color['ink-3'], { width: 1 }));
   }
   first() { return this.selected.size ? Math.min(...this.selected) : null; }
@@ -86,11 +86,11 @@ export class AntennaView {
     const own = this.gain === 'element' ? { ...m, elements: [{ ...m.elements[0], position: [0, 0, 0] }] } : m, G = gainTogether(own, dirs);
     let top = 0; for (const v of G) if (v > top) top = v;
     this.peak = 10 * Math.log10(top); this.told.peak(this.peak, RANGE_DB, this.gain === 'element' ? i : null);
-    const R = this.reach * 1.5, at = this.gain === 'element' ? placeOf(this.m, i, CM, 0) : new THREE.Vector3(), pos = new Float32Array(dirs.length), col = new Float32Array(dirs.length), index = [];
+    const R = this.reach * 1.3, at = this.gain === 'element' ? placeOf(this.m, i, CM, 0) : new THREE.Vector3(), pos = new Float32Array(dirs.length), col = new Float32Array(dirs.length), index = [];
     for (let k = 0; k < G.length; k++) { const x = Math.max(0, 1 + 10 * Math.log10(G[k] / top) / RANGE_DB) || 0, c = seq(0.12 + 0.76 * x); for (const j of [0, 1, 2]) { pos[3 * k + j] = dirs[3 * k + j] * x * R; col[3 * k + j] = (c[j] / 255) ** 2.2; } }
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const a = r * (cols + 1) + c, b = a + cols + 1; index.push(a, b, a + 1, b, b + 1, a + 1); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(index);
-    const skin = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false })); skin.position.copy(at); skin.renderOrder = 3; this.lobe.add(skin);
+    const skin = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: isDark() ? 0.3 : 0.36, side: THREE.DoubleSide, depthWrite: false })); skin.position.copy(at); skin.renderOrder = 3; this.lobe.add(skin);
   }
 
   render() { if (this._raf) return; this._raf = requestAnimationFrame(() => { this._raf = null; this._render(); }); }

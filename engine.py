@@ -1214,8 +1214,8 @@ def wave_centres(lp: LinkPaths, power: np.ndarray) -> dict:
     """How near the waves of a link begin, seen from the station and from the user: the distance to the centre of the wave of the nearest
     path that carries at least COUNTS of the power. A flat mirror or a sheet moves that centre as far away as the path is long. An edge
     or a rough surface sends a wave of its own, so the distance is that along the path to the nearest such point.
-    {"station": {"distance_m", "i", "pass", "cls", "types", "at"} or None, "user": the same, "without_points": {"paths", "share"}}.
-    `at` counts the point among the interactions, None for the whole path. Paths that would need points and have none stored are left
+    {"station": {"distance_m", "i", "pass", "cls", "types", "at", "object"} or None, "user": the same, "without_points": {"paths", "share"}}.
+    `at` counts the point among the interactions and `object` is what it lies on, both None for the whole path. Paths that would need points and have none stored are left
     out and counted in without_points."""
     total, off, best, missing = float(power.sum()), 0, {"station": None, "user": None}, []
     bs, ue = (np.asarray(p, float) for p in (lp.bs["position"], lp.link["position"]))
@@ -1234,7 +1234,8 @@ def wave_centres(lp: LinkPaths, power: np.ndarray) -> dict:
                 reach = {"station": (float(steps[:own[0] + 1].sum()), int(own[0])), "user": (float(steps[own[-1] + 1:].sum()), int(own[-1]))}
             for end, (d, at) in reach.items():
                 if best[end] is None or d < best[end]["distance_m"]:
-                    best[end] = {"distance_m": d, "i": i, "pass": int(pp.k), "cls": int(lp.cls[i]), "types": types.tolist(), "at": at}
+                    best[end] = {"distance_m": d, "i": i, "pass": int(pp.k), "cls": int(lp.cls[i]), "types": types.tolist(), "at": at,
+                                 "object": None if at is None else int(lp.objects[i][lp.types[i] != 0][at])}
         off += len(pp.tau)
     return {**best, "without_points": {"paths": len(missing), "share": float(power[missing].sum() / total) if missing else 0.0}}
 
@@ -1423,6 +1424,10 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     if speed * rs.times[-1] > VALID_SPAN_M:
         warnings.append({"kind": "span", "text": f"Frames cover {speed * rs.times[-1]:.2f} m; Doppler from one snapshot "
                                                  f"holds over about {VALID_SPAN_M} m"})
+    far = far_field(rs, wave_centres(lp, path_power))
+    for near in (far[end]["nearest"] for end in ("station", "user") if far[end]["nearest"]):
+        o = near.pop("object")
+        near["material"] = run.materials[run.obj_mat[o]] if o is not None and 0 <= o < len(run.obj_mat) and run.obj_mat[o] >= 0 else None
     stored = {} if tracked else run.metrics.get(link["id"], {})
     tm["total_s"] = time.time() - t_all
     return {
@@ -1440,7 +1445,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
                      "port": rs.port, "power_basis": {"panel": f"user port {rs.port['user'] + 1}, station port {rs.port['station'] + 1}" if K > 1 else "",
                                                       "ranking": rank_basis},
                      "valid_span_m": VALID_SPAN_M, "t_valid_s": (VALID_SPAN_M / speed) if speed > 0 else None},
-        "far_field": far_field(rs, wave_centres(lp, path_power)),
+        "far_field": far,
         "diffuse_excluded": bool(excluded), "excluded_passes": excluded, "misfit": next(iter(unfit.values()), None), "warnings": warnings, "no_power": bool(no_power),
         "classes": list(CLASSES), "materials": run.materials,
         "counts": counts(lp, run, sel, filt), "shares": sh, "spectra": sp,

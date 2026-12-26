@@ -152,7 +152,7 @@ export function renderContrib() {
   }
   const slant = A.resolved.power_basis.panel;
   box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Mechanism'), h('span', { class: 'r mini', title: basis === 'panel' ? 'power of each path between the user port and the station port chosen under Ports' : 'isotropic antennas' },
-    `${basis === 'panel' ? 'through the panel' + (slant ? ` (${slant})` : '') : 'omni'} · ${fmt(sh.total_db, 1)} dB total`)), stack, list);
+    `${basis === 'panel' ? slant ? `ports ${A.resolved.port.user + 1} and ${A.resolved.port.station + 1}` : 'through the antennas' : 'omni'} · ${fmt(sh.total_db, 1)} dB total`)), stack, list);
   // interactions
   const dk = Object.keys(sh.depth).sort((a, b) => a - b);
   const mx = Math.max(...dk.map(k => sh.depth[k] || 0), 1e-9);

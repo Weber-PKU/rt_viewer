@@ -1,5 +1,5 @@
 // The chart Over time of a tracking run: curves stored with the run, and those computed on request.
-import { $, CLASS_NAME, decode, h } from './util.js';
+import { $, CLASS_NAME, clone, decode, h } from './util.js';
 import { CLASS_COLOR, isDark, paint } from './theme.js';
 import { empty as emptyChart, lines } from './charts.js';
 import { clamp, frameCount, isTrack, postJson, S, stepMs, TR } from './state.js';
@@ -23,7 +23,8 @@ function ensureSeries(kind, keys, settings = null) {
   const key = potKey(kind, keys);
   if (S.series.has(key)) return S.series.get(key);
   const T = TR().time, n = frameCount();
-  const st = { key, kind, keys, settings, n, step: stepMs(), t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
+  const st = { key, kind, keys, settings: settings && clone(settings), n,            // a copy: the page goes on changing its own
+    step: stepMs(), t0: T.start_ms, arrays: {}, names: [], meta: [], done: 0, status: 'running', phase: '', error: null, link: S.linkId, run: S.runA };
   S.series.set(key, st);
   pollSeries(st);
   return st;

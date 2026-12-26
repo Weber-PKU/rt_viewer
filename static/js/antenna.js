@@ -155,6 +155,55 @@ export function gainTogether(m, dirs) {
 // One element of a model on its own, with its gain, at the place where it stands.
 export const alone = (m, i) => model({ elements: [{ ...m.elements[i], port: null, phase_deg: 0 }], unit: 'm' }, m.lam);
 
+// ------------------------------------------------------------------------------------------- the lobe of all ports together
+// Directions into which the elements add up: the phase from one element to the next along y and along z, as most neighbours have it, is that of a wave.
+function steering(m) {
+  const phase = m.weights.map(([a, b]) => Math.atan2(b, a)), turn = 2 * Math.PI, along = a => {
+    const lines = new Map(), steps = new Map();
+    m.elements.forEach((e, i) => { const k = e.position.map((v, j) => j === a ? 0 : Math.round(v * 1e6)).join(); if (!lines.has(k)) lines.set(k, []); lines.get(k).push(i); });
+    for (const line of lines.values()) {
+      line.sort((i, j) => m.elements[i].position[a] - m.elements[j].position[a]);
+      for (let n = 1; n < line.length; n++) {
+        const d = m.elements[line[n]].position[a] - m.elements[line[n - 1]].position[a]; if (d < 1e-6) continue;
+        const p = ((phase[line[n]] - phase[line[n - 1]]) % turn + turn) % turn, k = `${Math.round(d * 1e6)} ${Math.round(p * 1e3) % Math.round(turn * 1e3)}`, s = steps.get(k) || { d, p, n: 0 }; s.n++; steps.set(k, s);
+      }
+    }
+    const best = [...steps.values()].sort((x, y) => y.n - x.n).slice(0, 3);
+    return best.length ? best.flatMap(({ d, p }) => [-2, -1, 0, 1].map(n => -(p + n * turn) * m.lam / (turn * d))).filter(u => Math.abs(u) <= 1) : [0];
+  };
+  const out = [];
+  for (const y of along(1)) for (const z of along(2)) { const x = 1 - y * y - z * z; if (x >= 0) out.push([Math.sqrt(x), y, z], [-Math.sqrt(x), y, z]); }
+  return out;
+}
+const toward = (t, p) => [Math.sin(t) * Math.cos(p), Math.sin(t) * Math.sin(p), Math.cos(t)];
+// Climbs from a direction to the top of its lobe: [gain, direction].
+function climb(m, k, step) {
+  let top = gainTogether(m, k)[0];
+  for (let d = step; d > 5e-5; d /= 2) {
+    const t = Math.acos(Math.max(-1, Math.min(1, k[2]))), p = Math.atan2(k[1], k[0]), near = [-1, 0, 1].flatMap(a => [-1, 0, 1].flatMap(b => toward(t + a * d, p + b * d / Math.max(0.05, Math.sin(t)))));
+    gainTogether(m, near).forEach((g, i) => { if (g > top) { top = g; k = near.slice(3 * i, 3 * i + 3); } });
+  }
+  return [top, k];
+}
+// The gain of all ports together over a grid of directions that is finer around its peak: {theta, phi: rad, gain: [theta, phi], top, k: the direction of the peak,
+// sure: whether no narrower beam can have been missed}. The grid follows the aperture as far as `most` sums over the elements allow. regular: the places
+// and phases are those of an array, whose beam is known.
+export function lobeOf(m, regular = false, most = 4e6) {
+  const wide = apertureM(m), beam = wide > 0 ? m.lam / wide : Math.PI, n = m.elements.length;                         // about as wide as a beam of this aperture can be narrow, in rad
+  const step = Math.max(Math.min(Math.PI / 60, Math.max(Math.PI / 250, beam / 3)), Math.PI * Math.sqrt(2 * n / most)), rows = 2 * Math.ceil(Math.PI / 2 / step - 1e-9), cols = 2 * rows;
+  let theta = Array.from({ length: rows + 1 }, (_, i) => Math.PI * i / rows), phi = Array.from({ length: cols + 1 }, (_, i) => Math.PI * (2 * i / cols - 1));
+  const over = () => gainTogether(m, Float64Array.from(theta.flatMap(t => phi.flatMap(p => toward(t, p)))));
+  let gain = over(), best = 0; gain.forEach((g, i) => { if (g > gain[best]) best = i; });
+  const starts = [toward(theta[Math.floor(best / phi.length)], phi[best % phi.length])];
+  if (n > 1) { const s = steering(m), g = gainTogether(m, s.flat()); starts.push(...s.map((k, i) => [g[i], k]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[1])); }
+  const [top, k] = starts.map(s => climb(m, s, Math.min(step, beam) / 2)).reduce((a, b) => b[0] > a[0] ? b : a);
+  if (step > beam / 3) {                                                 // lines through the peak and close by, so that the picture has its beam
+    const t = Math.acos(Math.max(-1, Math.min(1, k[2]))), p = Math.atan2(k[1], k[0]), near = Array.from({ length: 17 }, (_, i) => (i - 8) * beam / 6), add = (a, b, lo, hi) => [...new Set([...a, ...b.filter(x => x > lo && x < hi)])].sort((x, y) => x - y);
+    theta = add(theta, near.map(d => t + d), 0, Math.PI); phi = add(phi, near.map(d => p + d / Math.max(0.05, Math.sin(t))), -Math.PI, Math.PI); gain = over();
+  }
+  return { theta, phi, gain, top, k, sure: regular || step <= beam / 2 };
+}
+
 // The directions of an element's feeds, for drawing, in the antenna's frame: {axis} the field of a linear feed straight ahead as a unit vector, or
 // {turn, up, side}: a circular one, whose field runs from `up` to `side` and on; turn is 'R' or 'L'.
 export function feedSigns(e, R = turnOf(e)) {

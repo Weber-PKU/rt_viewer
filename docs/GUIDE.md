@@ -60,7 +60,9 @@ Click the antenna of a station or of the user in the scene, or its row under *Pa
 
 **Each station its own**, at the top for stations, lists them. A station either takes the common antenna or gets one that you design for it alone.
 
-**Keep as…** saves the antenna under a name. It then stands under *My antennas* in every project.
+**Keep as…** saves the antenna under a name. It then stands under *My antennas* in every project. Loading the page again forgets the antennas that were applied, and those kept under a name stay.
+
+A draft that you have not applied stays when you close the panel or look at something else. The row under *Parameters* then says *draft*, and the designer goes on with it, undo included.
 
 **Far field.** One direction per path holds for all elements only if the waves come from far enough. The line below the antenna gives the distance it needs, 2D²/λ, and the nearest path that carries at least 1% of the power. For the line of sight and mirrors the length of the whole path counts, for an edge or a rough surface the way to it. Where a path comes from nearer, the line is orange and says how far the phase of the outermost element is off. Phones often show this, because the body beside them diffracts waves.
 
@@ -68,7 +70,7 @@ Click the antenna of a station or of the user in the scene, or its row under *Pa
 
 **Parameters** starts at the values of the run. A group that differs is shown in violet, and *Reset* brings the run's values back. The carrier stays that of the run, because the materials were evaluated there.
 
-The main paths (line of sight, reflection, diffraction) hold for any antenna. Diffuse paths hold only for station elements with the polarisation and orientation they were traced with, because diffuse scattering depends on the incoming polarisation. If one element differs, the page leaves the diffuse paths out. The designer marks such elements in orange and says how many there are, and *Fit again*, there and in *Paths & Contribution*, gives them the traced polarisation and orientation. An export of a tracking run can solve the diffuse paths again for the new antenna, except for circular elements.
+The main paths (line of sight, reflection, diffraction) hold for any antenna. Diffuse paths hold only for station elements with the polarisation and orientation they were traced with, because diffuse scattering depends on the incoming polarisation. If one element differs, the page leaves the diffuse paths out. The designer marks such elements in orange and says how many there are, and *Fit again*, there and in *Paths & Contribution*, gives them the traced polarisation and orientation. It also takes back an orientation that you had set for the station. An export of a tracking run can solve the diffuse paths again for the new antenna, except for circular elements.
 
 ### Choosing paths
 
@@ -240,7 +242,7 @@ The view starts with the link you were looking at and one second from the presen
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
 3. **Interference.** *Power from every station* also writes how strongly each chosen user receives each station of the run, including those whose links you do not export. From this you compute the interference of the stations that serve others. It is on for a training dataset and off otherwise, until you choose. The links that are not exported have to be computed for it, and the page says how much longer that takes.
 4. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
-5. **Frequency and antennas.** The antennas start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. Click a row to design another one, or take those of the other view with *As in Explore*. When *Explore* has other orientations or a choice of paths, a switch offers to use them.
+5. **Frequency and antennas.** The antennas start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. Click a row to design another one, or take those of the other view with *As in Explore*. When *Explore* has other orientations or a choice of paths, a switch offers to use them. The line *Facing* says which way each station is exported.
 
 The page runs a small piece first and shows the time and size of the whole. For *full*, which takes the GPU for about a minute, it waits for *Try now*.
 

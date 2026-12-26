@@ -23,7 +23,7 @@ export function buildParams() {
   requestAnimationFrame(() => { $('left').scrollTop = scroll; });
   const { station, user } = antennasOf(), own = s.stations[st.name], turned = own || s.bs;       // whose orientation the sliders turn
   box.innerHTML = '';
-  const changed = () => { renderParamSummaries(); polarNow(); refreshSoon(); };
+  const changed = () => { renderParamSummaries(); polarNow(); syncDesigner(); refreshSoon(); };
   const group = (key, title, body, closed = true) => {
     if (wasOpen) closed = !wasOpen.has(key);                 // keep the groups as the user left them
     const g = h('div', { class: 'pgroup' + (closed ? ' closed' : ''), 'data-key': key },
@@ -41,7 +41,7 @@ export function buildParams() {
     const tr = curStation().orientation.map(r => r * 180 / Math.PI);
     const names = [['Azimuth', 0, -180, 180], ['Downtilt', 1, -30, 60], ['Roll', 2, -90, 90]];
     for (const [n, i, lo, hi] of names) {
-      const [inp, val] = slider({ min: lo, max: hi, step: 0.5, value: turned.orientation_deg[i], snap: [tr[i]], fmt: x => fmt(x, 1, '°'), onInput: x => { turned.orientation_deg[i] = x; polarNow(); }, onChange: changed });
+      const [inp, val] = slider({ min: lo, max: hi, step: 0.5, value: turned.orientation_deg[i], snap: [tr[i]], fmt: x => fmt(x, 1, '°'), onInput: x => { turned.orientation_deg[i] = x; polarNow(); syncDesigner(); }, onChange: changed });
       ortBox.append(prow(n, inp, val));
     }
     ortBox.append(h('div', { class: 'note' }, 'The sliders snap to the traced angles, where the diffuse pass holds.'));

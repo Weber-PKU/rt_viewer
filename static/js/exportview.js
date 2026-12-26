@@ -50,12 +50,27 @@ const filterText = f => [f.classes.length < CLASSES.length ? 'only ' + f.classes
 
 // Whether the power of every station is written too. Until somebody chooses, as the engine has it: with a training dataset. It is taken from channels.
 const gainOn = () => X.channels && (X.gain ?? X.layout === 'dataset');
+// How stations are turned against the run: {bs, stations: {name: yaw, pitch, roll in degrees, or null for the run's}}. Those not named look as bs says.
+const NOT_TURNED = { bs: null, stations: {} };
+const turnsOf = s => ({ bs: (s.bs || {}).orientation_deg || null, stations: Object.fromEntries(Object.entries(s.stations || {}).map(([n, a]) => [n, (a || {}).orientation_deg || null])) });
+const anyTurn = t => t.bs || Object.values(t.stations).some(Boolean) ? t : null;
+const facingNow = () => (X.facing === 'explore' ? anyTurn(turnsOf(C.getSettings() || {})) : X.facing === 'earlier' ? (X.earlier || {}).facing : null) || NOT_TURNED;
+const withoutTurn = stations => Object.fromEntries(Object.entries(stations || {}).map(([n, a]) => { const { orientation_deg: _, ...rest } = stationAntenna({ bs: {}, stations }, det, n); return [n, rest]; }));
+// Which way every station looks with these settings, in words.
+function facingText(settings) {
+  const at = stationsWith(settings, det).map(s => ({ name: s.name, deg: s.orientation.map(v => v * 180 / Math.PI) })), each = (i, d) => [...new Set(at.map(s => fmt(s.deg[i], d)))];
+  const tilt = each(1, 1), roll = each(2, 0);
+  return at.map(s => `${s.name} ${fmt(s.deg[0], 0)}°${tilt.length > 1 ? ` down ${fmt(s.deg[1], 1)}°` : ''}${roll.length > 1 ? ` roll ${fmt(s.deg[2], 0)}°` : ''}`).join(', ') + (tilt.length > 1 ? '' : `; tilt ${tilt[0]}°`) + (roll.length > 1 || roll[0] === '0' || roll[0] === '−0' ? '' : `; roll ${roll[0]}°`);
+}
 function request() {
   const st = C.getSettings() || {}, e = X.earlier || {}, tr = det.track, from = (how, page, old) => how === 'explore' ? page ?? null : how === 'earlier' ? old ?? null : null;
   const f = X.filters === 'explore' ? pageFilters() : X.filters === 'earlier' ? e.filters : null;
+  const turn = facingNow(), at = n => (n in turn.stations ? turn.stations[n] : turn.bs) || null;
+  // Every station is sent the way it looks: one with an antenna of its own takes nothing from bs, and one that is turned otherwise needs an entry.
+  const stations = Object.fromEntries(det.stations.map(s => s.name).filter(n => X.stations[n] || JSON.stringify(at(n)) !== JSON.stringify(turn.bs || null)).map(n => [n, { ...(X.stations[n] || X.bs), ...(at(n) ? { orientation_deg: at(n) } : {}) }]));
   return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse, station_gain: gainOn(),
     ...(f ? { filters: f } : {}),
-    settings: { bs: { ...X.bs, orientation_deg: from(X.facing, (st.bs || {}).orientation_deg, e.facing) }, ...(Object.keys(X.stations).length ? { stations: X.stations } : {}),
+    settings: { bs: { ...X.bs, orientation_deg: turn.bs || null }, ...(Object.keys(stations).length ? { stations } : {}),
       ue: { ...X.ue, orientation_deg: from(X.turned, (st.ue || {}).orientation_deg, e.turned) }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
     ...(tr ? { t0_ms: X.t0, t1_ms: X.t1, step_ms: X.step, channels: X.channels, paths: X.paths, layout: X.layout } : {}),
     ...(tr && X.layout === 'dataset' ? { episode_ms: X.episode, split: X.split, user_ports: X.userPorts } : {}) };
@@ -63,10 +78,12 @@ function request() {
 
 // The antennas of the form, for the designer: {bs, ue, stations} as settings hold them; what it puts there takes effect at once.
 export const exportAntennas = () => X;
+// The settings as they are sent, with the way every station looks.
+export const exportSettings = () => request().settings;
 export function antennasChanged() { build(); drawLinks(); drawStations(); }
 // Every station as it is exported, in the scene.
 export function drawStations() { if (on && X) C.scene.setStations('A', stationsWith(request().settings, det), '*', null); }
-function likeExplore() { const s = C.getSettings(); X.bs = stationAntenna({ ...s, stations: {} }, det, null); X.ue = userAntenna(s, det); X.stations = JSON.parse(JSON.stringify(s.stations || {})); antennasChanged(); }
+function likeExplore() { const s = C.getSettings(); X.bs = stationAntenna({ ...s, stations: {} }, det, null); X.ue = userAntenna(s, det); X.stations = withoutTurn(s.stations); if (anyTurn(turnsOf(s))) X.facing = 'explore'; antennasChanged(); }
 
 // ---------------------------------------------------------------------------------------------- open and close
 export async function showExport() {
@@ -148,7 +165,7 @@ function build() {
     return opts.length > 1 ? pills(opts, key, () => { build(); drawLinks(); drawStations(); }) : null;
   };
   const chosenText = (key, page, old, tip) => X[key] === 'explore' ? tip(page) : X[key] === 'earlier' ? tip(old) : '';
-  const pathsFrom = sources('filters', ['all', 'all'], f, e.filters, filterText), facing = sources('facing', ['run', 'as in the run'], (st.bs || {}).orientation_deg, e.facing, angles), turned = sources('turned', ['run', 'as in the run'], (st.ue || {}).orientation_deg, e.turned, angles);
+  const pathsFrom = sources('filters', ['all', 'all'], f, e.filters, filterText), facing = sources('facing', ['run', 'as in the run'], anyTurn(turnsOf(st)), e.facing, t => facingText({ bs: { orientation_deg: t.bs }, stations: Object.fromEntries(Object.entries(t.stations).map(([n, o]) => [n, { orientation_deg: o }])) })), turned = sources('turned', ['run', 'as in the run'], (st.ue || {}).orientation_deg, e.turned, angles);
   const facts = k => (el[k] = h('div', { class: 'xp-note' }));
   el.ds = h('div', {}, row('Episode', num('episode', 1, 1e6, 66), mini('ms, file'), (() => { const i = h('input', { class: 'input sm', value: X.split, style: { width: '58px' } }); i.oninput = () => { X.split = i.value.trim(); changed(); }; return i; })(), mini('.pt')),
     row('User ports', pills([['combined', 'one layer', 'Combined with the strongest receive direction per RBG and tick, as the v39 data'], ['both', 'both', 'Keep the user ports as an axis of their own']], 'userPorts')));
@@ -176,7 +193,7 @@ function build() {
   drawWorld(); syncDesigner();
 }
 
-const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([X.bs, X.ue, X.stations]) === JSON.stringify([stationAntenna({ ...s, stations: {} }, det, null), userAntenna(s, det), s.stations || {}]); };
+const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([X.bs, X.ue, X.stations]) === JSON.stringify([stationAntenna({ ...s, stations: {} }, det, null), userAntenna(s, det), withoutTurn(s.stations)]); };
 
 // ---------------------------------------------------------------------------------------------- links
 const power = l => ov.links[l.id] ? ov.links[l.id].mean_db : l.stored ? l.stored.path_gain_db : null;
@@ -303,10 +320,10 @@ function show(p) {
   el.fFreq.replaceChildren(facts([['Carrier', `${hz(f.carrier_hz)}, λ ${(f.wavelength_m * 100).toFixed(2)} cm`], ['Bandwidth', `${hz(f.bandwidth_hz)} (${f.num_prb} PRB of ${hz(f.prb_hz)})`],
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
     ['RBGs', `${f.rbgs} of ${hz(f.rbg_hz)}${f.last_rbg_hz !== f.rbg_hz ? `, the last ${hz(f.last_rbg_hz)}` : ''}`]]));
-  const sent = request().settings, turn = sent.bs.orientation_deg, uturn = sent.ue.orientation_deg;
+  const sent = request().settings, uturn = sent.ue.orientation_deg;
   const kinds = [...new Set(Object.values(f.station_antennas).map(antennaFacts))];
   el.fAnt.replaceChildren(facts([['Station', kinds.length > 1 ? p.stations.map(n => `${n} ${f.station_antennas[n].ports}`).join(', ') + ' ports' : kinds[0]], ['User', `${antennaFacts(f.user_antenna)}, ${uturn ? `turned to ${uturn.map(v => fmt(v, 0) + '°').join(', ')}` : "each user's own orientation"}`],
-    ['Facing', turn ? `${turn.map(v => fmt(v, 0) + '°').join(', ')}` : det.stations.map(s => `${s.name} ${fmt(s.azimuth_deg, 0)}°`).join(', ') + `; tilt ${[...new Set(det.stations.map(s => fmt(s.downtilt_deg, 1)))].join(', ')}°`]]));
+    ['Facing', facingText(sent)]]));
   drawSample(p.sample);
 }
 const facts = rows => h('div', { class: 'xp-facts' }, ...rows.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)]));
@@ -360,9 +377,11 @@ function item(x) {
 }
 function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};
-  const old = { filters: q.filters || null, facing: b.orientation_deg || null, turned: u.orientation_deg || null };
+  const own = withoutTurn(s.stations), bs = stationAntenna({ bs: b }, det, null);
+  for (const n of Object.keys(own)) if (JSON.stringify(own[n]) === JSON.stringify(bs)) delete own[n];                      // sent only because it was turned
+  const old = { filters: q.filters || null, facing: anyTurn(turnsOf(s)), turned: u.orientation_deg || null };
   Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
     channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links', gain: q.station_gain ?? null,
-    episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', bs: stationAntenna({ bs: b }, det, null), ue: userAntenna({ ue: u }, det), stations: s.stations || {} });
+    episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', bs, ue: userAntenna({ ue: u }, det), stations: own });
   FORMS.set(det.summary.id, d); X = d; build(); drawLinks(); poll();
 }

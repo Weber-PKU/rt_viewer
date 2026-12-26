@@ -95,7 +95,7 @@ async function init() {
   $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
   document.querySelectorAll('.collapsible').forEach(el => el.onclick = () => { el.classList.toggle('closed'); $(el.dataset.target).hidden = el.classList.contains('closed'); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeModal(); closeOverview(); closeDesigner(); }
+    if (e.key === 'Escape') { if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) e.target.blur(); else closeDesigner(); closeModal(); closeOverview(); }
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || S.mode === 'simulation' || overviewOpen() || !S.det.A) return;
     const links = S.mode === 'explore';                  // Export shows the world's time, not one link; the Overview neither
     if (isTrack()) {                                     // a tracked world: left and right step the world time, up and down the links

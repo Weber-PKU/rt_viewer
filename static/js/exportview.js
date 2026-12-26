@@ -54,7 +54,10 @@ const gainOn = () => X.channels && (X.gain ?? X.layout === 'dataset');
 const NOT_TURNED = { bs: null, stations: {} };
 const turnsOf = s => ({ bs: (s.bs || {}).orientation_deg || null, stations: Object.fromEntries(Object.entries(s.stations || {}).map(([n, a]) => [n, (a || {}).orientation_deg || null])) });
 const anyTurn = t => t.bs || Object.values(t.stations).some(Boolean) ? t : null;
-const facingNow = () => (X.facing === 'explore' ? anyTurn(turnsOf(C.getSettings() || {})) : X.facing === 'earlier' ? (X.earlier || {}).facing : null) || NOT_TURNED;
+const facingNow = (how = X.facing) => (how === 'explore' ? anyTurn(turnsOf(C.getSettings() || {})) : how === 'earlier' ? (X.earlier || {}).facing : null) || NOT_TURNED;
+const turnIn = (turn, n) => (n in turn.stations ? turn.stations[n] : turn.bs) || null;
+// How a station looks with one of the choices of Facing: yaw, pitch, roll in degrees, or null as in the run.
+export const facingTurn = (how, station) => turnIn(facingNow(how), station);
 const withoutTurn = stations => Object.fromEntries(Object.entries(stations || {}).map(([n, a]) => { const { orientation_deg: _, ...rest } = stationAntenna({ bs: {}, stations }, det, n); return [n, rest]; }));
 // Which way every station looks with these settings, in words.
 function facingText(settings) {
@@ -65,7 +68,7 @@ function facingText(settings) {
 function request() {
   const st = C.getSettings() || {}, e = X.earlier || {}, tr = det.track, from = (how, page, old) => how === 'explore' ? page ?? null : how === 'earlier' ? old ?? null : null;
   const f = X.filters === 'explore' ? pageFilters() : X.filters === 'earlier' ? e.filters : null;
-  const turn = facingNow(), at = n => (n in turn.stations ? turn.stations[n] : turn.bs) || null;
+  const turn = facingNow(), at = n => turnIn(turn, n);
   // Every station is sent the way it looks: one with an antenna of its own takes nothing from bs, and one that is turned otherwise needs an entry.
   const stations = Object.fromEntries(det.stations.map(s => s.name).filter(n => X.stations[n] || JSON.stringify(at(n)) !== JSON.stringify(turn.bs || null)).map(n => [n, { ...(X.stations[n] || X.bs), ...(at(n) ? { orientation_deg: at(n) } : {}) }]));
   return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse, station_gain: gainOn(),
@@ -78,12 +81,12 @@ function request() {
 
 // The antennas of the form, for the designer: {bs, ue, stations} as settings hold them; what it puts there takes effect at once.
 export const exportAntennas = () => X;
-// The settings as they are sent, with the way every station looks.
+// The settings as they are sent, with the way every station looks; for the checks.
 export const exportSettings = () => request().settings;
-export function antennasChanged() { build(); drawLinks(); drawStations(); }
+export function antennasChanged() { build(); drawLinks(); drawStations(); poll(); }             // the form is made anew, its list of exports too
 // Every station as it is exported, in the scene.
 export function drawStations() { if (on && X) C.scene.setStations('A', stationsWith(request().settings, det), '*', null); }
-function likeExplore() { const s = C.getSettings(); X.bs = stationAntenna({ ...s, stations: {} }, det, null); X.ue = userAntenna(s, det); X.stations = withoutTurn(s.stations); if (anyTurn(turnsOf(s))) X.facing = 'explore'; antennasChanged(); }
+function likeExplore() { const s = C.getSettings(); X.bs = stationAntenna({ ...s, stations: {} }, det, null); X.ue = userAntenna(s, det); X.stations = withoutTurn(s.stations); X.facing = anyTurn(turnsOf(s)) ? 'explore' : 'run'; X.turned = (s.ue || {}).orientation_deg ? 'explore' : 'run'; antennasChanged(); }
 
 // ---------------------------------------------------------------------------------------------- open and close
 export async function showExport() {
@@ -162,7 +165,7 @@ function build() {
   const sources = (key, base, page, old, tip) => {
     const opts = [[base[0], base[1]], ...(page ? [['explore', 'as in Explore', tip(page)]] : []), ...(old ? [['earlier', 'as in the export', tip(old)]] : [])];
     if (!opts.some(o => o[0] === X[key])) X[key] = base[0];
-    return opts.length > 1 ? pills(opts, key, () => { build(); drawLinks(); drawStations(); }) : null;
+    return opts.length > 1 ? pills(opts, key, antennasChanged) : null;
   };
   const chosenText = (key, page, old, tip) => X[key] === 'explore' ? tip(page) : X[key] === 'earlier' ? tip(old) : '';
   const pathsFrom = sources('filters', ['all', 'all'], f, e.filters, filterText), facing = sources('facing', ['run', 'as in the run'], anyTurn(turnsOf(st)), e.facing, t => facingText({ bs: { orientation_deg: t.bs }, stations: Object.fromEntries(Object.entries(t.stations).map(([n, o]) => [n, { orientation_deg: o }])) })), turned = sources('turned', ['run', 'as in the run'], (st.ue || {}).orientation_deg, e.turned, angles);
@@ -193,7 +196,7 @@ function build() {
   drawWorld(); syncDesigner();
 }
 
-const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([X.bs, X.ue, X.stations]) === JSON.stringify([stationAntenna({ ...s, stations: {} }, det, null), userAntenna(s, det), withoutTurn(s.stations)]); };
+const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([X.bs, X.ue, X.stations, X.facing, X.turned]) === JSON.stringify([stationAntenna({ ...s, stations: {} }, det, null), userAntenna(s, det), withoutTurn(s.stations), anyTurn(turnsOf(s)) ? 'explore' : 'run', (s.ue || {}).orientation_deg ? 'explore' : 'run']); };
 
 // ---------------------------------------------------------------------------------------------- links
 const power = l => ov.links[l.id] ? ov.links[l.id].mean_db : l.stored ? l.stored.path_gain_db : null;
@@ -383,5 +386,5 @@ function reuse(x) {
   Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
     channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links', gain: q.station_gain ?? null,
     episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', bs, ue: userAntenna({ ue: u }, det), stations: own });
-  FORMS.set(det.summary.id, d); X = d; build(); drawLinks(); poll();
+  FORMS.set(det.summary.id, d); X = d; antennasChanged();
 }

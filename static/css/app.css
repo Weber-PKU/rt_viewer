@@ -436,7 +436,7 @@ body[data-view=export] #sceneWrap { flex: 1 1 auto; height: auto !important; min
 .xp-act { display: flex; align-items: center; gap: 8px; }
 .xp-act .input { flex: 1; }
 .xp-go { white-space: nowrap; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); padding: 7px 20px; font-weight: 500; cursor: pointer; }
-.xp-go:disabled { background: var(--fill-2); color: var(--ink-3); cursor: default; }
+.xp-go:disabled { background: var(--fill-2); color: var(--ink-3); cursor: default; } .xp-go.making::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite ease-in-out; }
 .xp-item { padding: 8px 0 2px; border-top: 1px solid var(--line-2); font-size: 11.5px; }
 .xp-item:first-child { border-top: 0; padding-top: 0; }
 .xp-line { display: flex; gap: 8px; align-items: baseline; }

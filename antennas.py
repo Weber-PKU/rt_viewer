@@ -159,6 +159,8 @@ def _usable(text: str) -> dict:
         _name(row.get("name"))
         about = {"for": row.get("for") if row.get("for") in ("station", "user") else "station", "saved": str(row.get("saved") or "")}
         if row.get("preset") is None:
+            if row.get("antenna") is None:
+                raise BadRequest("it holds no antenna")
             return {**about, **_antenna(row.get("antenna"), row.get("outline"), TRIED_AT_HZ)}
         build({**row, "carrier_hz": TRIED_AT_HZ})
         return {**about, "preset": row["preset"], "params": row.get("params") or {}}

@@ -101,11 +101,15 @@ export function heatmap(canvas, d, o = {}) {
     ctx.strokeStyle = paint(m.color) || color.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(m.x), Y(m.y), 4, 0, 2 * Math.PI); ctx.stroke();
   }
   if (cb) colourbar(ctx, { x: box.x + box.w + 8, y: box.y, w: 6, h: box.h }, vmin, vmax, o.cmap === 'cyc' ? CYC_STOPS : seqStops(), o.unit || 'dB', o.cmap === 'cyc');
-  canvas._hover = (mx, my) => {
+  // The [row, column] at a place of the canvas, or null.
+  canvas._cell = (mx, my) => {
     if (mx < box.x || mx > box.x + box.w || my < box.y || my > box.y + box.h) return null;
-    const c = Math.min(cols - 1, Math.floor((mx - box.x) / box.w * cols));
-    let r = Math.min(rows - 1, Math.floor((my - box.y) / box.h * rows));
-    if (o.originLower) r = rows - 1 - r;
+    const r = Math.min(rows - 1, Math.floor((my - box.y) / box.h * rows));
+    return [o.originLower ? rows - 1 - r : r, Math.min(cols - 1, Math.floor((mx - box.x) / box.w * cols))];
+  };
+  canvas._hover = (mx, my) => {
+    const at = canvas._cell(mx, my); if (!at) return null;
+    const [r, c] = at;
     const v = d.data[r * cols + c];
     return o.hover ? o.hover(r, c, v) : `${fmt(v, 1)} ${o.unit || 'dB'}`;
   };

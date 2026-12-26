@@ -45,7 +45,7 @@ async function open() {
       if (real) real.dispose();
       real = new RealisticView($('scene'), { pickUser, progress: say, letGo: bar }); realRun = null; time = S.tick;
       const next = real;
-      await next.load({ scene: about, file: name => `${at}${name}?v=${about.files[name].sha256.slice(0, 8)}`, motion: moves && new Motion(moves), stations: d.stations.map(s => ({ ...s, panel: s.panel || d.system.panel })), users: usersOf(d), wavelength: 299792458 / d.summary.frequency_hz });
+      await next.load({ scene: about, file: name => `${at}${name}?v=${about.files[name].sha256.slice(0, 8)}`, motion: moves && new Motion(moves), stations: d.stations.map(s => ({ ...s, panel: d.system.panel })), users: usersOf(d), wavelength: 299792458 / d.summary.frequency_hz });
       if (real !== next) return;
       realRun = run; next.lookFrom(scene.persp.position, scene.ctlP.target);
     } catch (e) { say(1); console.error(e); showWarn([{ text: `The realistic view cannot be shown: ${e.message}` }]); return; }

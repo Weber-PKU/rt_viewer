@@ -8,6 +8,7 @@ import { hideBench, showBench } from './bench.js';
 import { leaveShape, restoreShape } from './shape.js';
 import { pills } from './controls.js';
 import { renderTrackTimeline, togglePlay } from './timeline.js';
+import { closeDesigner } from './designer.js';
 import { selectLink } from './links.js';
 import { placeNow } from './userplace.js';
 import { $ } from './util.js';
@@ -18,6 +19,7 @@ export function setMode(m) {
   pills($('pageMode'), [['explore', 'Explore'], ['simulation', 'Simulation'], ['export', 'Export']], m, setMode);
   document.body.dataset.view = m;
   $('app').hidden = m === 'simulation'; $('benchPage').hidden = m !== 'simulation'; closeOverview();
+  if (m !== was) closeDesigner();
   if (S.playing && m !== was) togglePlay();
   if (was === 'export' && m !== 'export') {
     hideExport(); scene.setOpts({ link: true }); trackGroup.visible = true;
@@ -27,7 +29,7 @@ export function setMode(m) {
   }
   if (m === 'export') {
     leaveShape();
-    scene.setCompare('off'); for (const id of ['tagA', 'tagB', 'splitHandle']) $(id).hidden = true; scene.setOpts({ link: false }); scene.setStations('A', S.det.A.stations, '*', null);
+    scene.setCompare('off'); for (const id of ['tagA', 'tagB', 'splitHandle']) $(id).hidden = true; scene.setOpts({ link: false });
     pills($('viewMode'), [['3d', 'Oblique'], ['plan', 'Plan']], 'plan', v => scene.setView(v)); scene.setView('plan');
     requestAnimationFrame(() => { scene.resize(); frameRun(); });
     if (isTrack()) { colourCarrier(); renderTrackTimeline(); }

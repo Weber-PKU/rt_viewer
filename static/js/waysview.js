@@ -1,6 +1,7 @@
 // Step "Mechanisms": how waves may get from a station to a user, and what stands in their way. A switch decides for the whole
 // run (Draft.turn): what is off is in none of its passes. The texts say what each adds and costs; they are the engine's.
-import { h, POL_TEXT } from './util.js';
+import { h } from './util.js';
+import { POL_TEXT } from './antenna.js';
 import { pillsEl, toggle } from './controls.js';
 import { setAt } from './jobfields.js';
 import { waysInWords } from './draft.js';

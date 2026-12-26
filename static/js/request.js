@@ -1,10 +1,13 @@
 // Asking the server for the current link (and the reference) and drawing the answer everywhere.
 import { $, debounce, decode, h } from './util.js';
 import { empty as emptyChart } from './charts.js';
-import { currentLink, curTime, isTrack, postJson, refPairing, S, scene } from './state.js';
+import { currentLink, curTime, isTrack, postJson, refPairing, S, scene, stationsWith } from './state.js';
+import { drawStations } from './exportview.js';
 import { renderContrib, renderDetail, renderHero, renderLegend, renderMetrics } from './cards.js';
 import { canvasesFor, chartEls, CHARTS, drawModal, renderCharts } from './channelviews.js';
 import { renderRefChip } from './reference.js';
+import { renderFar } from './params.js';
+import { renewFar } from './designer.js';
 import { renderTimeline } from './timeline.js';
 import { applyWorld } from './world.js';
 import { polarNow, renderPolar } from './polarview.js';
@@ -41,13 +44,13 @@ async function doRefresh(attempt = 0) {
     if (!isTrack() && S.frame >= T) S.frame = 0;
     const t = curTime(), l = isTrack() ? a.link : currentLink();
     scene.setLink('A', l, a.station, a.resolved, t);
-    scene.setStations('A', S.det.A.stations, l.station, a.resolved);
+    scene.setStations('A', stationsWith(S.settings, S.det.A), l.station, a.resolved);
     if (S.resp.B) {
       scene.setLink('B', S.resp.B.link, S.resp.B.station, S.resp.B.resolved, t);
-      scene.setStations('B', detB.stations, S.resp.B.link.station, S.resp.B.resolved);
+      scene.setStations('B', stationsWith(ref.settings, detB), S.resp.B.link.station, S.resp.B.resolved);
     } else { scene.setLink('B', null); scene.setStations('B', null); }
     scene.setPaths('A', S.resp.A); scene.setPaths('B', S.resp.B);
-    if (S.mode === 'export') scene.setStations('A', S.det.A.stations, '*', null);
+    if (S.mode === 'export') drawStations();
     if (isTrack() && a.track.tick === S.tick) applyWorld(a.track.world);
     rebindPin();
     renderAll();
@@ -103,13 +106,13 @@ function prep(r) {
 // ------------------------------------------------------------------------------------------- render all
 export function renderAll() {
   const A = S.resp.A; if (!A) return;
-  renderHero(); renderMetrics(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail(); polarNow();
+  renderHero(); renderMetrics(); renderContrib(); renderTimeline(); renderCharts(); renderLegend(); renderDetail(); polarNow(); renderFar(); renewFar();
   const w = [...A.warnings];
   if (S.refState) w.push({ kind: 'ref', text: S.refState.text });
   if (S.resp.B) for (const x of S.resp.B.warnings) if (x.kind !== 'span') w.push({ text: 'Reference: ' + x.text });
   if (S.ref) { renderRefChip(); $('tagA').textContent = 'Ref · ' + S.ref.name; $('tagB').textContent = 'Current · ' + S.det.A.summary.name; }
   if (!$('modal').hidden) drawModal();
-  showWarn(w.filter(x => x.kind !== 'span'));
+  showWarn(w.filter(x => x.kind !== 'span' && x.kind !== 'diffuse_excluded'));          // the cards say it
 }
 
 export function showWarn(ws) {

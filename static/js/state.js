@@ -1,6 +1,8 @@
 // The state of the page and what is read from it: run, link, time, settings, responses. No drawing here.
-import { fmt, matName, TYPE_NAME } from './util.js';
+import { clone, fmt, matName, TYPE_NAME } from './util.js';
+export { clone };
 import { nearest } from './dsp.js';
+import { ARRAY, model } from './antenna.js';
 
 export const S = {
   runs: [], projects: [], runA: null, ref: null, cmp: 'off', det: {}, detCache: {}, linkId: null,
@@ -17,7 +19,6 @@ export const S = {
 // response holds one instant (the link at the current tick).
 export const isTrack = () => !!(S.det.A && S.det.A.track);
 export const TR = () => S.det.A.track;
-export const clone = o => JSON.parse(JSON.stringify(o));
 export async function getJson(url, opts) {
   const r = await fetch(url, opts);
   const j = await r.json().catch(() => ({ error: `${r.status} ${r.statusText}` }));
@@ -40,37 +41,45 @@ export function refPairing(id = S.linkId) {
   return { ok: true, why: null };
 }
 
+// The antenna that settings {bs, ue, stations} give to a station or to the users, as antenna.js takes it: what they leave out is as in the run.
+const merged = (own, over) => over.elements ? { elements: over.elements, unit: over.unit || 'm' }
+  : Object.fromEntries(ARRAY.map(k => [k, over[k] ?? own[k] ?? { num_rows: 1, num_cols: 1, vertical_spacing: 0.5, horizontal_spacing: 0.5 }[k]]));
+export const stationAntenna = (s, det, name) => merged(det.system.panel, (s.stations || {})[name] || s.bs);
+export const userAntenna = (s, det) => merged(det.system.ue, s.ue);
+// Yaw, pitch and roll of a station in rad.
+export const stationTurn = (s, st) => { const o = ((s.stations || {})[st.name] || s.bs).orientation_deg; return o ? o.map(v => v * Math.PI / 180) : st.orientation; };
+// The stations of a run as they stand with these settings, for the scene.
+export const stationsWith = (s, det) => det.stations.map(st => ({ ...st, antenna: stationAntenna(s, det, st.name), orientation: stationTurn(s, st) }));
+export const wavelengthOf = det => 299792458 / det.summary.frequency_hz;
+
 const wrapRad = x => ((x + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 // The settings as they act on a link of a run: null ("as in the run") replaced by the run's value, ports clamped,
 // lists sorted. Two settings that act the same compare equal.
 export function effective(s, det, link) {
   if (!s || !det) return null;
   const st = (link && det.stations.find(x => x.name === link.station)) || det.stations[0] || {};
-  const p = st.panel || det.system.panel, sy = det.system, b = s.bs;
-  const tr = st.orientation || [0, 0, 0];
-  const ort = b.orientation_deg && b.orientation_deg.some((v, i) => Math.abs(wrapRad(v * Math.PI / 180 - tr[i])) > 1e-6) ? b.orientation_deg.map(v => +(+v).toFixed(4)) : null;
-  const pol = b.polarization ?? p.polarization, upol = s.ue.polarization ?? sy.ue.polarization;
-  const two = x => x === 'VH' || x === 'cross';
-  const rows = b.num_rows ?? p.num_rows, cols = b.num_cols ?? p.num_cols;
+  const sy = det.system, tr = st.orientation || [0, 0, 0], turned = ((s.stations || {})[st.name] || s.bs).orientation_deg;
+  const ort = turned && turned.some((v, i) => Math.abs(wrapRad(v * Math.PI / 180 - tr[i])) > 1e-6) ? turned.map(v => +(+v).toFixed(4)) : null;
+  const station = stationAntenna(s, det, st.name), user = userAntenna(s, det), ports = [user, station].map(a => model(a, 1).numPorts);
   return {
-    bs: [rows, cols, b.vertical_spacing ?? p.vertical_spacing, b.horizontal_spacing ?? p.horizontal_spacing, b.pattern ?? p.pattern, pol, ort],
-    ue: [s.ue.pattern ?? sy.ue.pattern, upol, s.ue.orientation_deg],
+    bs: [station, ort],
+    ue: [user, s.ue.orientation_deg],
+    stations: Object.entries(s.stations || {}).filter(([n]) => n !== st.name).sort(([x], [y]) => x < y ? -1 : 1),
     motion: [s.motion.speed_kmh, s.motion.heading_deg],
     freq: [s.freq.num_prb ?? sy.num_prb, s.freq.scs_khz ?? sy.scs_hz / 1e3, s.freq.rbg_size ?? sy.rbg_size],
     time: [s.time.span_ms, s.time.step_ms, s.tau_ref],
     noise: [s.noise.p_tot_dbm, s.noise.nf_db, s.noise.iot_db, s.noise.noise_dbm_hz],
-    port: [two(upol) ? s.port.q : 0, two(pol) ? s.port.s : 0, Math.min(s.port.m, rows * cols - 1)],
+    port: [Math.min(s.port.user, ports[0] - 1), Math.min(s.port.station, ports[1] - 1)],
     filters: [[...s.filters.classes].sort(), s.filters.depths ? [...s.filters.depths].sort((x, y) => x - y) : null, [...s.filters.materials_off].sort(), !!s.filters.prune_channel],
     draw: [s.draw.n, s.draw.rel_db, s.draw.basis, !!s.draw.diffuse_points],
   };
 }
 
 export const same = (a, c) => JSON.stringify(a) === JSON.stringify(c);
-export const SETTING_GROUPS = [['bs', 'station'], ['ue', 'user'], ['motion', 'motion'], ['freq', 'grid'], ['time', 'frames'], ['noise', 'noise'], ['port', 'ports'], ['filters', 'paths'], ['draw', 'drawing']];
+export const SETTING_GROUPS = [['bs', 'station'], ['ue', 'user'], ['stations', 'other stations'], ['motion', 'motion'], ['freq', 'grid'], ['time', 'frames'], ['noise', 'noise'], ['port', 'ports'], ['filters', 'paths'], ['draw', 'drawing']];
 export function currentLink() { return S.det.A && S.det.A.links.find(l => l.id === S.linkId); }
 export function curStation() { const d = S.det.A, l = currentLink() || d.links[0]; return d.stations.find(x => x.name === l.station) || d.stations[0]; }
-export const PARAM_KEYS = ['bs', 'ue', 'motion', 'freq', 'time', 'tau_ref', 'noise', 'port'];
-export const twoSlants = p => p === 'VH' || p === 'cross';
+export const PARAM_KEYS = ['bs', 'ue', 'stations', 'motion', 'freq', 'time', 'tau_ref', 'noise', 'port'];
 export function curTime() { return isTrack() || !S.resp.A ? 0 : (S.resp.A.resolved.times_s[S.frame] ?? 0); }
 // Index of the frame of response r at the current time, or -1 when r has no frame there (beyond its span).
 export function frameIdx(r) {

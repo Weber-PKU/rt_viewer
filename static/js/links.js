@@ -1,7 +1,7 @@
 // The Links card: filter, list, select.
 import { $, debounce, fmt, h } from './util.js';
 import { pills } from './controls.js';
-import { currentLink, curStation, isTrack, refPairing, S, scene, updateUrl } from './state.js';
+import { currentLink, curStation, isTrack, refPairing, S, scene, stationsWith, updateUrl } from './state.js';
 import { renderDetail } from './cards.js';
 import { buildParams } from './params.js';
 import { refresh } from './request.js';
@@ -107,7 +107,7 @@ export function selectLink(id, reframe = false, keepCamera = false) {
   scene.setLink('A', l, st, null);
   if (!keepCamera) scene.frameLink();
   if (isTrack()) { colourCarrier(); applyTracks(); fetchWorld(S.tick); }
-  scene.setStations('A', S.det.A.stations, l.station, null);
+  scene.setStations('A', stationsWith(S.settings, S.det.A), l.station, null);
   selectPath(null); selectInReal(); placeNow();
   updateUrl();
   if (prevBs !== undefined && prevBs !== l.station) buildParams();   // the station's own panel and orientation

@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPOSITORY = "github.com/Weber-PKU/sionna-rt-weber"
 FOLDERS = ("sionna_rt_weber", "sionna-rt-weber")               # next to this folder: our name, and the name `git clone` gives
-NEEDS = 7                                                      # INTERFACE of sim/data/exportspec.py this viewer was written for
+NEEDS = 8                                                      # INTERFACE of sim/data/exportspec.py this viewer was written for
 _LOCK = threading.RLock()
 _LOADED: dict[Path, "Reader"] = {}
 
@@ -86,7 +86,7 @@ def _import(folder: Path) -> Reader:
     module = sys.modules[name] = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)
-        for part in ("devices", "exportlock", "exportspec", "formats", "metrics", "rawpaths", "run", "synth", "users"):
+        for part in ("antenna", "channel", "devices", "exportlock", "exportspec", "formats", "metrics", "presets", "rawpaths", "run", "synth", "users"):
             importlib.import_module(f"{name}.{part}")
     except Exception as e:  # noqa: BLE001 -- whatever is wrong with it, it is not the engine this viewer needs
         for m in [m for m in sys.modules if m == name or m.startswith(name + ".")]:

@@ -4,6 +4,7 @@ import { CLASS_COLOR } from './theme.js';
 import { pillsEl, selectEl } from './controls.js';
 import { empty as emptyChart, heatmap, lines } from './charts.js';
 import { antennaGrid, antFreq, beamDomain, binFreq, binRange, isEmpty, nearest } from './dsp.js';
+import { sector } from './antenna.js';
 import { curTime, frameIdx, runs, S, sideName } from './state.js';
 import { CURVES, drawPot, drawPotChart, plotClick } from './overtime.js';
 
@@ -43,15 +44,15 @@ export function canvasesFor(plot, n) {
   return [...plot.children];
 }
 
-// The frame of response r at the current time, for its own slant pair: the channel layout and the frame actually held.
+// The frame of response r at the current time, for its own user port and the station ports of one feed: the channel layout and the frame actually held.
 function frameData(r) {
   const ch = r.channel;
   if (!ch || !r._H) return { empty: 'no channel in this response' };
   if (r.no_power) return { empty: 'no power in the selection' };
   const ti = frameIdx(r);
   if (ti < 0) return { empty: `no frame at ${fmt(curTime() * 1e3, 1)} ms (span ${fmt(r.resolved.span_ms, 0)} ms)` };
-  const [, F, K] = ch.H.shape, M = ch.rows * ch.cols, p = r.resolved.port;
-  const off = (p.q * ch.S + p.s) * M;
+  const [, F, K] = ch.H.shape, p = r.resolved.port, first = ch.station_feeds[0], second = p.station >= first;
+  const M = ch.station_feeds[second ? 1 : 0], off = p.user * ch.station_ports + (second ? first : 0);
   const j = nearest(ch.frame_times_s, r.resolved.times_s[ti]);
   if (isEmpty(r._H, j, F, K, off, M)) return { empty: 'no power at this frame' };
   return { H: r._H, F, K, M, off, j, rows: ch.rows, cols: ch.cols, tShown: ch.frame_times_s[j], exact: Math.abs(ch.frame_times_s[j] - r.resolved.times_s[ti]) < 1e-9 };
@@ -67,12 +68,13 @@ function heatView(id, r, key) {
     const [T, F] = r.channel.tf.shape, tf = r._tf, ts = r.resolved.times_s, mhz = mhzOf(r);
     const data = new Float32Array(T * F);
     for (let t = 0; t < T; t++) for (let f = 0; f < F; f++) { const b = (t * F + f) * 2; data[f * T + t] = 10 * Math.log10(tf[b] * tf[b] + tf[b + 1] * tf[b + 1] + 1e-300); }
-    const m = r.channel.element % (r.channel.rows * r.channel.cols);
-    return { data, rows: F, cols: T, sub: `element ${m + 1} · ${T} frames × ${F} PRBs`,
+    const p = r.resolved.port;
+    return { data, rows: F, cols: T, sub: `ports ${p.user + 1} and ${p.station + 1} · ${T} frames × ${F} PRBs`,
       o: { originLower: true, x: [0, Math.max(ts[T - 1] * 1e3, 1e-3)], y: [mhz[0], mhz[mhz.length - 1]], xlabel: 'time (ms)', ylabel: 'MHz', vline: curTime() * 1e3,
         hover: (rr, c, v) => `${fmt(ts[c] * 1e3, 1)} ms, ${fmt(mhz[rr], 2)} MHz: ${fmt(v, 1)} dB` } };
   }
   const d = frameData(r); if (d.empty) return d;
+  if (!d.rows && id !== 'af') return { empty: 'for stations with rows and columns' };
   if (id === 'ant') {
     const f = Math.floor(d.F / 2), g = antennaGrid(d.H, d.j, d.F, d.K, d.off, d.rows, d.cols, f, S.view.ant);
     const phase = S.view.ant === 'phase';
@@ -88,9 +90,9 @@ function heatView(id, r, key) {
   }
   if (id === 'af') {
     const g = antFreq(d.H, d.j, d.F, d.K, d.off, d.M), mhz = mhzOf(r);
-    return { ...g, sub: `${d.M} elements × ${d.F} PRBs · ${frameNote(d)}`,
-      o: { x: [mhz[0], mhz[mhz.length - 1]], y: [d.M + 0.5, 0.5], xlabel: 'frequency (MHz)', ylabel: 'element', yticks: [1, 8, 16, 24, 32].filter(v => v <= d.M),
-        hover: (rr, c, v) => `element ${rr + 1}, ${fmt(mhz[c], 2)} MHz: ${fmt(v, 1)} dB` } };
+    return { ...g, sub: `${d.M} station ports × ${d.F} PRBs · ${frameNote(d)}`,
+      o: { x: [mhz[0], mhz[mhz.length - 1]], y: [d.M + 0.5, 0.5], xlabel: 'frequency (MHz)', ylabel: 'port', yticks: [1, 8, 16, 24, 32].map(v => Math.round(v * Math.max(1, d.M / 32))).filter((v, i, a) => v <= d.M && a.indexOf(v) === i),
+        hover: (rr, c, v) => `port ${rr + 1}, ${fmt(mhz[c], 2)} MHz: ${fmt(v, 1)} dB` } };
   }
   return { empty: '' };
 }
@@ -122,17 +124,17 @@ const TIP = { dop: 'Dotted lines: what the speed of the user alone can cause. In
 
 // Marker lines of a spectrum for response r: its own boresight, element beam edges (38.901 element only) and Doppler limits.
 function markers(r, key) {
-  const rs = r.resolved, sector = rs.bs_array.pattern === 'tr38901', vl = [];
+  const rs = r.resolved, edges = sector(rs.bs_array), vl = [];
   const wrapDeg = x => ((x + 540) % 360) - 180;
   if (key === 'aod_az') {
     const az = rs.bs_orientation_deg[0];
     vl.push({ x: wrapDeg(az), label: 'boresight' });
-    if (sector) vl.push({ x: wrapDeg(az + 32.5), dash: [1, 3] }, { x: wrapDeg(az - 32.5), dash: [1, 3] });
+    if (edges) vl.push({ x: wrapDeg(az + 32.5), dash: [1, 3] }, { x: wrapDeg(az - 32.5), dash: [1, 3] });
   }
   if (key === 'aod_el') {
     const el = -rs.bs_orientation_deg[1];
     vl.push({ x: el, label: 'boresight' });
-    if (sector) vl.push({ x: el + 32.5, dash: [1, 3] }, { x: el - 32.5, dash: [1, 3] });
+    if (edges) vl.push({ x: el + 32.5, dash: [1, 3] }, { x: el - 32.5, dash: [1, 3] });
   }
   if (key === 'doppler' && rs.fd_max_hz) vl.push({ x: rs.fd_max_hz, dash: [1, 3] }, { x: -rs.fd_max_hz, dash: [1, 3] });
   return vl;

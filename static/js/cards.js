@@ -1,10 +1,14 @@
 // What is said about the link: path gain, run card, metrics, contribution, the selected path, legend, drawing settings.
-import { $, antennaText, CLASS_NAME, CLASS_SHORT, CLASSES, drawnRelMin, fmt, fmtInt, h, hz, matName, more, pct, slants, TYPE_NAME } from './util.js';
+import { $, CLASS_NAME, CLASS_SHORT, CLASSES, drawnRelMin, fmt, fmtInt, h, hz, matName, more, pct, TYPE_NAME } from './util.js';
+import { antennaText, feedNames } from './antenna.js';
 import { CLASS_COLOR, cssGradient, seqStops } from './theme.js';
 import { check, pills, pillsEl, slider, toggle } from './controls.js';
-import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stepMs } from './state.js';
+import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stationAntenna, stationsWith, userAntenna, stepMs } from './state.js';
+import { drawPolarScene } from './polarview.js';
 import { refresh, renderAll } from './request.js';
 import { openOverview } from './overview.js';
+import { exportAntennas } from './exportview.js';
+import { fitAgain } from './designer.js';
 import { placeOf, whereWords } from './userplace.js';
 
 const tip = $('sceneTip');
@@ -41,11 +45,14 @@ export function renderHero() {
 }
 
 // ------------------------------------------------------------------------------------------- metrics
-const panelSize = r => r && r.channel ? `${r.channel.rows} × ${r.channel.cols}` : (r ? `${r.resolved.bs_array.num_rows} × ${r.resolved.bs_array.num_cols}` : '');
-const pairNote = r => slants(r.resolved.bs_array.polarization) * slants(r.resolved.ue_element.polarization) > 1 ? `; for user slant ${r.resolved.port.q + 1} and station slant ${r.resolved.port.s + 1} (Parameters, Ports)` : '';
+// Which ports the figures of one user port and the station ports of one polarisation stand for.
+const pairNote = r => {
+  const v = r.resolved, first = v.station_antenna.feeds[0], names = feedNames(v.bs_array);
+  return v.station_antenna.ports * v.user_antenna.ports > 1 ? `; for user port ${v.port.user + 1}${names.length > 1 ? ` and the station's ${names[v.port.station < first ? 0 : 1]} ports` : ''} (Parameters, Ports)` : '';
+};
 const METRICS = [
-  ['Panel power', r => r.metrics.panel.panel_power_db[frameIdx(r)], 'dB', 1, r => `mean element power of the ${panelSize(r)} panel channel at this frame (RBG centres)${pairNote(r)}`],
-  ['SNR', r => r.metrics.panel.snr_db[frameIdx(r)], 'dB', 1, r => { const a = r.resolved.bs_array, n = a.num_rows * a.num_cols * slants(a.polarization), z = r.settings.noise; return `One layer over all ${n} station ports with full channel knowledge, received along the user's strongest direction. ${z.p_tot_dbm} dBm, noise figure ${z.nf_db} dB, ${z.iot_db} dB allowed for interference (Parameters, Noise model)`; }],
+  ['Panel power', r => r.metrics.panel.panel_power_db[frameIdx(r)], 'dB', 1, r => `mean power of a station port at this frame (RBG centres)${pairNote(r)}`],
+  ['SNR', r => r.metrics.panel.snr_db[frameIdx(r)], 'dB', 1, r => { const n = r.resolved.station_antenna.ports, z = r.settings.noise; return `One layer over all ${n} station ports with full channel knowledge, received along the user's strongest direction. ${z.p_tot_dbm} dBm, noise figure ${z.nf_db} dB, ${z.iot_db} dB allowed for interference (Parameters, Noise model)`; }],
   ['Delay spread', r => r.metrics.omni?.ds_ns, 'ns', 1, () => 'power-weighted RMS delay (omni)'],
   ['K-factor', r => r.metrics.omni?.k_factor_db, 'dB', 1, () => 'line-of-sight power over the rest (omni); — without a selected LOS path'],
   ['ASD', r => r.metrics.omni?.asd_deg, '°', 1, () => 'azimuth spread of departure, TR 38.901 Annex A'],
@@ -130,7 +137,7 @@ export function renderContrib() {
     }
   };
   if (sh.empty) { box.append(h('div', { class: 'note' }, 'This link has no power in this basis (no path, or every path left out).')); notes(); return; }
-  if (A.diffuse_excluded) box.append(h('div', { class: 'note warn', title: 'It holds only for the station polarisation and orientation it was traced with. An export can solve it again for these antennas (diffuse: full).' }, 'Without the diffuse paths for these antennas.'));
+  if (A.diffuse_excluded) box.append(h('div', { class: 'note warn', title: `${A.misfit.why[0].toUpperCase()}${A.misfit.why.slice(1)}.` }, 'Without the diffuse paths: ', `${A.misfit.elements} of ${A.misfit.of} station elements do not fit them`, h('button', { class: 'btn-text sm', title: 'Give these elements the polarisation and orientation that were traced', onclick: fitAgain }, 'Fit again')));
   // mechanisms
   const stack = h('div', { class: 'stack' }, ...CLASSES.map(c => h('i', { class: f.classes.includes(c) ? '' : 'off', style: { flex: `${sh.class[c] || 0} 1 0`, background: CLASS_COLOR[c] }, title: `${CLASS_NAME[c]} ${pct(sh.class[c], 2)}` })));
   const list = h('div', { class: 'share-list' + (shB ? ' ab' : '') });
@@ -144,7 +151,7 @@ export function renderContrib() {
       h('span', { class: 'v' + (off ? ' off' : '') }, pct(sh.class[c], 1)), h('span', { class: 'v2', title: 'reference' }, shB ? pct(shB.class[c], 1) : ''));
   }
   const slant = A.resolved.power_basis.panel;
-  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Mechanism'), h('span', { class: 'r mini', title: basis === 'panel' ? 'power of each path through one panel element and the user antenna, for the slant pair of Ports' : 'isotropic antennas' },
+  box.append(h('div', { class: 'sub' }, h('span', { class: 'label' }, 'Mechanism'), h('span', { class: 'r mini', title: basis === 'panel' ? 'power of each path between the user port and the station port chosen under Ports' : 'isotropic antennas' },
     `${basis === 'panel' ? 'through the panel' + (slant ? ` (${slant})` : '') : 'omni'} · ${fmt(sh.total_db, 1)} dB total`)), stack, list);
   // interactions
   const dk = Object.keys(sh.depth).sort((a, b) => a - b);
@@ -188,10 +195,16 @@ export function buildDrawControls() {
 }
 
 // ------------------------------------------------------------------------------------------- path detail
+// What stands in the scene for a station or the user, in words.
+function antennaTold({ of, name }) {
+  const s = S.mode === 'export' ? exportAntennas() : S.settings;
+  return antennaText(of === 'user' ? userAntenna(s, S.det.A) : stationAntenna(s, S.det.A, name));
+}
 export function sceneHover(hit, x, y) {
   if (!hit) { tip.hidden = true; return; }
   tip.innerHTML = ''; const where = ue => { const w = whereWords(S.det.A, ue); return w ? h('div', {}, w) : ''; };
-  if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, `UE ${hit.link.ue}`), where(hit.link.ue), h('div', { class: 'mono' }, 'click: add or leave out its links'));
+  if (hit.kind === 'antenna') tip.append(h('div', { class: 't' }, hit.antenna.of === 'user' ? 'Antenna of the user' : `Antenna of station ${hit.antenna.name}`), h('div', { class: 'mono' }, antennaTold(hit.antenna)));
+  else if (hit.kind === 'user' && S.mode === 'export') tip.append(h('div', { class: 't' }, `UE ${hit.link.ue}`), where(hit.link.ue), h('div', { class: 'mono' }, 'click: add or leave out its links'));
   else if (hit.kind === 'user' && isTrack()) {
     const l = hit.link;
     tip.append(h('div', { class: 't' }, `UE ${l.ue} · link ${l.id}`), where(l.ue), h('div', { class: 'mono' }, `station ${l.station} · tick ${S.tick} ms`));
@@ -245,8 +258,9 @@ export function buildLayers() {
     scene.setOpts({ [key]: v });
     if (key === 'showBeam' || key === 'showOther') {
       const l = currentLink();
-      scene.setStations('A', S.det.A.stations, l.station, S.resp.A && S.resp.A.resolved);
-      if (S.resp.B) scene.setStations('B', S.det.B.stations, S.resp.B.link.station, S.resp.B.resolved);
+      scene.setStations('A', stationsWith(S.settings, S.det.A), l.station, S.resp.A && S.resp.A.resolved);
+      if (S.resp.B) scene.setStations('B', stationsWith(S.ref.settings, S.det.B), S.resp.B.link.station, S.resp.B.resolved);
+      drawPolarScene();
     }
   }));
   const crowns = opt('Tree crowns', 'showCrowns', true); crowns.id = 'crownsRow'; crowns.hidden = true;          // for a run that counted them (run.js)

@@ -26,12 +26,14 @@ import { onTheme, toggleTheme } from './theme.js';
 import { locateInReal, realOn, realView } from './shape.js';
 import { initUserPlace } from './userplace.js';
 import { frameRun, setMode } from './tabs.js';
+import { closeDesigner, openFromScene } from './designer.js';
 import { loadRun, openFolderIn, openProjectIn, runDetails } from './run.js';
 
 // ------------------------------------------------------------------------------------------- start
 async function init() {
   setScene(new SceneView($('scene'), {
     onPickUser: l => S.mode === 'export' ? toggleUser(l) : selectLink(l.id, false, true),          // a click in the scene keeps the view
+    onPickAntenna: openFromScene,
     onHover: (hit, x, y) => sceneHover(hit, x, y),
     onClickRay: selectPath,
   }));
@@ -93,7 +95,7 @@ async function init() {
   $('modal').onclick = e => { if (e.target === $('modal')) closeModal(); };
   document.querySelectorAll('.collapsible').forEach(el => el.onclick = () => { el.classList.toggle('closed'); $(el.dataset.target).hidden = el.classList.contains('closed'); });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeModal(); closeOverview(); }
+    if (e.key === 'Escape') { closeModal(); closeOverview(); closeDesigner(); }
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) || S.mode === 'simulation' || overviewOpen() || !S.det.A) return;
     const links = S.mode === 'explore';                  // Export shows the world's time, not one link; the Overview neither
     if (isTrack()) {                                     // a tracked world: left and right step the world time, up and down the links

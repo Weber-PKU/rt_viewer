@@ -269,7 +269,7 @@
   // these weights over the azimuth, at the elevation of the user, with the element of TR 38.901: its radius is the amplitude over the largest one, so all lobes are equally long.
   // Told are the width of the beam at half its power, and what the user receives with it and with the antenna lobe.than (compose.mjs compares their means). Everything comes from the channel that the viewer computes.
   const D2R = Math.PI / 180;
-  function rowsOf(r) { const { rows, cols, S, H } = r.channel, [, F, K] = H.shape, m = rows * cols, out = []; for (let q = 0; q < K / (S * m); q++) for (let f = 0; f < F; f++) { const o = (f * K + (q * S + r.resolved.port.s) * m) * 2; out.push(r._H.subarray(o, o + 2 * m)); } return out; }
+  function rowsOf(r) { const { rows, cols, user_ports, station_ports, H } = r.channel, [, F, K] = H.shape, m = rows * cols, s = Math.floor(r.resolved.port.station / m), out = []; for (let q = 0; q < user_ports; q++) for (let f = 0; f < F; f++) { const o = (f * K + q * station_ports + s * m) * 2; out.push(r._H.subarray(o, o + 2 * m)); } return out; }
   const through = (V, w) => V.map(h => { let a = 0, b = 0; for (let i = 0; i < w.length; i += 2) { a += h[i] * w[i] - h[i + 1] * w[i + 1]; b += h[i] * w[i + 1] + h[i + 1] * w[i]; } return [a, b]; }), receivedWith = (V, w) => through(V, w).reduce((n, [a, b]) => n + a * a + b * b, 0) / V.length;
   function bestWeights(V) {
     let w = Float64Array.from(V[0], (x, i) => i % 2 ? -x : x);
@@ -363,7 +363,7 @@
       for (const q of ser) { let k = 0; q.y.forEach((v, i) => { if (v > q.y[k]) k = i; }); const kind = Object.keys(INK).find(x => INK[x] === q.color); out[`${name}.${kind}`] = at(bare.ml + (x0 + (k + 0.5) * dx - X[0]) / (X[1] - X[0]) * (w - bare.ml - 10), 8 + (hi - Math.min(hi, q.y[k])) / (hi - lo) * (h - 34)); }
       return out;
     }
-    const ch = r.channel, [, F, K] = ch.H.shape, m = ch.rows * ch.cols, port = r.resolved.port, off = (port.q * ch.S + port.s) * m;
+    const ch = r.channel, [, F, K] = ch.H.shape, m = ch.rows * ch.cols, port = r.resolved.port, off = port.user * ch.station_ports + Math.floor(port.station / m) * m;
     if (p.chart === 'beam') {
       const b = D.beamDomain(r._H, 0, F, K, off, ch.rows, ch.cols, Math.max(1, Math.round((p.fine || 64) / ch.cols))); for (let i = 0; i < b.data.length; i++) b.data[i] -= 10 * Math.log10(m);          // the same power for a panel of any size
       C.heatmap(cv, b, { originLower: true, x: D.binRange(b.cols), y: D.binRange(b.rows), vmin: lo, vmax: hi, cbar: false, ...bare }); let k = 0; b.data.forEach((v, i) => { if (v > b.data[k]) k = i; });

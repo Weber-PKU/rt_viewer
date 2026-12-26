@@ -1,16 +1,12 @@
-// Polarisation: the field direction of antenna elements, the field a path arrives with, and how the two match.
+// Polarisation: the field an antenna radiates and takes, the field a path arrives with, and how the two match.
 //
-// Everything is a vector in the world frame (x east, y north, z up), so no frame has to be followed along a path. An
-// element at orientation (yaw, pitch, roll) radiates and receives, in direction k, the field direction
-//     f(k) = gain(k) * R (cos(slant) theta + sin(slant) phi)
-// with theta and phi the spherical unit vectors of k in the element's own frame, as Sionna RT defines it (TR 38.901,
-// polarization model 2). A path was traced with V and H ports, so its 2 x 2 matrix a[r][t] holds the components of the
-// arriving field along the user's traced ports for each of the station's. The field for a real station element is their
-// sum with that element's share in each traced port, and the user's element receives f . E. This runs in the page, so a
-// new polarisation or orientation shows at once; tests/test_polar.py checks it against the engine.
-
-// Slant angles of the elements of each polarisation; two slants make two ports.
-export const SLANTS = { V: [0], H: [Math.PI / 2], VH: [0, Math.PI / 2], cross: [-Math.PI / 4, Math.PI / 4] };
+// Everything is a vector in the world frame (x east, y north, z up), so no frame has to be followed along a path. antenna.js says
+// which field every port of an antenna has in a direction k, a complex vector {re, im}: the sum over its elements, each with its
+// pattern, polarisation, weight and phase. A path was traced with V and H ports, so its 2 x 2 matrix a[r][t] holds the components of
+// the arriving field along the user's traced ports for each of the station's. The field for a real station port is their sum with that
+// port's share in each traced port, and a port of the user receives f . E, without a conjugate, as in the engine's synth.py. This runs
+// in the page, so a new antenna shows at once; tests/test_polar.py checks it against the engine.
+import { mismatched, model, portFields, rotation, spherical, VERTICAL } from './antenna.js';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
@@ -18,78 +14,52 @@ const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const norm = a => Math.sqrt(dot(a, a));
 const db = x => 10 * Math.log10(Math.max(x, 1e-30));
 
+const complex = f => f.re ? f : { re: f, im: [0, 0, 0] };
+const power = f => dot(f.re, f.re) + dot(f.im, f.im);
+
 // ------------------------------------------------------------------------------------------- antennas
-// Rows of R = Rz(yaw) Ry(pitch) Rx(roll), angles in radians.
-export function rotation([yaw, pitch, roll]) {
-  const [sa, ca, sb, cb, sc, cc] = [Math.sin(yaw), Math.cos(yaw), Math.sin(pitch), Math.cos(pitch), Math.sin(roll), Math.cos(roll)];
-  return [[ca * cb, ca * sb * sc - sa * cc, ca * sb * cc + sa * sc], [sa * cb, sa * sb * sc + ca * cc, sa * sb * cc - ca * sc], [-sb, cb * sc, cb * cc]];
-}
-export const toWorld = (R, v) => R.map(row => dot(row, v));
-const toLocal = (R, v) => [0, 1, 2].map(i => R[0][i] * v[0] + R[1][i] * v[1] + R[2][i] * v[2]);
-
-// The angles and the unit vectors theta (down along the meridian) and phi (along the parallel) of a direction.
-const VERTICAL = 1e-7;                                                 // a direction this close to the z axis has no azimuth: it counts as 0
-function spherical(k) {
-  const rho = Math.hypot(k[0], k[1]), theta = Math.atan2(rho, k[2]), phi = rho < VERTICAL ? 0 : Math.atan2(k[1], k[0]);
-  const [st, ct, sp, cp] = [Math.sin(theta), Math.cos(theta), Math.sin(phi), Math.cos(phi)];
-  return { theta, phi, thetaHat: [ct * cp, ct * sp, -st], phiHat: [-sp, cp, 0] };
-}
-
-// Field amplitude of an element pattern, vertically polarised, at zenith and azimuth angles in its own frame.
-const PATTERN = {
-  iso: () => 1,
-  dipole: t => Math.sqrt(1.5) * Math.abs(Math.sin(t)),
-  hw_dipole: t => { const s = Math.sin(t); return Math.sqrt(1.643) * Math.abs(Math.cos(Math.PI / 2 * Math.cos(t)) / (Math.abs(s) < 1e-5 ? 1 : s)); },
-  tr38901: (t, p) => {                                            // TR 38.901 Table 7.3-1
-    const w = 65 * Math.PI / 180, down = Math.min(12 * ((t - Math.PI / 2) / w) ** 2, 30), side = Math.min(12 * (p / w) ** 2, 30);
-    return Math.sqrt(10 ** ((8 - Math.min(down + side, 30)) / 10));
-  },
-};
-
-// Field directions of an antenna {pattern, polarization} in the world direction k, one per slant.
-export function elementFields(antenna, orientation, k) {
-  const R = rotation(orientation), s = spherical(toLocal(R, k)), gain = PATTERN[antenna.pattern](s.theta, s.phi);
-  return SLANTS[antenna.polarization].map(a => scale(toWorld(R, add(scale(s.thetaHat, Math.cos(a)), scale(s.phiHat, Math.sin(a)))), gain));
-}
-
-// The direction in which each slant of an antenna is drawn: its field in the boresight direction, as a unit vector.
-export const slantAxes = (antenna, orientation) => elementFields({ ...antenna, pattern: 'iso' }, orientation, toWorld(rotation(orientation), [1, 0, 0]));
+// The field of every port of an antenna in the world direction k. lam: the wavelength; ports: only these, the others are null.
+export const fieldsOf = (antenna, orientation, k, lam, ports = null) => portFields(model(antenna, lam), rotation(orientation), k, ports);
 
 // ------------------------------------------------------------------------------------------- the field of a path
 // Whether a path's traced matrix says anything about this station antenna. Reflections, diffraction and transmission are
 // linear in the field, so their matrix holds for any antenna. Diffuse scattering depends on the polarisation it was traced
-// with: such a path holds only for the station's traced polarisation and orientation (the rule of engine.diffuse_validity).
+// with: such a path holds only if every element of the station has the traced polarisation and orientation.
 export function holdsFor(traced, station, orientation) {
-  const turn = (a, b) => { const d = (a - b) % (2 * Math.PI); return Math.abs(d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d); };
-  return !traced.diffuse || (traced.tx.polarization === station.polarization && orientation.every((v, i) => turn(v, traced.txOrientation[i]) <= 1e-6));
+  if (!traced.diffuse) return true;
+  const off = mismatched(model(station, 1), rotation(orientation), { polarization: traced.tx.polarization, orientation: traced.txOrientation });
+  return !off.polarization.length && !off.orientation.length;
 }
 
-// The field {re, im} a path arrives with, for each slant of the station. `path`: m, the traced matrix as [re, im] pairs
+// The field {re, im} a path arrives with, for each port of the station. `path`: m, the traced matrix as [re, im] pairs
 // m[r][t], and the unit directions kt (from the station) and kr (from the user towards the arriving wave); `traced`: the
 // ports it was traced with, {tx: {polarization}, txOrientation}, isotropic. The user's traced ports are V and H, upright.
-export function arrivingFields(path, traced, station, orientation) {
+export function arrivingFields(path, traced, station, orientation, lam, ports = null) {
   const s = spherical(path.kr), rx = [s.thetaHat, s.phiHat];
-  const ports = elementFields({ pattern: 'iso', polarization: traced.tx.polarization }, traced.txOrientation, path.kt);
-  return elementFields(station, orientation, path.kt).map(f => {
+  const sent = fieldsOf({ elements: [{ pattern: 'iso', polarization: traced.tx.polarization }] }, traced.txOrientation, path.kt, lam);
+  return fieldsOf(station, orientation, path.kt, lam, ports).map(f => {
+    if (!f) return null;
     const E = { re: [0, 0, 0], im: [0, 0, 0] };
-    ports.forEach((p, t) => {
-      const w = dot(f, p);                                          // the traced ports are unit vectors at right angles
-      path.m.forEach((row, r) => { E.re = add(E.re, scale(rx[r], w * row[t][0])); E.im = add(E.im, scale(rx[r], w * row[t][1])); });
+    sent.forEach((p, t) => {
+      const a = dot(f.re, p.re), b = dot(f.im, p.re);                // the traced ports are real unit vectors at right angles
+      path.m.forEach((row, r) => { const [x, y] = row[t]; E.re = add(E.re, scale(rx[r], a * x - b * y)); E.im = add(E.im, scale(rx[r], a * y + b * x)); });
     });
     return E;
   });
 }
 
-export const fieldPower = E => dot(E.re, E.re) + dot(E.im, E.im);
+export const fieldPower = power;
 
-// Share (0 to 1) of an arriving field that an element with field direction f takes: 1 when it lies along f.
-export function match(f, E) {
-  const p = fieldPower(E), g = dot(f, f);
-  return p > 0 && g > 0 ? (dot(f, E.re) ** 2 + dot(f, E.im) ** 2) / (g * p) : 0;
+// What a port with the field f takes of an arriving field, as power in the unit of the engine's path gains; f is complex, or a plain vector.
+export function received(f, E) {
+  const { re, im } = complex(f);
+  return (dot(re, E.re) - dot(im, E.im)) ** 2 + (dot(re, E.im) + dot(im, E.re)) ** 2;
 }
-
-// What an element receives, as power in the unit of the engine's path gains.
-export const received = (f, E) => dot(f, E.re) ** 2 + dot(f, E.im) ** 2;
+// The share (0 to 1) of an arriving field that it takes: 1 when f lies along the field, or turns with it.
+export function match(f, E) {
+  const p = power(E), g = power(complex(f));
+  return p > 0 && g > 0 ? received(f, E) / (g * p) : 0;
+}
 
 // What the user sees who looks into a wave from the direction k: the unit vectors that point up and to the right on the picture.
 // A wave along the vertical has no up; `vertical` says so, and the picture then follows the rule for the azimuth above.
@@ -136,16 +106,16 @@ export function crossPolarRatios(path, traced) {
 
 const EMPTY = 1e-12;                                                  // 120 dB under what the path can carry is rounding, not a field
 
-// What a path does with the wave of slant s of a station: {shape, axes, shares}, its ellipse and, for each element of the
-// user, the field direction and the share it takes. `ratios` are always there, as traced. For antennas the path was not
+// What a path does with the wave of port s of a station: {shape, axes, shares}, its ellipse and, for each of the user's `ports`, its
+// field and the share it takes. `ratios` are always there, as traced. For antennas the path was not
 // traced for ('antenna'), or where nothing arrives ('empty'), shape is null and `why` names the reason.
-// antennas: {station, stationAngles, user, userAngles}
-export function arrival(path, traced, antennas, s) {
-  const { station, stationAngles, user, userAngles } = antennas, out = { ratios: crossPolarRatios(path, traced), shape: null, why: null };
+// antennas: {station, stationAngles, user, userAngles, lam}
+export function arrival(path, traced, antennas, s, ports = null) {
+  const { station, stationAngles, user, userAngles, lam } = antennas, out = { ratios: crossPolarRatios(path, traced), shape: null, why: null };
   if (!holdsFor(traced, station, stationAngles)) return { ...out, why: 'antenna' };
-  const E = arrivingFields(path, traced, station, stationAngles)[s];
+  const E = arrivingFields(path, traced, station, stationAngles, lam, [s])[s];
   const strongest = path.m.flat().reduce((sum, [re, im]) => sum + re * re + im * im, 0);
-  if (!(fieldPower(E) > EMPTY * strongest)) return { ...out, why: 'empty' };
-  const axes = elementFields(user, userAngles, path.kr);
+  if (!(power(E) > EMPTY * strongest)) return { ...out, why: 'empty' };
+  const axes = fieldsOf(user, userAngles, path.kr, lam, ports).filter(Boolean);
   return { ...out, shape: ellipse(E, path.kr), axes, shares: axes.map(f => match(f, E)) };
 }

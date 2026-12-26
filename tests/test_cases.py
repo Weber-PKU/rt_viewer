@@ -92,9 +92,9 @@ def test_panel_power_basis_follows_the_slant_pair(q, s):
     """One LOS path: its panel power in the shares equals the channel's mean element power for that slant pair."""
     lid = link_ids()[0]
     st = {**T0, "bs": {"polarization": "VH", "num_rows": 4, "num_cols": 8}, "ue": {"polarization": "VH"},
-          "port": {"q": q, "s": s}, "filters": {"classes": ["los"]}}
+          "port": {"user": q, "station": 32 * s}, "filters": {"classes": ["los"]}}
     r = E.compute_link(STORE, RUN, lid, st)
-    assert r["resolved"]["port"] == {"q": q, "s": s, "m": 0}
+    assert r["resolved"]["port"] == {"user": q, "station": 32 * s}
     sh = r["shares"]["panel"]
     p_sel = sh["selected"] * 10 ** (sh["total_db"] / 10)
     assert abs(10 * math.log10(p_sel) - r["metrics"]["panel"]["panel_power_db"][0]) < 1e-3
@@ -105,7 +105,7 @@ def test_slant_pairs_differ():
     for q in (0, 1):
         for s in (0, 1):
             r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "bs": {"polarization": "VH"}, "ue": {"polarization": "VH"},
-                                                           "port": {"q": q, "s": s}}, want_h=False)
+                                                           "port": {"user": q, "station": 32 * s}}, want_h=False)
             seen.add(round(r["shares"]["panel"]["total_db"], 3))
     assert len(seen) >= 3, seen                    # the shares change with the slant pair
 
@@ -133,7 +133,7 @@ def test_snr_is_one_layer_over_every_port(bs, ue):
     """The SNR is that of the strongest singular direction of the whole channel, whatever slant pair the views show."""
     out = []
     for q, s in ((0, 0), (1, 1)):
-        r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "bs": {"polarization": bs}, "ue": {"polarization": ue}, "port": {"q": q, "s": s},
+        r = E.compute_link(STORE, RUN, link_ids()[0], {**T0, "bs": {"polarization": bs}, "ue": {"polarization": ue}, "port": {"user": q, "station": 32 * s},
                                                        "filters": {"classes": ["los", "specular", "diffraction"]}}, want_h=False)
         H = np.frombuffer(base64.b64decode(r["H0"]["b64"]), np.float32).reshape(r["H0"]["shape"])
         H = (H[..., 0] + 1j * H[..., 1]).reshape(len(H), 2 if ue == "cross" else 1, -1)

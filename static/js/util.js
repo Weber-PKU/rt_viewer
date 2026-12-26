@@ -21,6 +21,7 @@ export function h(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
   return el;
 }
+export const clone = o => JSON.parse(JSON.stringify(o));
 export const $ = id => document.getElementById(id);
 // A folded part of a card: details for those who ask. It stays open or closed when the card is drawn again.
 const OPEN = new Set();
@@ -49,13 +50,6 @@ export const db10 = x => 10 * Math.log10(Math.max(x, 1e-300));
 export const deg = r => r * 180 / Math.PI;
 
 export const hz = v => { const a = Math.abs(v), t = (x, u) => `${+x.toFixed(3)} ${u}`.replace('-', '−'); return a >= 1e9 ? t(v / 1e9, 'GHz') : a >= 1e6 ? t(v / 1e6, 'MHz') : t(v / 1e3, 'kHz'); };
-export const POL_TEXT = { V: 'V', H: 'H', VH: 'V + H', cross: '±45°' }, PATTERN_TEXT = { tr38901: '38.901 element', iso: 'isotropic', dipole: 'dipole', hw_dipole: 'λ/2 dipole' };
-export const slants = p => p === 'VH' || p === 'cross' ? 2 : 1;
-// "4 × 8, ±45°, 64 ports, 38.901 element" of an array {num_rows, num_cols, polarization, pattern}
-export function antennaText(a) {
-  const n = a.num_rows * a.num_cols * slants(a.polarization);
-  return `${a.num_rows * a.num_cols > 1 ? `${a.num_rows} × ${a.num_cols}, ` : ''}${POL_TEXT[a.polarization] || a.polarization}, ${n} port${n > 1 ? 's' : ''}, ${PATTERN_TEXT[a.pattern] || a.pattern}`;
-}
 
 // Times an export may take from a run that is solved every `solve` ms: a step of whole solutions, 1 ms or the next longer one, and
 // the whole ms nearest to t that has a solution.

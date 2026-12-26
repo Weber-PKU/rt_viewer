@@ -136,10 +136,10 @@ def test_engine_equals_synthesize(case, run_id):
     s = E.merge(E.DEFAULTS, settings)
     rs = E.resolve(run, run.link[lid], s)
     lp = STORE.link_paths(run, lid)
-    A, excluded, _ = E.coefficients(STORE, lp, rs)
-    keep = np.isfinite((np.abs(A) ** 2).sum((1, 2)))
+    pair, excluded, _ = E.coefficients(STORE, lp, rs)
+    keep = np.isfinite(pair)
     dev = E.device()
-    G, dtau, fd = E.path_gains(lp, A, rs, keep, dev)                                    # complex128
+    G, dtau, fd = E.path_gains(lp, rs, keep, dev)                                    # complex128
     H = E.cfr(G, dtau, fd, rs.freqs_rbg, rs.times, dev).cpu().numpy()                  # [T, F, K]
     H32 = E.cfr(G.to(torch.complex64), dtau, fd, rs.freqs_rbg, rs.times, dev).cpu().numpy()   # frames and views
     passes = run.passes(run.link[lid]["station"])
@@ -149,7 +149,7 @@ def test_engine_equals_synthesize(case, run_id):
         if k in expect_out:
             continue
         raw = _link_raw(run, lid, k)
-        ref = ref + synthesize(raw, rs.bs_array, rs.bs_ort, rs.ue_elem, rs.freqs_rbg, rs.times,
+        ref = ref + synthesize(raw, rs.bs_array, rs.bs_ort, rs.ue_array, rs.freqs_rbg, rs.times,
                                ue_orientations=rs.ue_ort[None], tau_ref=[rs.tau_ref], velocities=rs.velocity[None],
                                device="cuda" if torch.cuda.is_available() else "cpu").cpu().numpy()[0]
     err = np.linalg.norm(H - ref) / np.linalg.norm(ref)

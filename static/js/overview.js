@@ -1,6 +1,7 @@
 // The window behind "Details and checks" of the Run card: what the open run is, how it was made and whether it is sound.
 // Plain words first; the raw records and the versions are folded away below.
-import { $, h, fmt, fmtInt, pct, matName, more, antennaText, hz } from './util.js';
+import { $, h, fmt, fmtInt, pct, matName, more, hz } from './util.js';
+import { antennaText } from './antenna.js';
 import { color } from './theme.js';
 
 let ctx = null, alive = 0;          // {getRun, getJson, open(link, tick)}

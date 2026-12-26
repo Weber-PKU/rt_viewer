@@ -39,6 +39,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import antennas  # noqa: E402
 import engine  # noqa: E402
 import projects  # noqa: E402
 import tools  # noqa: E402
@@ -58,7 +59,7 @@ COSTLY = {"/api/link", "/api/preload", "/api/run", "/api/export/plan", "/api/exp
           "/api/new/options", "/api/new/describe", "/api/new/world", "/api/new/more", "/api/new/drop", "/api/new/save", "/api/new/brief", "/api/sim/doctor"}
 # What changes files, takes a GPU for work of its own, runs code or reaches another computer: only for someone at this computer, or with the
 # access key.
-WRITES = {"/api/new/save", "/api/new/more", "/api/new/drop", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume", "/api/export/show",
+WRITES = {"/api/antennas/save", "/api/antennas/rename", "/api/antennas/delete", "/api/new/save", "/api/new/more", "/api/new/drop", "/api/new/commands", "/api/new/brief", "/api/new/trial", "/api/export/test", "/api/export/start", "/api/export/stop", "/api/export/resume", "/api/export/show",
           "/api/export/discard", "/api/projects/open", "/api/projects/close", "/api/sim/cards", "/api/sim/start", "/api/sim/prepare", "/api/sim/task", "/api/sim/cancel",
           "/api/sim/pause", "/api/sim/resume", "/api/sim/stop", "/api/sim/fetch", "/api/sim/keep", "/api/sim/doctor"}      # the doctor reads every file of a project
 READ_ONLY = "this viewer is read only, because others reach it without a key (start it with --key-file)"
@@ -379,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/about":                           # this viewer and the export tools it uses
             return self._json({"version": projects.VERSION, "tools": tools.info(),
                                "environment": projects.environment()})
+        if u.path == "/api/antennas":                        # the designer: presets, kinds of elements, own antennas
+            return self._json({**antennas.offered(), **({} if self._trusted() else {"own": []})})
         if u.path == "/api/projects":
             prs, _ = self.store.snapshot()
             return self._json({"open": [p.summary() for p in prs], "recent": projects.recent() if self._may_open() else [],
@@ -550,6 +553,10 @@ class Handler(BaseHTTPRequestHandler):
                                       want_h=bool(b.get("want_h", True)), cancelled=self._client_gone, tick=b.get("tick"))
             out["timing"]["server_s"] = time.time() - t0
             return self._json(out)
+        if u.path == "/api/antennas/build":                  # a preset with its settings, for a carrier
+            return self._json(antennas.build(b))
+        if u.path in ("/api/antennas/save", "/api/antennas/rename", "/api/antennas/delete"):
+            return self._json({"own": getattr(antennas, u.path.rsplit("/", 1)[1])(b)})
         if u.path == "/api/track/world":                     # agents and UEs at a tick of a tracked run
             return self._json(track.service(self.store).world_at(self._need(b, "run"), self._need(b, "tick")))
         if u.path == "/api/track/series":                    # power over time of a link (a background job; poll with from)

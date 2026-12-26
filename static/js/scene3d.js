@@ -11,44 +11,16 @@ import { House, kindCovers } from './house.js';
 import { CLASSES, GROUND, drawnRelMin } from './util.js';
 import { FOV, MAX_POLAR, middleOf, TAN, walk } from './camera.js';
 import { CLASS_COLOR, color, hexToRgb, matColor, seq } from './theme.js';
+import { isArray, model, outlineOf, sector } from './antenna.js';
+import { clearGroup, elementDiscs, outlineBoxes, roomOf, segments, signLines } from './antennadraw.js';
 
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
+const FRONT = 0.115, BOARD = 0.22;                                // of the drawn elements ahead of the middle of their board, and its thickness, in m
+const USER_SIZE = 2.6;                                            // to which the antenna of a user with several elements is drawn, in m
 const SIDES = ['A', 'B'];
 const BESIDE = new Set(['tree_wood', 'street_clutter_metal']);     // what stands near a building and is no part of it
 
 function euler(o) { return new THREE.Euler(o[2], o[1], o[0], 'ZYX'); }   // Sionna R = Rz(yaw) Ry(pitch) Rx(roll)
-
-// Remove the children of a group and free their GPU buffers.
-function clearGroup(g) {
-  for (const c of [...g.children]) {
-    c.traverse(o => {
-      if (o.geometry) o.geometry.dispose();
-      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose());
-    });
-  }
-  g.clear();
-}
-
-// The middle of every element on the front of a panel of width W and height H, in the panel's frame.
-function elementPlaces(arr, W, H) {
-  return Array.from({ length: arr.num_cols * arr.num_rows }, (_, k) => {
-    const c = Math.floor(k / arr.num_rows), r = k % arr.num_rows;
-    return new THREE.Vector3(0.115, (c + 0.5) * W / arr.num_cols - W / 2, H / 2 - (r + 0.5) * H / arr.num_rows);
-  });
-}
-function elementDots(arr, W, H, opacity) {
-  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(Math.min(W / arr.num_cols, H / arr.num_rows) * 0.26, 10),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: opacity < 1, opacity }), arr.num_rows * arr.num_cols);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)), one = new THREE.Vector3(1, 1, 1);
-  elementPlaces(arr, W, H).forEach((p, k) => dots.setMatrixAt(k, m4.compose(p, q, one)));
-  return dots;
-}
-// Line segments of a width in pixels: [[from, to, colour], ...].
-function segments(list, width, o = {}) {
-  const geo = new LineSegmentsGeometry(), rgb = list.flatMap(([, , c]) => { const k = new THREE.Color(c); return [k.r, k.g, k.b, k.r, k.g, k.b]; });
-  geo.setPositions(list.flatMap(([a, b]) => [a.x, a.y, a.z, b.x, b.y, b.z])); geo.setColors(rgb);
-  return new LineSegments2(geo, new LineMaterial({ linewidth: width, vertexColors: true, worldUnits: false, ...o }));
-}
 
 export class SceneView {
   constructor(el, cb = {}) {
@@ -213,8 +185,9 @@ export class SceneView {
     for (const s of stations) {
       const isA = s.name === active || active === '*';               // '*': every station in full
       if (!isA && !this.opts.showOther) continue;
-      const arr = isA && resolved ? resolved.bs_array : s.panel;
+      const arr = isA && resolved ? resolved.bs_array : s.antenna || s.panel;
       if (!arr) continue;
+      const M = model(arr, lam);
       const ort = isA && resolved ? resolved.bs_orientation_deg.map(v => v * Math.PI / 180) : s.orientation;
       const op = isA ? 1 : 0.35;
       const outer = new THREE.Group(); outer.position.fromArray(s.position); g.add(outer);
@@ -222,16 +195,16 @@ export class SceneView {
         new THREE.MeshLambertMaterial({ color: 0x6f6f6c, transparent: !isA, opacity: op }));
       mast.rotation.x = Math.PI / 2; mast.position.z = -s.position[2] / 2; outer.add(mast);
       const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); outer.add(rot);
-      const W = arr.num_cols * arr.horizontal_spacing * lam * PANEL_SCALE, H = arr.num_rows * arr.vertical_spacing * lam * PANEL_SCALE;
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, W, H), new THREE.MeshLambertMaterial({ color: color.board, transparent: !isA, opacity: op }));
-      rot.add(board);
-      if (isA && active !== '*') this.side[which].panel = { rot, arr, W, H };         // its elements are drawn by setSlants
-      else rot.add(elementDots(arr, W, H, op));
+      const paint = () => new THREE.MeshLambertMaterial({ color: color.board, transparent: !isA, opacity: op });
+      const board = isArray(arr) && [{ center: [0, 0, 0], size: [0, arr.num_cols * arr.horizontal_spacing * lam, arr.num_rows * arr.vertical_spacing * lam] }];
+      for (const b of outlineBoxes(board || outlineOf(arr, lam), PANEL_SCALE, BOARD, paint)) { b.userData.antenna = { of: 'station', name: s.name }; rot.add(b); }
+      if (isA && active !== '*') this.side[which].panel = rot;                       // the directions of its feeds are drawn by setAntennas
+      else rot.add(elementDiscs(M, { scale: PANEL_SCALE, front: FRONT, radius: roomOf(arr, M) * PANEL_SCALE * 0.26, opacity: op }));
       const L = 16;
       const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), L, isA ? color.ink : color['ink-3'], 2.0, 1.0);
       if (!isA) { arrow.line.material.transparent = true; arrow.line.material.opacity = 0.5; arrow.cone.material.transparent = true; arrow.cone.material.opacity = 0.5; }
       rot.add(arrow);
-      if (isA && this.opts.showBeam && arr.pattern === 'tr38901') {
+      if (isA && this.opts.showBeam && sector(arr)) {
         const Lb = 26, half = 32.5 * Math.PI / 180, R = Lb * Math.tan(half);
         const cg = new THREE.ConeGeometry(R, Lb, 48, 1, true); cg.translate(0, -Lb / 2, 0); cg.rotateZ(Math.PI / 2);
         const cone = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
@@ -282,9 +255,9 @@ export class SceneView {
     if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
-    ue.add(new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })));
+    sd.ueBall = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })); sd.ueBall.userData.antenna = { of: 'user' }; ue.add(sd.ueBall);
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
-    sd.ueRot = rot;                                                                 // its elements are drawn by setSlants
+    sd.ueRot = rot;                                                                 // its elements are drawn by setAntennas
     rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, color.ink, 0.8, 0.45));
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.6, 40), new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
     ring.position.z = -link.position[2] + 0.05; ue.add(ring);
@@ -296,19 +269,27 @@ export class SceneView {
     this.setFrame(t);
   }
 
-  // The polarisation directions of a side's antennas, drawn on every element of the panel and at the user, and the way both
-  // are turned: {station, user} unit vectors in the antenna's own frame, one per slant, {stationAngles, userAngles} in rad.
-  setSlants(which, { station, user, stationAngles, userAngles }) {
-    const sd = this.side[which], ports = [color['port-1'], color['port-2']], v = a => new THREE.Vector3().fromArray(a);
-    const put = (parent, mesh) => { const old = parent.children.find(c => c.userData.slants); if (old) { parent.remove(old); old.geometry.dispose(); old.material.dispose(); } mesh.userData.slants = true; parent.add(mesh); };
+  // The elements of a side's antennas with the field directions of their feeds, and the way both are turned: {station, user} antennas as antenna.js
+  // takes them, {stationAngles, userAngles} in rad, the wavelength lam.
+  setAntennas(which, { station, user, stationAngles, userAngles, lam }) {
+    const sd = this.side[which];
+    const put = (parent, ...parts) => { const old = parent.children.find(c => c.userData.signs); if (old) { clearGroup(old); parent.remove(old); } const g = new THREE.Group(); g.userData.signs = true; g.add(...parts); parent.add(g); };
     if (sd.panel) {
-      const { rot, arr, W, H } = sd.panel, half = 0.4 * Math.min(W / arr.num_cols, H / arr.num_rows);
-      rot.rotation.copy(euler(stationAngles));
-      put(rot, segments(elementPlaces(arr, W, H).flatMap(p => station.map((a, i) => [p.clone().addScaledVector(v(a), -half), p.clone().addScaledVector(v(a), half), ports[i]])), 1.8));
+      sd.panel.rotation.copy(euler(stationAngles));
+      const m = model(station, lam), half = 0.4 * roomOf(station, m) * PANEL_SCALE;
+      put(sd.panel, segments(signLines(m, { scale: PANEL_SCALE, front: FRONT, half }), 1.8));
     }
     if (sd.ueRot) {
       sd.ueRot.rotation.copy(euler(userAngles));
-      put(sd.ueRot, segments(user.map((a, i) => [v(a).multiplyScalar(-1.7), v(a).multiplyScalar(1.7), ports[i]]), 3.5));
+      const m = model(user, lam), one = m.elements.length === 1;
+      sd.ueBall.scale.setScalar(one ? 1 : 0.4);
+      if (one) put(sd.ueRot, segments(signLines(m, { scale: 0, front: 0, half: 1.7 }), 3.5));
+      else {
+        const boxes = outlineOf(user, lam), scale = USER_SIZE / Math.max(...boxes.flatMap(b => b.size.map((v, i) => 2 * Math.abs(b.center[i]) + v)));
+        const skin = outlineBoxes(boxes, scale, 0.05, () => new THREE.MeshLambertMaterial({ color: color.board, transparent: true, opacity: 0.35, depthWrite: false }));
+        for (const b of skin) b.userData.antenna = { of: 'user' };
+        put(sd.ueRot, ...skin, segments(signLines(m, { scale, front: 0.04, half: Math.max(0.12, 0.4 * roomOf(user, m) * scale) }), 2.6));
+      }
     }
     this.render();
   }
@@ -559,7 +540,8 @@ export class SceneView {
     dom.addEventListener('click', e => {
       if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
       const hit = this._pick(e);
-      if (hit && hit.kind === 'user') this.cb.onPickUser && this.cb.onPickUser(hit.link);
+      if (hit && hit.kind === 'antenna') this.cb.onPickAntenna(hit.antenna);
+      else if (hit && hit.kind === 'user') this.cb.onPickUser && this.cb.onPickUser(hit.link);
       else if (hit && hit.kind === 'ray') this.cb.onClickRay && this.cb.onClickRay(hit.ray, hit.which);
       else this.cb.onClickRay && this.cb.onClickRay(null);
     });
@@ -599,7 +581,19 @@ export class SceneView {
       }
     }
     const ray = best && this.pathData[best.which] ? { kind: 'ray', ray: this.pathData[best.which].paths.rays[best.seg], which: best.which } : null;
-    return this.opts.pick === 'path' ? (ray || user) : (user || ray);      // Link mode: users before rays
+    const antenna = this.cb.onPickAntenna && vp.which === 'A' ? this._pickAntenna(vx, vw, mx, my, rect.height) : null;
+    if (antenna && antenna.on) return antenna;                             // the pointer is on the antenna itself
+    if (this.opts.pick === 'path') return ray || antenna || user;
+    return user && !(antenna && antenna.antenna.of === 'user' && this.side.A.link && user.link.ue === this.side.A.link.ue) ? user : antenna || user || ray;      // Link mode: users before rays
+  }
+  // The antenna under the pointer, or within 10 px of it: {kind, antenna: {of: 'station' or 'user', name}, on: whether it is hit itself}.
+  _pickAntenna(vx, vw, mx, my, height) {
+    const parts = [], v = new THREE.Vector3(); let near = null, best = 100;
+    for (const g of [this.groups.stationsA, ...(this.opts.link ? [this.groups.ueA] : [])]) g.traverse(o => { if (o.userData.antenna) parts.push(o); });
+    const hit = this.raycaster.intersectObjects(parts, false)[0];
+    if (hit) return { kind: 'antenna', antenna: hit.object.userData.antenna, on: true };
+    for (const o of parts) { o.getWorldPosition(v).project(this.camera); if (v.z > 1) continue; const d = (vx + (v.x + 1) / 2 * vw - mx) ** 2 + ((1 - v.y) / 2 * height - my) ** 2; if (d < best) { best = d; near = o; } }
+    return near && { kind: 'antenna', antenna: near.userData.antenna, on: false };
   }
 
   _hover(e) {

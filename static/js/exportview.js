@@ -7,12 +7,13 @@ import * as THREE from 'three';
 import { $, CLASS_NAME, CLASSES, copyText, debounce, exportStep, fmt, fmtInt, h, hz, solvedMs } from './util.js';
 import { color } from './theme.js';
 import { heatmap, empty } from './charts.js';
-import { S } from './state.js';
+import { S, stationAntenna, stationsWith, userAntenna } from './state.js';
+import { antennaText } from './antenna.js';
+import { antennaButton } from './antennarow.js';
 import { exportUsers, whereWords } from './userplace.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
 const span = s => s >= 5400 ? (s / 3600).toFixed(1) + ' h' : s >= 90 ? Math.round(s / 60) + ' min' : Math.max(1, Math.round(s)) + ' s';
-const POL = [['V', 'V'], ['H', 'H'], ['VH', 'V + H'], ['cross', '±45°']];
 const FORMS = new Map();                      // run id -> form, kept while the page is open
 let C = null, X = null, det = null, alive = 0, on = false, timer = null, ov = { links: {} }, marks = null, plan = null;
 
@@ -31,7 +32,8 @@ function newForm() {
   return { name: det.summary.name, links: new Set(det.links.some(l => l.id === id) ? [id] : [det.links[0].id]), t0: now, t1: T ? Math.min(now + 999, T.stop_ms) : 0, step: T ? exportStep(T.step_ms) : 1,
     channels: true, paths: false, freq: 'rbg', prbs: sy.num_prb, scs: sy.scs_hz / 1e3, rbg: sy.rbg_size, diffuse: T ? 'none' : 'full', filters: 'all', facing: 'run', turned: 'run', earlier: null,
     layout: 'links', gain: null, episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute',
-    rows: 4, cols: 8, vs: p.vertical_spacing ?? 0.5, hs: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', bsPol: T || diffusePol() === 'cross' ? 'cross' : p.polarization, uePol: 'cross', uePattern: (sy.ue || {}).pattern || 'iso' };
+    bs: { num_rows: 4, num_cols: 8, vertical_spacing: p.vertical_spacing ?? 0.5, horizontal_spacing: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', polarization: T || diffusePol() === 'cross' ? 'cross' : p.polarization },
+    ue: { num_rows: 1, num_cols: 1, vertical_spacing: 0.5, horizontal_spacing: 0.5, pattern: (sy.ue || {}).pattern || 'iso', polarization: 'cross' }, stations: {} };
 }
 
 // The polarization a static run's diffuse paths were traced with: they hold for that one only.
@@ -52,11 +54,18 @@ function request() {
   const f = X.filters === 'explore' ? pageFilters() : X.filters === 'earlier' ? e.filters : null;
   return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse, station_gain: gainOn(),
     ...(f ? { filters: f } : {}),
-    settings: { bs: { num_rows: X.rows, num_cols: X.cols, vertical_spacing: X.vs, horizontal_spacing: X.hs, pattern: X.pattern, polarization: X.bsPol, orientation_deg: from(X.facing, (st.bs || {}).orientation_deg, e.facing) },
-      ue: { pattern: X.uePattern, polarization: X.uePol, orientation_deg: from(X.turned, (st.ue || {}).orientation_deg, e.turned) }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
+    settings: { bs: { ...X.bs, orientation_deg: from(X.facing, (st.bs || {}).orientation_deg, e.facing) }, ...(Object.keys(X.stations).length ? { stations: X.stations } : {}),
+      ue: { ...X.ue, orientation_deg: from(X.turned, (st.ue || {}).orientation_deg, e.turned) }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
     ...(tr ? { t0_ms: X.t0, t1_ms: X.t1, step_ms: X.step, channels: X.channels, paths: X.paths, layout: X.layout } : {}),
     ...(tr && X.layout === 'dataset' ? { episode_ms: X.episode, split: X.split, user_ports: X.userPorts } : {}) };
 }
+
+// The antennas of the form, for the designer: {bs, ue, stations} as settings hold them; what it puts there takes effect at once.
+export const exportAntennas = () => X;
+export function antennasChanged() { build(); drawLinks(); drawStations(); }
+// Every station as it is exported, in the scene.
+export function drawStations() { if (on && X) C.scene.setStations('A', stationsWith(request().settings, det), '*', null); }
+function likeExplore() { const s = C.getSettings(); X.bs = stationAntenna({ ...s, stations: {} }, det, null); X.ue = userAntenna(s, det); X.stations = JSON.parse(JSON.stringify(s.stations || {})); antennasChanged(); }
 
 // ---------------------------------------------------------------------------------------------- open and close
 export async function showExport() {
@@ -66,7 +75,7 @@ export async function showExport() {
   X = FORMS.get(r.id); ov = { links: {} }; plan = null;
   try { if (det.track) ov = await C.getJson(`/api/run/overview?id=${encodeURIComponent(r.id)}`); } catch { /* the table works without power */ }
   if (me !== alive) return;
-  build(); marks.visible = true; drawLinks(); poll();
+  build(); drawStations(); marks.visible = true; drawLinks(); poll();
 }
 export function hideExport() {
   on = false; alive++; clearTimeout(timer);
@@ -135,13 +144,13 @@ function build() {
   const sources = (key, base, page, old, tip) => {
     const opts = [[base[0], base[1]], ...(page ? [['explore', 'as in Explore', tip(page)]] : []), ...(old ? [['earlier', 'as in the export', tip(old)]] : [])];
     if (!opts.some(o => o[0] === X[key])) X[key] = base[0];
-    return opts.length > 1 ? pills(opts, key, () => { build(); changed(); }) : null;
+    return opts.length > 1 ? pills(opts, key, () => { build(); drawLinks(); drawStations(); }) : null;
   };
   const chosenText = (key, page, old, tip) => X[key] === 'explore' ? tip(page) : X[key] === 'earlier' ? tip(old) : '';
   const pathsFrom = sources('filters', ['all', 'all'], f, e.filters, filterText), facing = sources('facing', ['run', 'as in the run'], (st.bs || {}).orientation_deg, e.facing, angles), turned = sources('turned', ['run', 'as in the run'], (st.ue || {}).orientation_deg, e.turned, angles);
   const facts = k => (el[k] = h('div', { class: 'xp-note' }));
   el.ds = h('div', {}, row('Episode', num('episode', 1, 1e6, 66), mini('ms, file'), (() => { const i = h('input', { class: 'input sm', value: X.split, style: { width: '58px' } }); i.oninput = () => { X.split = i.value.trim(); changed(); }; return i; })(), mini('.pt')),
-    row('User ports', pills([['combined', 'one layer', 'Combined with the strongest receive direction per RBG and tick, as the v39 data'], ['both', 'both', 'Keep the two user ports as an axis of their own']], 'userPorts')));
+    row('User ports', pills([['combined', 'one layer', 'Combined with the strongest receive direction per RBG and tick, as the v39 data'], ['both', 'both', 'Keep the user ports as an axis of their own']], 'userPorts')));
   el.go = h('button', { class: 'xp-go' }, 'Export'); el.go.onclick = start;
   el.name = h('input', { class: 'input', value: X.name, title: 'Name of the export folder' }); el.name.oninput = () => { X.name = el.name.value; };
   el.sum = h('div', { class: 'xp-sum' }); el.cost = h('div', { class: 'xp-cost' }); el.how = h('div', { class: 'xp-how' });
@@ -159,13 +168,14 @@ function build() {
       row('Grid', num('prbs', 1, 275), mini('PRB ×'), pick('scs', [[15, '15 kHz'], [30, '30 kHz'], [60, '60 kHz'], [120, '120 kHz']]), mini(', RBG'), num('rbg', 1, 32, 44)), facts('fFreq'),
       row('Phase', pills([['absolute', 'absolute', 'The carrier phase of the full delay'], ['los', 'from LOS', 'Delays counted from the straight distance']], 'phase')))),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Antennas')), h('div', { class: 'card-body' },
-      row('Station', num('rows', 1, 64, 40), mini('×'), num('cols', 1, 64, 40), pills(POL, 'bsPol')),
-      row('Element', pick('pattern', [['tr38901', '38.901'], ['iso', 'isotropic'], ['dipole', 'dipole'], ['hw_dipole', 'λ/2 dipole']]), num('vs', 0.01, 10, 58, 0.05), mini('×'), num('hs', 0.01, 10, 58, 0.05), mini('λ')),
+      row('Station', antennaButton('station')),
       facing ? row('Facing', facing) : '',
-      row('User', pills(POL, 'uePol')), row('', pick('uePattern', [['iso', 'isotropic'], ['tr38901', '38.901'], ['dipole', 'dipole'], ['hw_dipole', 'λ/2 dipole']])), turned ? row('Turned', turned) : '', facts('fAnt')))),
+      row('User', antennaButton('user')), turned ? row('Turned', turned) : '', facts('fAnt'), sameAsExplore() ? '' : h('div', { class: 'xp-note' }, link('As in Explore', likeExplore, 'Take the antennas of the Explore view'))))),
     h('section', { class: 'card xp-foot' }, el.sum, el.cost, el.how, h('div', { class: 'xp-act' }, el.name, tr ? link('For the server', server, 'The same export as commands for the server that made the project') : '', el.go), el.cmd));
   drawWorld();
 }
+
+const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([X.bs, X.ue, X.stations]) === JSON.stringify([stationAntenna({ ...s, stations: {} }, det, null), userAntenna(s, det), s.stations || {}]); };
 
 // ---------------------------------------------------------------------------------------------- links
 const power = l => ov.links[l.id] ? ov.links[l.id].mean_db : l.stored ? l.stored.path_gain_db : null;
@@ -258,6 +268,8 @@ function drawTime() {
 
 // ---------------------------------------------------------------------------------------------- what it holds and takes
 const DIFFUSE = { none: 'Without the diffuse paths.', preview: 'The strongest diffuse paths, kept every 100 ms; only for the polarization the run was made with.', full: 'All diffuse paths, solved again at every tick for these antennas. Needs a GPU.' };
+const cm = v => (v * 100).toFixed(1);
+const antennaFacts = a => `${a.ports} port${a.ports > 1 ? 's' : ''}, ${a.spacing_m && a.elements > 1 ? `elements ${a.spacing_m.map(cm).join(' × ')} cm apart` : a.elements > 1 ? `${a.elements} elements` : 'one element'}`;
 let seq = 0;
 const changed = debounce(() => ask(true), 150);
 async function ask(retry) {
@@ -291,7 +303,8 @@ function show(p) {
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
     ['RBGs', `${f.rbgs} of ${hz(f.rbg_hz)}${f.last_rbg_hz !== f.rbg_hz ? `, the last ${hz(f.last_rbg_hz)}` : ''}`]]));
   const sent = request().settings, turn = sent.bs.orientation_deg, uturn = sent.ue.orientation_deg;
-  el.fAnt.replaceChildren(facts([['Station', `${f.station_ports} ports, elements ${f.element_spacing_m.map(v => (v * 100).toFixed(1)).join(' × ')} cm apart`], ['User', `${f.user_ports} port${f.user_ports > 1 ? 's' : ''}, ${uturn ? `turned to ${uturn.map(v => fmt(v, 0) + '°').join(', ')}` : "each user's own orientation"}`],
+  const kinds = [...new Set(Object.values(f.station_antennas).map(antennaFacts))];
+  el.fAnt.replaceChildren(facts([['Station', kinds.length > 1 ? p.stations.map(n => `${n} ${f.station_antennas[n].ports}`).join(', ') + ' ports' : kinds[0]], ['User', `${antennaFacts(f.user_antenna)}, ${uturn ? `turned to ${uturn.map(v => fmt(v, 0) + '°').join(', ')}` : "each user's own orientation"}`],
     ['Facing', turn ? `${turn.map(v => fmt(v, 0) + '°').join(', ')}` : det.stations.map(s => `${s.name} ${fmt(s.azimuth_deg, 0)}°`).join(', ') + `; tilt ${[...new Set(det.stations.map(s => fmt(s.downtilt_deg, 1)))].join(', ')}°`]]));
   drawSample(p.sample);
 }
@@ -347,9 +360,8 @@ function item(x) {
 function reuse(x) {
   const q = x.request, s = q.settings || {}, b = s.bs || {}, u = s.ue || {}, f = s.freq || {}, d = newForm(), sy = det.system || {};
   const old = { filters: q.filters || null, facing: b.orientation_deg || null, turned: u.orientation_deg || null };
-  Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', uePattern: u.pattern ?? (sy.ue || {}).pattern ?? 'iso', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
+  Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
     channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links', gain: q.station_gain ?? null,
-    episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', rows: b.num_rows ?? sy.panel.num_rows, cols: b.num_cols ?? sy.panel.num_cols,
-    vs: b.vertical_spacing ?? d.vs, hs: b.horizontal_spacing ?? d.hs, pattern: b.pattern ?? d.pattern, bsPol: b.polarization ?? sy.panel.polarization, uePol: u.polarization ?? sy.ue.polarization });
+    episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', bs: stationAntenna({ bs: b }, det, null), ue: userAntenna({ ue: u }, det), stations: s.stations || {} });
   FORMS.set(det.summary.id, d); X = d; build(); drawLinks(); poll();
 }

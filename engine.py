@@ -5,11 +5,11 @@ one set of viewer settings, everything the page shows: the paths split by class,
 drawn rays, the channel of the real panel over frames and frequencies, and the metrics. A run of a still scene is read here,
 one of a moving scene in track.py; from the paths of a link on, both take the same way.
 
-The physics is the engine's. Per path, the coefficient of the real antennas is synth.port_weights applied to the traced port
-matrix, and the array enters through synth.element_positions with Sionna's synthetic-array phase, exactly the per-path terms
-of synth.synthesize. The sum over paths is done here in chunks over paths and time instants, because synthesize would hold a
-[paths x times x frequencies] array, which for 1e5 diffuse paths and 100 frames is several GB. tests/test_engine.py checks
-this sum against synth.synthesize and the stored H.npy.
+The physics is the engine's. Per path, synth.port_response says what every port of the two real antennas makes of the traced
+ports, exactly the per-path terms of synth.synthesize. The sum over paths is done here in chunks over paths and time instants,
+because synthesize would hold a [paths x times x frequencies] array, which for 1e5 diffuse paths and 100 frames is several GB.
+tests/test_engine.py checks this sum against synth.synthesize and the stored H.npy. Ports: the user's first, then the
+station's; within each, first the first feeds of all elements, then the second ones (antenna.py of the engine).
 
 Path classes (mutually exclusive, so their power shares add up to one):
     diffuse      at least one diffuse interaction
@@ -95,11 +95,6 @@ def _f(x):
 def material_key(material_name: str) -> str:
     """Library entry of a bound material name ('brick_wall~override' -> 'brick_wall')."""
     return material_name.split("~")[0]
-
-
-def wrap_angle(x):
-    """Angle difference wrapped to [-pi, pi)."""
-    return (np.asarray(x, float) + np.pi) % (2 * np.pi) - np.pi
 
 
 class LRU:
@@ -645,10 +640,10 @@ class Store:
 
 
 # ----------------------------------------------------------------------------------------------- settings
+ANTENNA = dict.fromkeys(("num_rows", "num_cols", "vertical_spacing", "horizontal_spacing", "pattern", "polarization", "orientation_deg", "elements", "unit"))
 DEFAULTS = {
-    "bs": {"num_rows": None, "num_cols": None, "vertical_spacing": None, "horizontal_spacing": None,
-           "pattern": None, "polarization": None, "orientation_deg": None},      # None: as in the run
-    "ue": {"pattern": None, "polarization": None, "orientation_deg": None},
+    "bs": ANTENNA, "ue": ANTENNA,              # as in the request of an export (exportspec.py of the engine); None: as in the run
+    "stations": {},                            # name -> the antenna of a station that has one of its own
     "motion": {"speed_kmh": 3.0, "heading_deg": 0.0},
     "freq": {"num_prb": None, "scs_khz": None, "rbg_size": None},
     "time": {"span_ms": 100.0, "step_ms": 1.0},
@@ -656,10 +651,8 @@ DEFAULTS = {
     "tau_ref": "absolute",                     # absolute (0, as H.npy) | los (line-of-sight distance / c)
     "filters": {"classes": list(CLASSES), "depths": None, "materials_off": [], "prune_channel": False},
     "draw": {"n": 100, "rel_db": -40.0, "basis": "panel", "diffuse_points": False},
-    "port": {"q": 0, "s": 0, "m": 0},       # UE slant, BS slant and element shown in single-port views
+    "port": {"user": 0, "station": 0},         # the two ports that the views of single ports show
 }
-PATTERNS = ("iso", "dipole", "hw_dipole", "tr38901")
-POLARIZATIONS = ("V", "H", "VH", "cross")
 SCS_KHZ = (15, 30, 60, 120)
 
 
@@ -699,24 +692,13 @@ def _angles(v, name):
 
 
 def validate(s: dict) -> dict:
-    """Check the merged settings (raises BadRequest naming the field)."""
-    for g in ("bs", "ue", "motion", "freq", "time", "noise", "filters", "draw", "port"):
+    """Check the merged settings (raises BadRequest naming the field). The antennas are the engine's to check (antennas_of)."""
+    for g in ("motion", "freq", "time", "noise", "filters", "draw", "port"):
         if not isinstance(s.get(g), dict):
             raise BadRequest(f"settings.{g} must be an object")
         extra = sorted(set(s[g]) - set(DEFAULTS[g]))
         if extra:                                                       # a misspelt field must not be ignored
             raise BadRequest(f"unknown field settings.{g}.{extra[0]}; it has {', '.join(sorted(DEFAULTS[g]))}")
-    b, u = s["bs"], s["ue"]
-    for k in ("num_rows", "num_cols"):
-        _num(b.get(k), f"bs.{k}", 1, 64, integer=True, none=True)
-    for k in ("vertical_spacing", "horizontal_spacing"):
-        _num(b.get(k), f"bs.{k}", 0.01, 10, none=True)
-    _choice(b.get("pattern"), "bs.pattern", PATTERNS, none=True)
-    _choice(b.get("polarization"), "bs.polarization", POLARIZATIONS, none=True)
-    _angles(b.get("orientation_deg"), "bs.orientation_deg")
-    _choice(u.get("pattern"), "ue.pattern", PATTERNS, none=True)
-    _choice(u.get("polarization"), "ue.polarization", POLARIZATIONS, none=True)
-    _angles(u.get("orientation_deg"), "ue.orientation_deg")
     _num(s["motion"].get("speed_kmh"), "motion.speed_kmh", 0, 500)
     _num(s["motion"].get("heading_deg"), "motion.heading_deg")
     _num(s["freq"].get("num_prb"), "freq.num_prb", 1, 275, integer=True, none=True)
@@ -745,17 +727,31 @@ def validate(s: dict) -> dict:
     _choice(d.get("basis"), "draw.basis", ("panel", "omni"))
     if not isinstance(d.get("diffuse_points", False), bool):
         raise BadRequest("draw.diffuse_points must be true or false")
-    for k in ("q", "s", "m"):
+    for k in ("user", "station"):
         _num(s["port"].get(k, 0), f"port.{k}", 0, 1 << 20, integer=True)
     return s
 
 
+def antennas_of(run: Run, link_id: int, s: dict):
+    """The antennas that the settings bs, ue and stations ask for, as an export takes them (its exportspec.Plan), so that the page
+    and an export allow the same and mean the same."""
+    xs, start = run.lib.module("exportspec"), int((run.info.get("time") or {}).get("start_ms", 0))
+    asked = {k: s.get(k) for k in ("bs", "ue", "stations")}
+    try:
+        plan = xs.plan(run.info, run.links, list(run.stations.values()), run.objects, {"links": [link_id], "t0_ms": start, "t1_ms": start, "settings": asked})
+    except xs.ExportError as e:
+        raise BadRequest(str(e)) from None
+    for what, x in (("bs", s["bs"]), ("ue", s["ue"]), *((f"stations.{n}", x) for n, x in (s.get("stations") or {}).items())):
+        _angles((x or {}).get("orientation_deg"), f"{what}.orientation_deg")                     # a number that is none
+    return plan
+
+
 @dataclass
 class Resolved:
-    bs_array: object
+    bs_array: object               # devices.ArraySpec or antenna.Antenna of the engine, as asked for
     bs_ort: np.ndarray
     bs_ort_traced: np.ndarray
-    ue_elem: object
+    ue_array: object
     ue_ort: np.ndarray
     velocity: np.ndarray
     freqs_prb: np.ndarray
@@ -770,28 +766,38 @@ class Resolved:
     step_ms: float = 1.0
     port: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
+    station: object = None         # the two antennas as antenna.Antenna: elements in metres
+    user: object = None
+
+
+def blocks(antenna) -> list[int]:
+    """How many ports the first feeds of an antenna's elements have, and how many the second ones; they are numbered in this order.
+    For elements with two polarisations these are the ports of one and of the other."""
+    first = int(antenna.ports[:, 0].max()) + 1
+    return [first] + ([antenna.num_ports - first] if antenna.num_ports > first else [])
+
+
+def block_of(antenna, port: int) -> slice:
+    """The ports of the same feed as this one."""
+    first = blocks(antenna)[0]
+    return slice(0, first) if port < first else slice(first, antenna.num_ports)
+
+
+def one_port(antenna, port: int):
+    """(the elements that make up a port, as an antenna of their own, the port's number there)."""
+    rows, feeds = np.nonzero(antenna.ports == port)
+    return type(antenna)(tuple(antenna.elements[i] for i in rows)), int(feeds[0])
 
 
 def resolve(run: Run, link: dict, s: dict) -> Resolved:
     validate(s)
     sysd = run.system()
     st = run.stations[link["station"]]
-    panel = dict(st.get("panel") or sysd["panel"])
-    for k in ("num_rows", "num_cols", "vertical_spacing", "horizontal_spacing", "pattern", "polarization"):
-        if s["bs"].get(k) is not None:
-            panel[k] = type(panel[k])(s["bs"][k]) if panel.get(k) is not None else s["bs"][k]
-    AS = run.lib.ArraySpec
-    bs_array = AS.from_dict(panel)
+    plan, of, lam = antennas_of(run, link["id"], s), run.lib.module("antenna").Antenna.of, wavelength(run.frequency_hz)
+    bs_array, bs_ort = plan.antenna(link["station"])
     traced = np.asarray(st["orientation"], float)
-    bs_ort = traced if s["bs"].get("orientation_deg") is None else np.radians(np.asarray(s["bs"]["orientation_deg"], float))
-    ue = dict(sysd["ue"])
-    for k in ("pattern", "polarization"):
-        if s["ue"].get(k) is not None:
-            ue[k] = s["ue"][k]
-    ue_elem = AS(1, 1, pattern=ue["pattern"], polarization=ue["polarization"])
-    ue_ort = np.asarray(link.get("ue_orientation", [0, 0, 0]), float)
-    if s["ue"].get("orientation_deg") is not None:
-        ue_ort = np.radians(np.asarray(s["ue"]["orientation_deg"], float))
+    station, user = of(bs_array, lam), of(plan.ue_array, lam)
+    ue_ort = np.asarray(link.get("ue_orientation", [0, 0, 0]), float) if plan.ue_orientation is None else plan.ue_orientation
     v = s["motion"]["speed_kmh"] / 3.6
     h = math.radians(s["motion"]["heading_deg"])
     nprb = int(s["freq"]["num_prb"] or sysd["num_prb"])
@@ -809,65 +815,73 @@ def resolve(run: Run, link: dict, s: dict) -> Resolved:
     bs_pos = np.asarray(st["position"], float)
     ue_pos = np.asarray(link["position"], float)
     tau_ref = 0.0 if s["tau_ref"] == "absolute" else float(np.linalg.norm(bs_pos - ue_pos) / C0)
-    Q, S, M = ue_elem.num_slants, bs_array.num_slants, bs_array.num_rows * bs_array.num_cols
-    port = {"q": min(int(s["port"].get("q", 0)), Q - 1), "s": min(int(s["port"].get("s", 0)), S - 1),
-            "m": min(int(s["port"].get("m", 0)), M - 1)}
-    return Resolved(bs_array, bs_ort, traced, ue_elem, ue_ort, np.array([v * math.cos(h), v * math.sin(h), 0.0]),
+    port = {"user": min(int(s["port"].get("user", 0)), user.num_ports - 1), "station": min(int(s["port"].get("station", 0)), station.num_ports - 1)}
+    return Resolved(bs_array, traced if bs_ort is None else bs_ort, traced, plan.ue_array, ue_ort, np.array([v * math.cos(h), v * math.sin(h), 0.0]),
                     grid.prb_centres(nprb, scs), grid.rbg_centres(nprb, scs, rbg), times, tau_ref, s, run.lib,
-                    run.frequency_hz, scs, (nt - 1) * step, step, port, notes)
+                    run.frequency_hz, scs, (nt - 1) * step, step, port, notes, station, user)
 
 
 # ----------------------------------------------------------------------------------------------- channel
-def diffuse_validity(pp: PassPaths, rs: Resolved):
-    """The diffuse pass holds only for the station polarization and orientation it was traced with.
-    Orientations are compared modulo 2 pi."""
-    if pp.traced_tx.polarization != rs.bs_array.polarization:
-        return False, (f"diffuse pass traced with a {pp.traced_tx.polarization}-polarised station; "
-                       f"the panel is set to {rs.bs_array.polarization}")
-    if np.max(np.abs(wrap_angle(np.asarray(pp.traced_tx_ort) - rs.bs_ort))) > 1e-6:
-        return False, "diffuse pass traced at the station's real orientation; the orientation is overridden"
-    return True, ""
+def misfit(pp: PassPaths, rs: Resolved) -> dict | None:
+    """Why the station's antenna cannot use the diffuse paths of a pass: which elements have another polarisation than was traced
+    and which point elsewhere (the engine's channel.mismatched), with the engine's sentence. None if all fit."""
+    ch, traced = rs.lib.module("channel"), {"traced_ports": {"pass2": pp.traced_tx.to_dict()}, "orientation": pp.traced_tx_ort}
+    why = ch.diffuse_mismatch(traced, rs.bs_array, rs.bs_ort)
+    if why is None:
+        return None
+    polarization, turned = ch.mismatched(traced, rs.station, rs.bs_ort)
+    return {"why": why, "polarization": polarization, "orientation": turned, "elements": len(set(polarization) | set(turned)),
+            "of": len(rs.station.elements), "traced": pp.traced_tx.polarization}
 
 
-def pass_coefficients(pp: PassPaths, rs: Resolved) -> np.ndarray:
-    """a_real [P, Q, S]: the path coefficient between real UE slant q and real BS slant s."""
-    Q, S = rs.ue_elem.num_slants, rs.bs_array.num_slants
-    if len(pp.tau) == 0:                                  # port_weights aborts the process on zero directions
-        return np.zeros((0, Q, S), np.complex128)
-    port_weights = rs.lib.module("synth").port_weights
-    Wt = port_weights(pp.traced_tx, pp.traced_tx_ort, rs.bs_array.element(), rs.bs_ort, pp.k_t, "out")   # [P, S, T]
-    Wr = port_weights(pp.traced_rx, np.zeros(3), rs.ue_elem, np.broadcast_to(rs.ue_ort, (len(pp.tau), 3)),
-                      pp.k_r, "in")                                                                        # [P, Q, R]
-    return np.einsum("vqr,vst,vrt->vqs", np.conj(Wr), Wt, pp.a)
+def _host(x) -> np.ndarray:
+    return x if isinstance(x, np.ndarray) else x.cpu().numpy()
+
+
+def port_gains(lp: LinkPaths, rs: Resolved, station, user, idx: np.ndarray, device):
+    """[V, user port, station port] complex128: what the paths idx of a link carry between the ports of two antennas, without the
+    phase of the delay. The antennas are those of rs or parts of them, turned as rs says."""
+    import torch
+    synth, lam = lp.lib.module("synth"), wavelength(rs.fc)
+    A = synth._Arrays(device.type)
+    out, start = torch.zeros((len(idx), user.num_ports, station.num_ports), dtype=torch.complex128, device=device), 0
+    for pp in lp.passes:
+        here = np.nonzero((idx >= start) & (idx < start + len(pp.tau)))[0]
+        rows, start = idx[here] - start, start + len(pp.tau)
+        if not len(rows):                                 # Sionna aborts the process on zero directions
+            continue
+        try:
+            sent = synth.port_response(A, pp.traced_tx, A.real(pp.traced_tx_ort), station, A.real(rs.bs_ort), A.real(pp.k_t[rows]), lam, "out")
+            taken = synth.port_response(A, pp.traced_rx, A.real(np.zeros(3)), user, A.real(rs.ue_ort), A.real(pp.k_r[rows]), lam, "in")
+        except ValueError as e:
+            raise DataError(f"station {lp.bs['name']} pass {pp.k}: the antenna settings cannot be applied to the traced ports ({e})") from e
+        out[torch.as_tensor(here, device=device)] = (taken @ A.put(pp.a[rows], "complex128")) @ sent.transpose(1, 2)
+    return out
+
+
+def _pieces(n: int, rs: Resolved, ports: int):
+    """Slices of n paths, so that what is held for each path at a time stays within CHUNK_BYTES."""
+    step = max(1, int(CHUNK_BYTES // (16 * max(3 * ports, 8 * (len(rs.station.elements) + len(rs.user.elements))))))
+    return [slice(i, i + step) for i in range(0, n, step)]
 
 
 def coefficients(store: Store, lp: LinkPaths, rs: Resolved):
-    """Per-path real-antenna coefficients of all passes [P, Q, S] (NaN rows for an excluded diffuse pass) and notes.
-    Only the diffuse-validity rule excludes a pass; any other failure of the antenna terms is an error."""
-    key = (lp.run_uid, lp.link["id"], lp.tick, tuple(sorted(rs.bs_array.element().to_dict().items())),
-           tuple(np.round(rs.bs_ort, 9)), tuple(sorted(rs.ue_elem.to_dict().items())), tuple(np.round(rs.ue_ort, 9)))
+    """([P] complex coefficient of every path between the two chosen ports, the passes left out, {pass: misfit}). A path of a
+    pass that is left out has NaN. Only a diffuse pass that the station's antenna does not fit is left out; anything else that
+    keeps the antennas from being applied is an error."""
+    out_of = {pp.k: m for pp in lp.passes if pp.diffuse_pass and (m := misfit(pp, rs))}
+    (station, s), (user, q) = one_port(rs.station, rs.port["station"]), one_port(rs.user, rs.port["user"])
+    key = (lp.run_uid, lp.link["id"], lp.tick, station, s, user, q, tuple(np.round(rs.bs_ort, 9)), tuple(np.round(rs.ue_ort, 9)), tuple(out_of))
     hit = store.coef_cache.get(key)
-    if hit is not None:
-        return hit
-    Q, S = rs.ue_elem.num_slants, rs.bs_array.num_slants
-    out, notes, excluded = [], [], []
-    for pp in lp.passes:
-        ok, why = diffuse_validity(pp, rs) if pp.diffuse_pass else (True, "")
-        if ok:
-            try:
-                A = pass_coefficients(pp, rs)
-            except ValueError as e:
-                raise DataError(f"station {lp.bs['name']} pass {pp.k}: the antenna settings cannot be applied to the "
-                                f"traced ports ({e})") from e
-            if not np.isfinite(A).all():
-                raise DataError(f"station {lp.bs['name']} pass {pp.k}: non-finite antenna coefficients")
-        else:
-            A = np.full((len(pp.tau), Q, S), np.nan, np.complex128)
-            excluded.append(pp.k)
-            notes.append(why)
-        out.append(A)
-    res = (np.concatenate(out) if out else np.zeros((0, Q, S), np.complex128), excluded, notes)
-    return store.coef_cache.put(key, res)
+    if hit is None:
+        a, idx = np.full(lp.n, np.nan, np.complex128), np.nonzero(~np.isin(lp.pass_of, list(out_of)))[0]
+        dev = device()
+        for piece in _pieces(len(idx), rs, station.num_ports * user.num_ports):
+            a[idx[piece]] = _host(port_gains(lp, rs, station, user, idx[piece], dev)[:, q, s])
+        if not np.isfinite(a[idx]).all():
+            raise DataError(f"station {lp.bs['name']}: non-finite antenna coefficients")
+        hit = store.coef_cache.put(key, (a,))
+    return hit[0], sorted(out_of), out_of
 
 
 def path_doppler(lp: LinkPaths, rs: Resolved) -> np.ndarray:
@@ -876,28 +890,18 @@ def path_doppler(lp: LinkPaths, rs: Resolved) -> np.ndarray:
     return lp.doppler if lp.doppler is not None else lp.k_r @ rs.velocity / wavelength(rs.fc)
 
 
-def path_gains(lp: LinkPaths, A: np.ndarray, rs: Resolved, sel: np.ndarray, device, double: bool = True):
-    """Per-path complex gains G [V, K] (K = Q*S*M, order: UE slant, BS slant, element), with the carrier phase
-    relative to tau_ref and the array phases of synth.py; plus delays relative to tau_ref and Doppler [V].
-    sel: a boolean mask over the link's paths or an index array. complex128 by default, complex64 with double=False."""
+def path_gains(lp: LinkPaths, rs: Resolved, sel: np.ndarray, device, double: bool = True):
+    """Per-path complex gains G [V, K] between all ports (K: user port, then station port), with the carrier phase relative to
+    tau_ref; plus delays relative to tau_ref and Doppler [V]. sel: a boolean mask over the link's paths or an index array.
+    complex128 by default, complex64 with double=False."""
     import torch
-    element_positions = lp.lib.module("synth").element_positions
-    fc = rs.fc
-    lam = wavelength(fc)
     sel = np.asarray(sel)
     idx = np.nonzero(sel)[0] if sel.dtype == bool else sel.astype(np.int64)
-    kt = lp.k_t[idx]
-    pos = element_positions(rs.bs_array, rs.bs_ort, fc)                                   # [M, 3]
-    phase = 2 * np.pi / lam * (kt @ pos.T)                                                # [V, M]
     dtau = lp.tau[idx] - rs.tau_ref
     fd = np.nan_to_num(path_doppler(lp, rs)[idx])            # a moving run is shown at one instant, where the shift has no effect
-    a = A[idx] * np.exp(-2j * np.pi * fc * dtau)[:, None, None]                            # [V, Q, S]
-    V, Q, S = a.shape
-    cdt = torch.complex128 if double else torch.complex64
-    a_t = torch.as_tensor(a.reshape(V, Q * S), device=device).to(cdt)
-    ph_t = cis_cycles(torch.as_tensor(phase / (2 * np.pi), device=device), double)          # [V, M]
-    G = (a_t[:, :, None] * ph_t[:, None, :]).reshape(V, Q * S * pos.shape[0])
-    return G, dtau, fd
+    G = port_gains(lp, rs, rs.station, rs.user, idx, device).reshape(len(idx), rs.user.num_ports * rs.station.num_ports)
+    G = G * torch.as_tensor(np.exp(-2j * np.pi * rs.fc * dtau), device=device)[:, None]
+    return (G if double else G.to(torch.complex64)), dtau, fd
 
 
 def cis_cycles(x, double: bool = False):
@@ -954,23 +958,23 @@ def device():
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def channel_sums(lp: LinkPaths, A, rs: Resolved, sel, dev, outputs: dict, cancelled=None):
+def channel_sums(lp: LinkPaths, rs: Resolved, sel, dev, outputs: dict, cancelled=None):
     """Sum the selected paths into several outputs, in chunks of paths so that the per-path gains stay within
-    CHUNK_BYTES. outputs: name -> (freqs, times, port slice or None, double). Returns name -> tensor [T, F, K']."""
+    CHUNK_BYTES. outputs: name -> (freqs, times, port slice or None, double). Returns name -> tensor [T, F, K'], and the power
+    [P] that each path carries between all ports together (0 for the others)."""
     import torch
     idx = np.nonzero(sel)[0]
-    M = rs.bs_array.num_rows * rs.bs_array.num_cols
-    K = rs.ue_elem.num_slants * rs.bs_array.num_slants * M
+    K, power = rs.user.num_ports * rs.station.num_ports, np.zeros(lp.n)
     res = {}
     for name, (freqs, times, cols, double) in outputs.items():
         k = K if cols is None else cols.stop - cols.start
         res[name] = torch.zeros(len(times), len(freqs), k, dtype=torch.complex128 if double else torch.complex64,
                                 device=dev)
-    chunk = max(1, int(CHUNK_BYTES // (K * 16 * 3)))
-    for c0 in range(0, len(idx), chunk):
+    for piece in _pieces(len(idx), rs, K):
         if cancelled is not None and cancelled():
             raise Cancelled()
-        G2, dtau, fd = path_gains(lp, A, rs, idx[c0:c0 + chunk], dev)                      # complex128
+        G2, dtau, fd = path_gains(lp, rs, idx[piece], dev)                                 # complex128
+        power[idx[piece]] = _host((G2.real ** 2 + G2.imag ** 2).sum(1))
         G = None
         for name, (freqs, times, cols, double) in outputs.items():
             if double:
@@ -983,7 +987,7 @@ def channel_sums(lp: LinkPaths, A, rs: Resolved, sel, dev, outputs: dict, cancel
                 Gx = Gx[:, cols]
             cfr(Gx, dtau, fd, freqs, times, dev, out=res[name])
         del G2, G
-    return res
+    return res, power
 
 
 # ----------------------------------------------------------------------------------------------- selection
@@ -1134,34 +1138,43 @@ def omni_metrics(lp: LinkPaths, sel):
 
 def layer_gain(H):
     """Power gain [T] of one layer sent with full channel knowledge over every station port and received along the user's
-    strongest direction, per RBG, averaged over RBGs: the largest eigenvalue of H H^H for H [T, G, Q, N]. For one user port
-    it is the power summed over the station ports (MRT). The same layer as in the training datasets of an export (h = u^H H)."""
-    p = (H.abs() ** 2).sum(-1)                                                            # [T, G, Q]
+    strongest direction, per RBG, averaged over RBGs: the largest eigenvalue of H H^H for H [T, G, user port, station port], as
+    metrics.layer_gain of the engine. For one user port it is the power summed over the station ports (MRT). The same layer as in the
+    training datasets of an export (h = u^H H). In double precision: channel gains are far below what single precision squares."""
+    import torch
+    H = H.to(torch.complex128)
     if H.shape[2] == 1:
-        return p[..., 0].mean(1)
-    a, c = p[..., 0], p[..., 1]
-    b = (H[..., 0, :] * H[..., 1, :].conj()).sum(-1).abs()
-    return ((a + c) / 2 + (((a - c) / 2) ** 2 + b ** 2).sqrt()).mean(1)
+        return (H.abs() ** 2).sum((-1, -2)).mean(1)
+    if H.shape[2] > H.shape[3]:                                                           # H^T H* has the same eigenvalues and is smaller
+        H = H.transpose(-1, -2)
+    if H.shape[2] == 2:
+        a, c = (H.abs() ** 2).sum(-1).unbind(-1)
+        b = (H[..., 0, :] * H[..., 1, :].conj()).sum(-1).abs()
+        return ((a + c) / 2 + (((a - c) / 2) ** 2 + b ** 2).sqrt()).mean(1)
+    level = H.abs().amax(dim=(-1, -2), keepdim=True).clamp(min=1e-300)
+    top = torch.linalg.eigvalsh((H / level) @ (H / level).mH)[..., -1].clamp(min=0) * level[..., 0, 0] ** 2
+    return top.mean(1)
 
 
 def panel_series(H_rbg, rs: Resolved, noise: dict):
-    """Panel power, eType II loss, participation ratio (metrics.panel_metrics) per frame for the resolved UE slant and
-    BS slant, the SNR (metrics.snr_db) of one layer over all ports (layer_gain), and the mean power of every pair of user
-    and station slants (port_pair_db [frame][user][station]); eType II and PR need the 4 x 8 panel. Frames without power get None. Returns (series, warning or None)."""
+    """What a scheduler sees per frame. Of the chosen user port and the station ports of the same feed as the chosen one (of an array: one
+    polarisation of the whole panel): their mean power, the eType II loss and the participation ratio (metrics.panel_metrics), which
+    need a 4 x 8 panel. Of all ports: the SNR (metrics.snr_db) of one layer (layer_gain) and the mean power between the user's and the
+    station's ports by feed (port_pair_db [frame][user feed][station feed]). Frames without power get None. Returns (series, warning
+    or None)."""
     import torch
     metrics = rs.lib.module("metrics")
     panel_metrics, snr_db = metrics.panel_metrics, metrics.snr_db
-    arr = rs.bs_array
-    M = arr.num_rows * arr.num_cols
-    Q, S = rs.ue_elem.num_slants, arr.num_slants
+    R, N = rs.user.num_ports, rs.station.num_ports
     T, G, K = H_rbg.shape
-    h = H_rbg.reshape(T, G, Q, S, M)[:, :, rs.port["q"], rs.port["s"]]
+    H = H_rbg.reshape(T, G, R, N)
+    h = H[:, :, rs.port["user"], block_of(rs.station, rs.port["station"])]
     power = (h.abs() ** 2).mean(dim=(1, 2)).cpu().numpy().astype(np.float64)
     live = power > 0
     p_db = np.where(live, db(power, 1e-300), np.nan)
     out = {"panel_power_db": p_db}
     warn = None
-    if arr.num_rows == 4 and arr.num_cols == 8:
+    if shape_of(rs.bs_array) == (4, 8):
         et2, pr = np.full(T, np.nan), np.full(T, np.nan)
         if live.any():
             try:
@@ -1171,14 +1184,68 @@ def panel_series(H_rbg, rs: Resolved, noise: dict):
                 warn = f"eType II loss and participation ratio unavailable: {e}"
         out["et2_loss_db"], out["spatial_pr"] = et2, pr
     bw = len(rs.freqs_prb) * 12 * rs.scs_hz
-    gain = layer_gain(H_rbg.reshape(T, G, Q, S * M)).cpu().numpy().astype(np.float64)       # snr_db adds the 32 of its panel
+    gain = layer_gain(H).cpu().numpy().astype(np.float64)                                   # snr_db adds the 32 of its panel
     snr = snr_db(db(gain, 1e-300) - 10 * math.log10(32), noise["p_tot_dbm"], noise["noise_dbm_hz"], noise["nf_db"],
                  noise["iot_db"], bw)
     out["snr_db"] = np.where(gain > 0, snr, np.nan)
-    pair = (H_rbg.reshape(T, G, Q, S, M).abs() ** 2).mean(dim=(1, 4)).cpu().numpy().astype(np.float64)               # [T, Q, S]
+    each = port_power(H)                                                                                              # [T, R, N]
+    parts = lambda a: np.split(np.arange(a.num_ports), blocks(a)[:1]) if len(blocks(a)) > 1 else [np.arange(a.num_ports)]
+    pair = np.stack([np.stack([each[:, r][:, :, n].mean((1, 2)) for n in parts(rs.station)], -1) for r in parts(rs.user)], 1)       # [T, user feed, station feed]
     res = {k: [_f(x) for x in np.asarray(v)] for k, v in out.items()}
     res["port_pair_db"] = [[[_f(x) for x in row] for row in t] for t in np.where(pair > 0, db(pair, 1e-300), np.nan)]
     return res, warn
+
+
+def shape_of(array) -> tuple | None:
+    """(rows, columns) of a regular array, None for a list of elements."""
+    return (array.num_rows, array.num_cols) if hasattr(array, "num_rows") else None
+
+
+def port_power(H) -> np.ndarray:
+    """[T, user port, station port] mean power over the frequencies of H [T, F, user port, station port]."""
+    return (H.abs().double() ** 2).mean(dim=1).cpu().numpy()
+
+
+# ----------------------------------------------------------------------------------------------- near or far
+COUNTS = 0.01                      # of a link's power: weaker paths do not decide how near is near
+
+
+def wave_centres(lp: LinkPaths, power: np.ndarray) -> dict:
+    """How near the waves of a link begin, seen from the station and from the user: the distance to the centre of the wave of the nearest
+    path that carries at least COUNTS of the power. A flat mirror or a sheet moves that centre as far away as the path is long. An edge
+    or a rough surface sends a wave of its own, so the distance is that along the path to the nearest such point.
+    {"station": {"distance_m", "i", "pass", "cls", "types", "at"} or None, "user": the same, "without_points": {"paths", "share"}}.
+    `at` counts the point among the interactions, None for the whole path. Paths that would need points and have none stored are left
+    out and counted in without_points."""
+    total, off, best, missing = float(power.sum()), 0, {"station": None, "user": None}, []
+    bs, ue = (np.asarray(p, float) for p in (lp.bs["position"], lp.link["position"]))
+    for pp in lp.passes:
+        for j in np.nonzero(power[off:off + len(pp.tau)] >= COUNTS * total)[0] if total > 0 else []:
+            i, types = off + int(j), lp.types[off + j]
+            types = types[types != 0]
+            own = np.nonzero(np.isin(types, (DIFFUSE, DIFFRACTION)))[0]                 # points that send a wave of their own
+            reach = {"station": (float(lp.tau[i] * C0), None), "user": (float(lp.tau[i] * C0), None)}
+            if len(own):
+                pts = pp.verts.get(int(j))
+                if pts is None or len(pts) < len(types):
+                    missing.append(i)
+                    continue
+                steps = np.linalg.norm(np.diff(np.concatenate([bs[None], pts[:len(types)], ue[None]]), axis=0), axis=1)
+                reach = {"station": (float(steps[:own[0] + 1].sum()), int(own[0])), "user": (float(steps[own[-1] + 1:].sum()), int(own[-1]))}
+            for end, (d, at) in reach.items():
+                if best[end] is None or d < best[end]["distance_m"]:
+                    best[end] = {"distance_m": d, "i": i, "pass": int(pp.k), "cls": int(lp.cls[i]), "types": types.tolist(), "at": at}
+        off += len(pp.tau)
+    return {**best, "without_points": {"paths": len(missing), "share": float(power[missing].sum() / total) if missing else 0.0}}
+
+
+def far_field(rs: Resolved, centres: dict) -> dict:
+    """wave_centres() against what each antenna needs: aperture_m, need_m (2 D^2 / lambda) and error_deg, by how much the phase of its outermost
+    element is off for the nearest wave (null without a path)."""
+    A, lam = rs.lib.module("antenna"), wavelength(rs.fc)
+    of = lambda antenna, near: {"aperture_m": antenna.aperture_m, "need_m": A.far_field_m(antenna.aperture_m, lam), "nearest": near,
+                                "error_deg": _f(A.phase_error_deg(antenna.aperture_m, lam, near["distance_m"])) if near else None}
+    return {"station": of(rs.station, centres["station"]), "user": of(rs.user, centres["user"]), "without_points": centres["without_points"]}
 
 
 # ----------------------------------------------------------------------------------------------- drawn paths
@@ -1285,10 +1352,8 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         s["time"] = {**s["time"], "span_ms": 0.0}
         s["motion"] = {"speed_kmh": link["speed_mps"] * 3.6, "heading_deg": link["heading_deg"]}
     rs = resolve(run, link, s)
-    arr = rs.bs_array
-    M = arr.num_rows * arr.num_cols
-    Q, S = rs.ue_elem.num_slants, arr.num_slants
-    K = Q * S * M
+    R, N = rs.user.num_ports, rs.station.num_ports
+    K = R * N
     T, F, G = len(rs.times), len(rs.freqs_prb), len(rs.freqs_rbg)
     cap = 700_000
     stride = max(1, math.ceil(T * F * K / cap))
@@ -1296,7 +1361,7 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     need = 8 * (T * G * K + len(tsel) * F * K + T * F) + 16 * G * K
     if need > MAX_OUT_BYTES:
         raise BadRequest(f"this response would take {need / 2 ** 30:.1f} GB on the GPU ({T} frames, {G} RBGs, {K} ports); "
-                         f"use fewer frames, PRBs or panel elements")
+                         f"use fewer frames, PRBs or ports")
     check()
     t0 = time.time()
     lp = svc.link_paths(run, link, tick) if tracked else store.link_paths(run, link["id"])
@@ -1305,11 +1370,10 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     with GPU_LOCK:
         check()
         t0 = time.time()
-        A, excluded, notes = coefficients(store, lp, rs)
+        a_pair, excluded, unfit = coefficients(store, lp, rs)
         tm["antenna_s"] = time.time() - t0
         filt = selection(lp, run, s["filters"])
-        q, sl = rs.port["q"], rs.port["s"]
-        p_panel = np.abs(A[:, q, sl]) ** 2                                                # NaN where excluded
+        p_panel = np.abs(a_pair) ** 2                                                     # NaN where excluded
         pw = {"panel": p_panel, "omni": lp.omni}
         rank, rank_basis = ranking_power(pw, s["draw"]["basis"], filt)
         sel = filt.copy()
@@ -1318,20 +1382,22 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
         ch_sel = sel & np.isfinite(p_panel)
         t0 = time.time()
         dev = device()
-        m0 = (q * S + sl) * M + rs.port["m"]
+        m0 = rs.port["user"] * N + rs.port["station"]
         outs = {"H0": (rs.freqs_rbg, [0.0], None, True),                                  # t = 0, as H.npy
                 "rbg": (rs.freqs_rbg, rs.times, None, False)}                             # metrics
         if want_h:
             outs["H"] = (rs.freqs_prb, rs.times[tsel], None, False)                       # views
             outs["tf"] = (rs.freqs_prb, rs.times, slice(m0, m0 + 1), False)               # time x frequency
-        res = channel_sums(lp, A, rs, ch_sel, dev, outs, cancelled)
+        res, path_power = channel_sums(lp, rs, ch_sel, dev, outs, cancelled)
         H0 = res["H0"][0].cpu().numpy()
         series, mwarn = panel_series(res["rbg"], rs, s["noise"])
         out_h = None
         if want_h:
             out_h = {"H": b64(res["H"].cpu().numpy()), "frame_index": tsel.tolist(),
                      "frame_times_s": rs.times[tsel].tolist(), "tf": b64(res["tf"][:, :, 0].cpu().numpy()),
-                     "element": int(m0), "K": int(K), "Q": Q, "S": S, "rows": arr.num_rows, "cols": arr.num_cols}
+                     "port": int(m0), "user_ports": R, "station_ports": N, "user_feeds": blocks(rs.user), "station_feeds": blocks(rs.station),
+                     "rows": (shape_of(rs.bs_array) or [None])[0], "cols": (shape_of(rs.bs_array) or [None])[-1],
+                     "port_power_db": b64(db(port_power(res["rbg"][torch.as_tensor(tsel, device=dev)].reshape(len(tsel), G, R, N)), 1e-300))}
         del res
         tm["channel_s"] = time.time() - t0
     check()
@@ -1341,19 +1407,19 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     sh = shares(lp, run, sel, pw)
     dr = drawn_paths(lp, run, sel, pw, s["draw"], rs)
     tm["paths_s"] = time.time() - t0
-    lam = wavelength(rs.fc)
+    lam, facts = wavelength(rs.fc), run.lib.module("exportspec").antenna_facts
     speed = float(np.linalg.norm(rs.velocity))
     warnings = list(rs.notes)
     if tracked and not link["present"]:
         warnings.append({"kind": "absent", "text": f"User {link['ue']} is not in the scene at this time, so it has no paths. It is drawn where it was seen nearest in time."})
     if excluded:
-        warnings.append({"kind": "diffuse_excluded", "text": "Diffuse pass left out of the panel channel: " + "; ".join(notes)})
+        warnings.append({"kind": "diffuse_excluded", "text": "Diffuse paths left out of the channel: " + "; ".join(sorted({m["why"] for m in unfit.values()}))})
     if mwarn:
         warnings.append({"kind": "metrics", "text": mwarn})
     no_power = not ch_sel.any() or not np.any(np.abs(H0) > 0)
     if no_power:
-        warnings.append({"kind": "no_power", "text": "No selected path enters the panel channel: the channel views "
-                                                     "and panel metrics are empty."})
+        warnings.append({"kind": "no_power", "text": "No selected path enters the channel: the channel views "
+                                                     "and its metrics are empty."})
     if speed * rs.times[-1] > VALID_SPAN_M:
         warnings.append({"kind": "span", "text": f"Frames cover {speed * rs.times[-1]:.2f} m; Doppler from one snapshot "
                                                  f"holds over about {VALID_SPAN_M} m"})
@@ -1362,18 +1428,20 @@ def compute_link(store: Store, run_id: str, link_id: int, settings: dict | None 
     return {
         "run": run_id, "link": link, "station": lp.bs, "stored_metrics": stored,
         "settings": s,
-        "resolved": {"bs_array": arr.to_dict(), "bs_orientation_deg": np.degrees(rs.bs_ort).tolist(),
+        "resolved": {"bs_array": rs.bs_array.to_dict(), "bs_orientation_deg": np.degrees(rs.bs_ort).tolist(),
                      "bs_orientation_traced_deg": np.degrees(rs.bs_ort_traced).tolist(),
                      "traced": {str(p.k): {"tx": p.traced_tx.to_dict(), "tx_orientation": np.asarray(p.traced_tx_ort, float).tolist(), "diffuse": p.diffuse_pass} for p in lp.passes},
-                     "ue_element": rs.ue_elem.to_dict(), "ue_orientation_deg": np.degrees(rs.ue_ort).tolist(),
+                     "station_antenna": {**facts(rs.bs_array, lam), "feeds": blocks(rs.station)}, "user_antenna": {**facts(rs.ue_array, lam), "feeds": blocks(rs.user)},
+                     "ue_array": rs.ue_array.to_dict(), "ue_orientation_deg": np.degrees(rs.ue_ort).tolist(),
                      "velocity": rs.velocity.tolist(), "speed_mps": speed, "frequency_hz": rs.fc, "wavelength_m": lam,
                      "fd_max_hz": speed / lam, "tau_ref_ns": rs.tau_ref * 1e9,
                      "freqs_prb_hz": rs.freqs_prb.tolist(), "freqs_rbg_hz": rs.freqs_rbg.tolist(), "scs_hz": rs.scs_hz,
                      "times_s": rs.times.tolist(), "span_ms": rs.span_ms, "step_ms": rs.step_ms,
-                     "port": rs.port, "power_basis": {"panel": f"UE slant {q + 1}, BS slant {sl + 1}" if Q * S > 1 else "",
+                     "port": rs.port, "power_basis": {"panel": f"user port {rs.port['user'] + 1}, station port {rs.port['station'] + 1}" if K > 1 else "",
                                                       "ranking": rank_basis},
                      "valid_span_m": VALID_SPAN_M, "t_valid_s": (VALID_SPAN_M / speed) if speed > 0 else None},
-        "diffuse_excluded": bool(excluded), "excluded_passes": excluded, "warnings": warnings, "no_power": bool(no_power),
+        "far_field": far_field(rs, wave_centres(lp, path_power)),
+        "diffuse_excluded": bool(excluded), "excluded_passes": excluded, "misfit": next(iter(unfit.values()), None), "warnings": warnings, "no_power": bool(no_power),
         "classes": list(CLASSES), "materials": run.materials,
         "counts": counts(lp, run, sel, filt), "shares": sh, "spectra": sp,
         "metrics": {"omni": om, "panel": series}, "paths": dr,

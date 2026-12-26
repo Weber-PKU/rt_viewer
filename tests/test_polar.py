@@ -117,11 +117,11 @@ CASES = [
 def test_the_page_computes_the_power_of_the_engine(case):
     """For each drawn path of a link and each pair of ports, |f . E|^2 in the page is the engine's path power."""
     q, s = (0, 1) if case == 0 else (0, 0)
-    st = {**CASES[case], "time": {"span_ms": 0.0}, "port": {"q": q, "s": s}, "draw": {"n": 60, "rel_db": None}}
+    st = {**CASES[case], "time": {"span_ms": 0.0}, "port": {"user": q, "station": 32 * s}, "draw": {"n": 60, "rel_db": None}}
     r = E.compute_link(STORE, RUN, min(STORE.run(RUN).link), st, want_h=False)
     got = run_js("""const R = given.resolved, rad = a => a.map(x => x * Math.PI / 180), t = k => ({ tx: R.traced[k].tx, txOrientation: R.traced[k].tx_orientation });
-        return given.rays.map(p => { const E = P.arrivingFields(p, t(p.pass), R.bs_array, rad(R.bs_orientation_deg))[given.s];
-          return 10 * Math.log10(P.received(P.elementFields(R.ue_element, rad(R.ue_orientation_deg), p.kr)[given.q], E)); });""",
+        return given.rays.map(p => { const E = P.arrivingFields(p, t(p.pass), R.bs_array, rad(R.bs_orientation_deg), R.wavelength_m)[32 * given.s];
+          return 10 * Math.log10(P.received(P.fieldsOf(R.ue_array, rad(R.ue_orientation_deg), p.kr, R.wavelength_m)[given.q], E)); });""",
                  {"resolved": r["resolved"], "rays": r["paths"]["rays"], "q": q, "s": s})
     want = [p["p_panel_db"] for p in r["paths"]["rays"]]
     pairs = [(a, b) for a, b in zip(got, want) if b is not None]
@@ -131,13 +131,13 @@ def test_the_page_computes_the_power_of_the_engine(case):
 
 
 def test_power_of_each_pair_of_ports():
-    r = E.compute_link(STORE, RUN, min(STORE.run(RUN).link), {"time": {"span_ms": 0.0}, "port": {"q": 1, "s": 0}}, want_h=False)
+    r = E.compute_link(STORE, RUN, min(STORE.run(RUN).link), {"time": {"span_ms": 0.0}, "port": {"user": 1, "station": 0}}, want_h=False)
     pair = np.array(r["metrics"]["panel"]["port_pair_db"])
     assert pair.shape == (1, 2, 2) and pair[0, 1, 0] == pytest.approx(r["metrics"]["panel"]["panel_power_db"][0], abs=1e-4)
 
 
 ARRIVAL = """const R = given.resolved, rad = a => a.map(x => x * Math.PI / 180), t = k => ({ tx: R.traced[k].tx, txOrientation: R.traced[k].tx_orientation, diffuse: R.traced[k].diffuse });
-    return given.rays.map(p => { const g = P.arrival(p, t(p.pass), {station: R.bs_array, stationAngles: rad(R.bs_orientation_deg), user: R.ue_element, userAngles: rad(R.ue_orientation_deg)}, 0); return [p.pass, g.shape !== null, g.why, !!g.shares]; });"""
+    return given.rays.map(p => { const g = P.arrival(p, t(p.pass), {station: R.bs_array, stationAngles: rad(R.bs_orientation_deg), user: R.ue_array, userAngles: rad(R.ue_orientation_deg), lam: R.wavelength_m}, 0); return [p.pass, g.shape !== null, g.why, !!g.shares]; });"""
 
 
 @pytest.mark.parametrize("bs", [{}, {"polarization": "V"}, {"polarization": "VH"}, {"orientation_deg": [10, 5, 0]}, "as traced", "a full turn more"])
@@ -164,8 +164,11 @@ def test_a_pass_traced_with_h_alone_has_no_path_gain():
     assert not E.v_port(p("H", 1)).any() and np.allclose(E.v_port(p("cross", 2)), 1) and np.allclose(E.v_port(p("V", 1)), 1)
 
 
+ONE = {"num_rows": 1, "num_cols": 1, "vertical_spacing": 0.5, "horizontal_spacing": 0.5, "pattern": "iso", "polarization": "V"}
+
+
 def test_a_path_without_field_has_no_ellipse():
     path = {"m": [[[0, 0], [1, 0]], [[0, 0], [0, 1]]], "kt": [1, 0, 0], "kr": [-1, 0, 0]}          # the station's V port reaches nobody
-    a = {"station": {"pattern": "iso", "polarization": "V"}, "stationAngles": [0, 0, 0], "user": {"pattern": "iso", "polarization": "V"}, "userAngles": [0, 0, 0]}
+    a = {"station": ONE, "stationAngles": [0, 0, 0], "user": ONE, "userAngles": [0, 0, 0], "lam": 0.1}
     g = run_js("return P.arrival(given.path, {tx: {polarization: 'VH'}, txOrientation: [0, 0, 0], diffuse: false}, given.a, 0)", {"path": path, "a": a})
     assert g["shape"] is None and g["why"] == "empty" and "shares" not in g

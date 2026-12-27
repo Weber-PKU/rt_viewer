@@ -16,6 +16,10 @@ Before a station is used, the viewer checks its pass files against the run: the 
 
 **SNR** is that of one layer over all ports (`engine.layer_gain`): per resource-block group the largest eigenvalue of H Hᴴ in double precision, averaged over the groups. For a user with one port this is maximum-ratio transmission. The training datasets of an export combine a user's ports the same way.
 
+## Sites with sectors
+
+A job holds a site as one station with `sectors: 3`, and the engine makes three stations of it. The page follows both sides. In Simulation a site is one entry of the draft, and `sectorsOf` in `draft.js` gives the stations it stands for, by the engine's rule for names and directions (`test_sites.py` compares them). In a run the sectors are stations like any other, and `sites.js` puts them together by the `site` and `sector` of their records. All sectors stand at one point, where their paths begin. The scene therefore draws the panels a little before the mast, so that they do not run through each other.
+
 ## Polarisation in the page
 
 A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives the arriving field for any station antenna. `/api/link` sends the matrix and the two directions with every drawn path, and `static/js/polar.js` computes the rest in the page, which is why it follows a slider without a request. It works with complex vectors in the world frame. A port has the field f in the direction of a path, summed over its elements. The arriving field E is the sum of the traced ports with the station port's share in each, and a port of the user receives f · E, without a conjugate. `tests/test_polar.py` checks the ellipse with hand-made fields and the received power against the engine's path powers.
@@ -36,6 +40,8 @@ A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives th
 
 **The gain.** `lobeOf` in `antenna.js` samples all directions as finely as the aperture asks and the number of elements allows. It also tries the directions into which the phases of neighbouring elements steer, and climbs to the top from the best of all. For arrays this finds the beam however narrow it is. A free list of many elements can have a beam between the samples, and the page then says *about*.
 
+**In the scene** the lobe of a station is made once for each antenna and wavelength and kept (`lobeFor` in `antennadraw.js`). It is made in the frame of the antenna, so turning a station, changing the link and playing only place it anew. What is kept is marked, so that `clearGroup` does not free it.
+
 **Kept antennas** are in `antennas.json` in the settings folder of the viewer (`antennas.py`). One that is a preset is kept as its settings and made anew for the carrier of the run. One of single elements keeps its places in metres. An array may leave fields out, which are then the run's. Every one is checked by the engine when it is saved and when the file is read. One that cannot be used stays in the file, is listed with the reason, and can be deleted. Each answer about them carries the whole list and a growing number, and the page (`antennashelf.js`) takes only a list newer than its own.
 
 **Near or far.** `wave_centres` in `engine.py` finds where the nearest wave of a link begins: for a path with only mirrors or thin sheets as far away as the path is long, for one with diffraction or diffuse scattering at the nearest such point along it. The power that decides which paths count is the one between all ports.
@@ -43,6 +49,8 @@ A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives th
 ## The realistic view
 
 `static/js/realistic.js` and its parts are loaded when the view is first opened, and three.js r160 draws it. What costs time is done once. The shadows of everything that stands are drawn into one large map at the start, materials without a texture are merged, and all trees of one model and level of detail are one draw call. Each frame then only chooses the trees by distance and view, moves the bodies, and draws the bodies' shadows into a second, small map. That map belongs to a second light that gives no light, and every material multiplies both shadows into the sun (`realparts.js`, `dress`). Leaves are cut out of a picture by its alpha. Its smaller versions keep the share of each region that is leaf (`cutout.js`), so a sprig neither turns into a blob nor vanishes far away, and at Medium and High an edge covers as many samples of a pixel as it should. Where one level of detail takes over from the next, a tree is drawn in both, each in its share of the pixels. Bodies follow the cubic by which the world itself is stored (`motion.js`), and people walk in the vertex shader in step with the way they have covered.
+
+The antenna of the selected user (`realantenna.js`) is drawn with the depth it would have if it were nearer to the camera by 1.5 m, or by its own size if that is more. The body that carries it then does not hide it, while walls and trees do. The factor is one for the whole antenna, because a shift computed for each vertex would let large and small faces cut through each other.
 
 Two things keep a resting picture right. three.js r160 looks for changed data before it counts a render, so after a render that drew an object into a shadow map its next change is skipped once. `frame` therefore counts once more beforehand. The nearest drawn distance grows with the height of the camera above the highest thing, because otherwise the depth cannot tell a road from the pavement a few centimetres off it when seen from above.
 
@@ -120,6 +128,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `test_runs.py` | what a page may name, the list of runs while servers are slow or away, the steps of a start and what each failure says, giving up, fetching, and who may do it, with the real engine and `fake_ssh.py` in place of a server |
 | `steady_check.mjs`, run by `test_realistic.py` | nothing jumps: with real scrollbars, a panel is as wide with its bar as without, and no choice moves the cards beside it |
 | `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. `views_check.mjs`: Rays, Plan and Realistic show the same place, and the keys move evenly in every view. `users_check.mjs`: step 3 from the click on a building to the user on its floor, and an opened building in the plain and in the realistic scene. Skipped without Chrome |
+| `test_sites.py`, `sites_check.mjs` | sites with sectors: the draft against the engine, the plan of a joined export, and in Chrome one site placed, moved, turned and removed, the filter of Explore and the table of Export; bands: the warning beside the carrier, also when answers come late, and the table of materials; antennas in the scene: the lobe with its back, made once, a user's board, and the phone in the realistic view, which its carrier does not hide and a wall does. `siterun.py` makes a run with a site out of a plain one |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
 | `test_dsp.py` | the page's beam-domain code against numpy |
@@ -150,6 +159,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
 | `static/js/antenna.js`, `antennadraw.js` | what an antenna is and how it radiates, and how it is drawn |
 | `static/js/designer.js`, `antennadraft.js`, `antennashelf.js`, `antennaview.js`, `antennarow.js` | the antenna designer: its panel, what is being designed, the kept antennas, its picture, and the row in Parameters and Export that opens it |
+| `static/js/sites.js`, `bands.js` | which stations are sectors of one site; the carrier with its bands, warnings and materials, and the line about the mesh |
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
 | `static/js/benchusers.js`, `floorplan.js` | step 3: who takes part, the buildings, the plan of a floor, and whoever is to be added to a world |
@@ -157,7 +167,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/placeview.js`, `taskview.js` | the choice of computer and cards, and the steps of what is copied or started |
 | `static/js/jobfields.js`, `fields.js`, `benchrows.js` | which step holds which field of a job and which are left out, controls made from the engine's field table, rows and *Advanced settings* |
 | `static/js/draft.js`, `bodies.js` | the draft and its job file, plain shapes of people and vehicles |
-| `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realquality.js`, `cutout.js` | Rays, Plan or Realistic, and the realistic view |
+| `static/js/shape.js`, `realistic.js`, `realparts.js`, `realtrees.js`, `realactors.js`, `realantenna.js`, `realquality.js`, `cutout.js` | Rays, Plan or Realistic, and the realistic view |
 | `static/js/indoors.js`, `house.js`, `inside.js` | buildings and floors: geometry and words, the opened building in the scene, its switch |
 | `static/js/userplace.js` | where the user of a link is, for Explore and Export |
 | `static/js/motion.js`, `theme.js` | movement between two sent moments, light and dark and every colour |

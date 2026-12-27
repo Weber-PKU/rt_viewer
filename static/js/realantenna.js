@@ -11,7 +11,8 @@ const SIZE = 0.8, LEAST_PX = 34, CARRIED = 1.5;                         // metre
 const THICK = 0.055;                                                  // of what has no thickness of its own, as a share of the size
 
 export class UserAntenna {
-  constructor() { this.group = new THREE.Group(); this.body = new THREE.Group(); this.group.add(this.body); this.group.visible = false; this.nearer = { value: 1 };                       // the share of its distance at which its depth is taken this.key = ''; }
+  // nearer: the share of its distance at which its depth is taken.
+  constructor() { this.group = new THREE.Group(); this.body = new THREE.Group(); this.group.add(this.body); this.group.visible = false; this.nearer = { value: 1 }; this.key = ''; }
 
   // antenna: as antenna.js takes it; lam: the wavelength in metres.
   show(antenna, lam) {

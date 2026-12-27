@@ -13,11 +13,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import contract
 import engine
 import export
 import newrun
 import server
+import siterun
 from conftest import BASE_RUN, PROJECT, TRACKED
 from test_bench import needs_node, offered, run_js, site  # noqa: F401  (fixtures)
 from test_realistic import park
@@ -29,7 +29,7 @@ NODE = shutil.which("node")
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     d = tmp_path_factory.mktemp("sites") / "runs"
-    contract.run_with_site(PROJECT / "rt_runs" / BASE_RUN, d / "campus_pku" / "sites")
+    siterun.run_with_site(PROJECT / "rt_runs" / BASE_RUN, d / "campus_pku" / "sites")
     return d
 
 
@@ -63,8 +63,7 @@ def test_stations_are_put_together_by_their_site():
 def test_joined_sectors_in_the_plan(runs, tmp_path):
     (tmp_path / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "sites", "runs": [str(runs)]}))
     store = engine.Store([tmp_path], 0.5)
-    run = next(iter(store.projects.values())).runs[0]
-    run_id = getattr(run, "uid", run) if not isinstance(run, str) else run
+    run_id = "sites:campus_pku/sites"
     links = store.run(run_id).links
     of_user = [l["id"] for l in links if l["ue"] == links[0]["ue"] and l["station"].startswith("M-")]
     base = {"run": run_id, "links": of_user, "settings": {}, "station_gain": False}
@@ -82,17 +81,14 @@ def test_joined_sectors_in_the_plan(runs, tmp_path):
 def address(tmp_path_factory, runs, site):
     d = tmp_path_factory.mktemp("sites_park")
     park(d, runs)
-    kept = newrun.options
-    contract.stand_in()
     s = server.make_server(engine.Store([d], 0.5), port=0)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield f"http://localhost:{s.server_address[1]}/"
     s.shutdown()
-    newrun.options = kept
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
-@pytest.mark.parametrize("part, checks", [("scene", 9), ("simulation", 9), ("export", 5)])
+@pytest.mark.parametrize("part, checks", [("scene", 6), ("realistic", 3), ("simulation", 9), ("export", 5)])
 def test_the_page(address, part, checks):
     shots = os.environ.get("RTV_SHOTS")
     r = subprocess.run([NODE, str(Path(__file__).with_name("sites_check.mjs")), address, part, *(["--shots", shots] if shots else [])], capture_output=True, text=True, encoding="utf-8", timeout=280)

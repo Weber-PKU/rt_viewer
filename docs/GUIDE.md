@@ -35,6 +35,12 @@ The button with the four arrows in the corner of the scene sets the speed, which
 
 If a run counted tree crowns, *Rays* and *Plan* draw them as pale green balls, brown for bare branches: each path that crosses one is weakened. *Layers* takes them away.
 
+The violet shape at the station of the link is the gain of all its ports together, in every direction and in the way the station looks. Its length counts the dB down to 40 dB below the peak, so what a panel sends backwards is seen as well. *Gain of the station* under *Layers* hides it.
+
+The user of the link is drawn with its antenna: a board that is light where it looks and dark behind, or a small ball for a single element without a front. The coloured lines are the field directions. All other users are dots.
+
+**Sites with three sectors.** The sectors `M-1`, `M-2` and `M-3` of a site are three stations on one mast, and each has links of its own. In the filter of the *Links* card they stand in one frame: *M* shows the links of the whole site, 1 to 3 those of one sector. In the scene the numbers stand where the sectors look.
+
 *Rays*, *Plan* and *Realistic* show the same place when you switch between them. *Plan* keeps what is in the middle and how much of it you see. When you go back from it, the camera has its earlier angle, over the place that the plan shows now.
 
 ### Designing an antenna
@@ -45,7 +51,7 @@ Click the antenna of a station or of the user in the scene, or its row under *Pa
 
 **Presets** come first. The buttons are ready-made antennas, for example *2 × 2 V/H, 8 ports* for the user. The list below them has every kind: one element, an array, a line, a ring, several panels, subarrays whose elements share ports, the phone of 3GPP with eight places and the losses by a hand, and a fixed terminal. Each shows its few settings. When a setting does not go with the others, for example panels that would overlap, the panel says why and keeps what you typed, and the antenna stays the last one that could be made.
 
-**The picture** shows the elements on the thing they stand on. The coloured lines are the field directions, one colour for each polarisation, and a ring with an arrow head is a circular one. x is where the antenna looks, y its left, z up. *Gain* draws the radiation of the chosen element or of all ports sent together with equal shares. Length and colour count the dB down to 30 dB below the peak. For very many elements of your own the peak is marked *about*, because a very narrow beam can lie between the directions that are tried.
+**The picture** shows the elements on the thing they stand on. The coloured lines are the field directions, one colour for each polarisation, and a ring with an arrow head is a circular one. x is where the antenna looks, y its left, z up. *Gain* draws the radiation of the chosen element or of all ports sent together with equal shares. Length and colour count the dB down to 40 dB below the peak. For very many elements of your own the peak is marked *about*, because a very narrow beam can lie between the directions that are tried.
 
 **Elements and ports** opens the numbers behind it. A change here turns the preset into elements of your own.
 
@@ -99,7 +105,7 @@ A diffuse path was traced for one station polarisation and orientation. After yo
 
 ### Realistic
 
-*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user. Click one to select it, or let the camera *follow* it, which brings it down to the street when it is far away. It stops following when you move with the keys or switch to another view. The target button goes to the selected user at street level.
+*Realistic* is offered when the project brings the finely modelled scene. It shows no rays. People, cyclists and cars move as they do in the run, at real speed unless you choose another, and the numbers beside the scene follow when you stop. A dot marks each user, and the selected one is drawn with its antenna: a phone, a panel with its patches, or a ball with the field directions of a single element. It has the orientation of the run or the one you set, and is drawn larger than it is and in front of the person who carries it. Click a user to select it, or let the camera *follow* the selected one, which brings it down to the street when it is far away. It stops following when you move with the keys or switch to another view. The target button goes to the selected user at street level.
 
 *Low*, *Medium* and *High* set the resolution, the shadows, the detail of the trees and how far one sees. The viewer starts with Medium on a graphics card of its own and with Low otherwise, and it remembers your choice.
 
@@ -160,8 +166,8 @@ Prepares a simulation step by step. Each step shows its effect on the map, and t
 
 The page holds what shapes the paths. The panel, the bandwidth and the user's antenna do not. You choose them after the run, in *Explore* and *Export*.
 
-1. **Scene.** A *moving world* follows every path over time. A *still scene* is one instant.
-2. **Stations.** Tick the stations that take part. Drag one on the map to move it, pick it to turn it or to type its place, or add your own. The carrier is chosen here, because every surface reflects differently at another one.
+1. **Scene.** A *moving world* follows every path over time. A *still scene* is one instant. The line under *Mesh detail* compares what *full* adds with the wavelength of your carrier. Leave it at *simple* unless you study the mesh itself.
+2. **Stations.** Tick the stations that take part. Drag one on the map to move it, pick it to turn it or to type its place. The buttons with a + add one: choose a kind and click its place on the map. A *site with three sectors* has three panels on one mast, 120° apart. It is moved, turned and removed as one, and the run has a station for each sector. The [carrier](#choosing-the-carrier) is chosen here, because every surface reflects differently at another one.
 3. **Users and movement.** Choose a world and play it. Drag the violet range below the map to choose the time that is simulated, and click users to take them or leave them out. In a still scene, users come from a file or are placed by a click. Users can also be [inside buildings or in cars](#placing-users-inside-buildings-and-in-cars).
 4. **Mechanisms.** Switches for the ways in which waves reach a user, each with what it adds and what it costs: line of sight, specular reflection, diffraction, diffuse scattering, and transmission through glass. What is off is nowhere in the run, and at least one way must stay on. Tree crowns, people and cars weaken or block the paths, and you choose how. Diffuse paths keep the polarisation and orientation of the panel they were traced with, so the polarisation is chosen here while they are on.
 5. **Try one instant.** Traces the present draft at one moment and draws the rays of each link. The page says on which computer and graphics card this runs, and what is being done at the moment. The first trial takes about a minute and the next ones a few seconds, until a mechanism is switched and has to be compiled. *Cancel* ends it, and so does leaving the page. This step needs a viewer that runs on the computer with the GPU, on localhost or with the access key.
@@ -176,6 +182,12 @@ Two times of a moving world are easily confused:
 - **Time step** is how often every known path is computed for the positions of that moment. This is the time step of the channel, and it is exact at every step. Take the finest step you will need, because an export can use a coarser one but not a finer one.
 
 *Advanced settings* in a step hold the fields of a job that few need, each with a sentence. The reasons behind the recommended ranges are in [Parameters](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/parameters.md). The page needs the site folder (the one holding `.rtsite`) next to the viewer, or `RTV_SITE`. It keeps the draft while the browser tab is open.
+
+### Choosing the carrier
+
+Take a band, or type any other frequency. The wavelength stands beside it. Where the data of a material end before your carrier, the values of the nearest known frequency are used, and a line below the carrier says for how many materials. Rest the pointer on it to see which.
+
+*Material data by band* opens a table with the permittivity and the conductivity of every material in each band, or with how strongly it scatters. Under each value stands its kind: *measured*, from a *formula* such as that of ITU-R P.2040, *estimated*, or *assumed*. The number behind it leads to the source below the table.
 
 ### Placing users inside buildings and in cars
 
@@ -238,8 +250,8 @@ Without a site folder nothing can be simulated from here. The page then shows th
 
 The view starts with the link you were looking at and one second from the present time. *All*, *Strongest per user* and *Whole run* widen it.
 
-1. **Links and time.** Tick links in the table or click users on the plan. Drag on the power curve to choose the time. For chosen users who are inside a building or in a car, a line below the table says where.
-2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md).
+1. **Links and time.** Tick links in the table or click users on the plan. The name of a site above its sectors takes all of them at once. Drag on the power curve to choose the time. For chosen users who are inside a building or in a car, a line below the table says where.
+2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md). In a run with three-sector sites, *Sectors* decides what a site is. With *three cells* every sector is a station of its own. With *one cell* the site is one station that sends over all three panels, with the ports of sector 1 first, then 2, then 3. It then needs the links to all three sectors, so choosing one takes the others along.
 3. **Interference.** *Power from every station* also writes how strongly each chosen user receives each station of the run, including those whose links you do not export. From this you compute the interference of the stations that serve others. It is on for a training dataset and off otherwise, until you choose. The links that are not exported have to be computed for it, and the page says how much longer that takes.
 4. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.
 5. **Frequency and antennas.** The antennas start at 64 station ports (4 × 8, ±45°) and a user with one ±45° pair, whatever the run was made with. Click a row to design another one, or take those of the other view with *As in Explore*. When *Explore* has other orientations or a choice of paths, a switch offers to use them. The line *Facing* says which way each station is exported.

@@ -11,16 +11,20 @@ import { House, kindCovers } from './house.js';
 import { CLASSES, GROUND, drawnRelMin } from './util.js';
 import { FOV, MAX_POLAR, middleOf, TAN, walk } from './camera.js';
 import { CLASS_COLOR, color, hexToRgb, matColor, seq } from './theme.js';
-import { isArray, model, outlineOf, sector } from './antenna.js';
-import { clearGroup, elementDiscs, outlineBoxes, roomOf, segments, signLines } from './antennadraw.js';
+import { faces, isArray, model, outlineOf } from './antenna.js';
+import { clearGroup, elementDiscs, lobeFor, outlineBoxes, roomOf, segments, signLines } from './antennadraw.js';
+import { beforeMast, isSector } from './sites.js';
 
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
 const FRONT = 0.115, BOARD = 0.22;                                // of the drawn elements ahead of the middle of their board, and its thickness, in m
-const USER_SIZE = 2.6;                                            // to which the antenna of a user with several elements is drawn, in m
+const USER_SIZE = 2.6, ONE_SIZE = 1.3;                            // to which the antenna of a user is drawn, with several elements and with one, in m
+const ARROW = 16, LOBE = 26;                                      // length of the arrow that shows where a station looks, and of its lobe, in m
 const SIDES = ['A', 'B'];
 const BESIDE = new Set(['tree_wood', 'street_clutter_metal']);     // what stands near a building and is no part of it
 
 function euler(o) { return new THREE.Euler(o[2], o[1], o[0], 'ZYX'); }   // Sionna R = Rz(yaw) Ry(pitch) Rx(roll)
+// Turns the panel of a station; one of several round a mast also goes round it.
+function turnPanel(rot, o) { const d = rot.userData.before; rot.rotation.copy(euler(o)); rot.position.set(d * Math.cos(o[0]), d * Math.sin(o[0]), 0); }
 
 export class SceneView {
   constructor(el, cb = {}) {
@@ -173,7 +177,7 @@ export class SceneView {
   }
 
   // ------------------------------------------------------------------ stations
-  // The stations of one side; the active one with its resolved panel and orientation.
+  // The stations of one side; the active one with its resolved panel and orientation. The sectors of a site share a mast, with their panels round it.
   setStations(which, stations, active, resolved) {
     const g = this.groups['stations' + which]; clearGroup(g);
     for (const l of this.labels[which]) l.el.remove();
@@ -182,49 +186,39 @@ export class SceneView {
     if (!stations) { this.render(); return; }
     const lam = (resolved && resolved.wavelength_m) || this.side[which].lambda || 299792458 / 3.5e9;
     this.side[which].lambda = lam;
-    for (const s of stations) {
+    const boxesOf = arr => isArray(arr) ? [{ center: [0, 0, 0], size: [0, arr.num_cols * arr.horizontal_spacing * lam, arr.num_rows * arr.vertical_spacing * lam] }] : outlineOf(arr, lam);
+    const wide = arr => Math.max(...boxesOf(arr).map(b => 2 * Math.abs(b.center[1]) + b.size[1])) * PANEL_SCALE + BOARD, antennaOf = s => s.name === active && resolved ? resolved.bs_array : s.antenna || s.panel;
+    const shown = stations.filter(s => (s.name === active || active === '*' || this.opts.showOther) && antennaOf(s)), masts = new Set();
+    for (const s of shown) {
       const isA = s.name === active || active === '*';               // '*': every station in full
-      if (!isA && !this.opts.showOther) continue;
-      const arr = isA && resolved ? resolved.bs_array : s.antenna || s.panel;
-      if (!arr) continue;
-      const M = model(arr, lam);
+      const arr = antennaOf(s), M = model(arr, lam), site = isSector(s) ? shown.filter(x => x.site === s.site) : [s], full = site.some(x => x.name === active || active === '*');
       const ort = isA && resolved ? resolved.bs_orientation_deg.map(v => v * Math.PI / 180) : s.orientation;
       const op = isA ? 1 : 0.35;
       const outer = new THREE.Group(); outer.position.fromArray(s.position); g.add(outer);
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, s.position[2], 8),
-        new THREE.MeshLambertMaterial({ color: 0x6f6f6c, transparent: !isA, opacity: op }));
-      mast.rotation.x = Math.PI / 2; mast.position.z = -s.position[2] / 2; outer.add(mast);
-      const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); outer.add(rot);
+      if (!masts.has(site[0].name)) {
+        masts.add(site[0].name); const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, s.position[2], 8), new THREE.MeshLambertMaterial({ color: 0x6f6f6c, transparent: !full, opacity: full ? 1 : 0.35 }));
+        mast.rotation.x = Math.PI / 2; mast.position.z = -s.position[2] / 2; outer.add(mast);
+      }
+      const rot = new THREE.Group(); rot.userData.before = beforeMast(Math.max(...site.map(x => wide(antennaOf(x)))), site.length); turnPanel(rot, ort); outer.add(rot);
       const paint = () => new THREE.MeshLambertMaterial({ color: color.board, transparent: !isA, opacity: op });
-      const board = isArray(arr) && [{ center: [0, 0, 0], size: [0, arr.num_cols * arr.horizontal_spacing * lam, arr.num_rows * arr.vertical_spacing * lam] }];
-      for (const b of outlineBoxes(board || outlineOf(arr, lam), PANEL_SCALE, BOARD, paint)) { b.userData.antenna = { of: 'station', name: s.name }; rot.add(b); }
+      for (const b of outlineBoxes(boxesOf(arr), PANEL_SCALE, BOARD, paint)) { b.userData.antenna = { of: 'station', name: s.name }; rot.add(b); }
       if (isA && active !== '*') this.side[which].panel = rot;                       // the directions of its feeds are drawn by setAntennas
       else rot.add(elementDiscs(M, { scale: PANEL_SCALE, front: FRONT, radius: roomOf(arr, M) * PANEL_SCALE * 0.26, opacity: op }));
-      const L = 16;
-      const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), L, isA ? color.ink : color['ink-3'], 2.0, 1.0);
+      const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.2, 0, 0), ARROW - rot.userData.before, isA ? color.ink : color['ink-3'], 2.0, 1.0);
       if (!isA) { arrow.line.material.transparent = true; arrow.line.material.opacity = 0.5; arrow.cone.material.transparent = true; arrow.cone.material.opacity = 0.5; }
       rot.add(arrow);
-      if (isA && this.opts.showBeam && sector(arr)) {
-        const Lb = 26, half = 32.5 * Math.PI / 180, R = Lb * Math.tan(half);
-        const cg = new THREE.ConeGeometry(R, Lb, 48, 1, true); cg.translate(0, -Lb / 2, 0); cg.rotateZ(Math.PI / 2);
-        const cone = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
-        rot.add(cone);
-        const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 64 }, (_, i) => {
-          const a = i / 64 * 2 * Math.PI; return new THREE.Vector3(Lb, R * Math.cos(a), R * Math.sin(a));
-        })), new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35 }));
-        rot.add(ring);
+      if (isA && this.opts.showBeam) {
+        const { surface, cuts } = lobeFor(arr, lam), lobe = new THREE.Group(); lobe.name = 'lobe'; lobe.scale.setScalar(LOBE); rot.add(lobe);
+        lobe.add(new THREE.Mesh(surface, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
+          new THREE.LineSegments(cuts, new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35, depthWrite: false })));
       }
-      const lab = document.createElement('div');
-      lab.className = 'stn-label' + (isA ? '' : ' dim');
-      lab.append(s.name);
-      if (isA) {
-        const az = ort[0] * 180 / Math.PI, dt = ort[1] * 180 / Math.PI;
-        const sp = document.createElement('span'); sp.className = 'stn-sub'; sp.textContent = ` ${az.toFixed(0)}° · ${dt.toFixed(1)}° down`;
-        lab.append(sp);
+      const label = (text, sub, dim, pos) => { const l = document.createElement('div'); l.className = 'stn-label' + (dim ? ' dim' : ''); l.append(text); if (sub) { const e = document.createElement('span'); e.className = 'stn-sub'; e.textContent = sub; l.append(e); } l.style.display = 'none'; this.el.append(l); this.labels[which].push({ el: l, pos: new THREE.Vector3(...pos) }); };
+      const above = [s.position[0], s.position[1], s.position[2] + 2.2], one = isA && active !== '*';
+      if (site.length === 1 || one) label(s.name, isA ? ` ${(ort[0] * 180 / Math.PI).toFixed(0)}° · ${(ort[1] * 180 / Math.PI).toFixed(1)}° down` : '', !isA, above);
+      else {                                                       // the name of the site stands once above its mast, and the number of each sector where it looks
+        if (s === site[0] && !site.some(x => x.name === active)) label(s.site, '', !full, above);
+        const far = ARROW * Math.cos(ort[1]); label(String(s.sector), '', !isA, [s.position[0] + far * Math.cos(ort[0]), s.position[1] + far * Math.sin(ort[0]), s.position[2] - ARROW * Math.sin(ort[1])]);
       }
-      lab.style.display = 'none';
-      this.el.append(lab);
-      this.labels[which].push({ el: lab, pos: new THREE.Vector3(s.position[0], s.position[1], s.position[2] + 2.2) });
     }
     this.render();
   }
@@ -247,10 +241,10 @@ export class SceneView {
     this.render();
   }
 
-  // The mark of the user whose antenna is drawn element by element gives way to it.
+  // The dot of the user whose antenna is drawn gives way to it.
   _makeRoom() {
     const a = this.side.A, m = new THREE.Matrix4(); if (!this.userMesh || !a.link) return;
-    this.userLinks.forEach((l, i) => { const k = l.ue === a.link.ue && a.manyElements && this.opts.link ? 0.2 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
+    this.userLinks.forEach((l, i) => { const k = l.ue === a.link.ue && a.drawn && this.opts.link ? 0 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
     this.userMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -258,11 +252,11 @@ export class SceneView {
   setLink(which, link, station, resolved, t = 0) {
     const g = this.groups['ue' + which]; clearGroup(g);
     const sd = this.side[which];
-    sd.link = link; sd.station = station; sd.resolved = resolved; sd.ue = null; sd.ueRot = null;
+    sd.link = link; sd.station = station; sd.resolved = resolved; sd.ue = null; sd.ueRot = null; sd.drawn = false;          // until setAntennas
     if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
-    sd.ueBall = new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })); sd.ueBall.userData.antenna = { of: 'user' }; ue.add(sd.ueBall);
+    sd.ueBall = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })); sd.ueBall.userData.antenna = { of: 'user' }; ue.add(sd.ueBall);
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
     sd.ueRot = rot;                                                                 // its elements are drawn by setAntennas
     rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, color.ink, 0.8, 0.45));
@@ -283,21 +277,22 @@ export class SceneView {
     const sd = this.side[which];
     const put = (parent, ...parts) => { const old = parent.children.find(c => c.userData.signs); if (old) { clearGroup(old); parent.remove(old); } const g = new THREE.Group(); g.userData.signs = true; g.add(...parts); parent.add(g); };
     if (sd.panel) {
-      sd.panel.rotation.copy(euler(stationAngles));
+      turnPanel(sd.panel, stationAngles);
       const m = model(station, lam), half = 0.4 * roomOf(station, m) * PANEL_SCALE;
       put(sd.panel, segments(signLines(m, { scale: PANEL_SCALE, front: FRONT, half }), 1.8));
     }
     if (sd.ueRot) {
       sd.ueRot.rotation.copy(euler(userAngles));
-      const m = model(user, lam), one = m.elements.length === 1;
-      sd.ueBall.scale.setScalar(one ? 1 : 0.2);
-      if (which === 'A' && sd.manyElements !== !one) { sd.manyElements = !one; this._makeRoom(); }
-      if (one) put(sd.ueRot, segments(signLines(m, { scale: 0, front: 0, half: 1.7 }), 3.5));
+      // An antenna stands on its board, whose elements are light where they look and dark behind. A single element that has no front is a small ball.
+      const m = model(user, lam), one = m.elements.length === 1, ball = one && !faces(m.elements[0].pattern);
+      sd.ueBall.visible = ball; if (!sd.drawn) { sd.drawn = true; if (which === 'A') this._makeRoom(); }
+      if (ball) put(sd.ueRot, segments(signLines(m, { scale: 0, front: 0, half: 0.95 }), 3.5));
       else {
-        const boxes = outlineOf(user, lam), scale = USER_SIZE / Math.max(...boxes.flatMap(b => b.size.map((v, i) => 2 * Math.abs(b.center[i]) + v)));
+        const boxes = outlineOf(user, lam), scale = (one ? ONE_SIZE : USER_SIZE) / Math.max(...boxes.flatMap(b => b.size.map((v, i) => 2 * Math.abs(b.center[i]) + v)));
         const skin = outlineBoxes(boxes, scale, 0.05, () => new THREE.MeshLambertMaterial({ color: color.board, transparent: true, opacity: 0.55, depthWrite: false }));
         for (const b of skin) b.userData.antenna = { of: 'user' };
-        put(sd.ueRot, ...skin, segments(signLines(m, { scale, front: 0.04, half: Math.max(0.12, 0.4 * roomOf(user, m) * scale) }), 2.6));
+        const room = roomOf(user, m) * scale;
+        put(sd.ueRot, ...skin, elementDiscs(m, { scale, front: 0.05, radius: Math.max(0.09, 0.42 * room), side: THREE.FrontSide }), segments(signLines(m, { scale, front: 0.08, half: Math.max(0.12, 0.4 * room) }), one ? 3.5 : 2.6));
       }
     }
     this.render();

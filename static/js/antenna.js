@@ -17,6 +17,8 @@ export const circular = p => p === 'R' || p === 'L' || p === 'RL';
 export const isArray = a => !a.elements;
 // Whether every element is the station element of TR 38.901 and looks straight ahead, so that the antenna has one sector.
 export const sector = a => isArray(a) ? a.pattern === 'tr38901' : a.elements.every(e => e.pattern === 'tr38901' && !(e.orientation_deg || []).some(x => x));
+// Whether an element of this kind has a front, which it radiates to.
+export const faces = pattern => !['iso', 'dipole', 'hw_dipole', 'monopole'].includes(pattern);
 
 // ------------------------------------------------------------------------------------------- words
 export const POL_TEXT = { V: 'V', H: 'H', VH: 'V + H', cross: '±45°', R: 'right circular', L: 'left circular', RL: 'R + L circular' };

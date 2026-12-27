@@ -264,5 +264,5 @@ export function buildLayers() {
     }
   }));
   const crowns = opt('Tree crowns', 'showCrowns', true); crowns.id = 'crownsRow'; crowns.hidden = true;          // for a run that counted them (run.js)
-  box.append(h('div', { class: 'label', style: { marginBottom: '4px' } }, 'Layers'), opt('All users', 'showUsers', true), opt('3 dB beam (element)', 'showBeam', true), opt('Other stations', 'showOther', true), crowns);
+  box.append(h('div', { class: 'label', style: { marginBottom: '4px' } }, 'Layers'), opt('All users', 'showUsers', true), opt('Gain of the station', 'showBeam', true), opt('Other stations', 'showOther', true), crowns);
 }

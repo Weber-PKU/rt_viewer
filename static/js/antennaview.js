@@ -5,11 +5,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { alone, apertureM, lobeOf } from './antenna.js';
-import { clearGroup, outlineBoxes, placeOf, quaternion, roomOf, segments, signLines } from './antennadraw.js';
+import { clearGroup, LOBE_DB, lobeSurface, outlineBoxes, placeOf, quaternion, roomOf, segments, signLines } from './antennadraw.js';
 import { color, isDark, seq } from './theme.js';
 import { h } from './util.js';
 
-const CM = 100, RANGE_DB = 30, STEP_DEG = 15;                           // metres to what is drawn; how far down the lobe goes; steps of a turn
+const CM = 100, STEP_DEG = 15;                                          // metres to what is drawn; steps of a turn
 const RODS = new Set(['dipole', 'hw_dipole', 'monopole']);
 const css = c => new THREE.Color(c);
 const line = (a, b, c, o = {}) => segments([[a, b, c]], o.width || 1.5, o.more);
@@ -78,20 +78,12 @@ export class AntennaView {
   }
   first() { return this.selected.size ? Math.min(...this.selected) : null; }
 
-  // The gain over all directions as a lobe: its length and its colour count the dB above RANGE_DB below the peak.
+  // The gain over all directions as a lobe: its length and its colour count the dB above LOBE_DB below the peak.
   drawLobe() {
     clearGroup(this.lobe); this.peak = null; if (!this.m || this.gain === 'off') return this.told.peak(null);
     const single = this.gain === 'element', i = this.first() ?? 0, one = single && alone(this.m, i), m = single ? { ...one, elements: [{ ...one.elements[0], position: [0, 0, 0] }] } : this.m;
-    const { theta, phi, gain, top, sure } = lobeOf(m, this.regular), n = gain.length, w = phi.length;
-    this.peak = 10 * Math.log10(top); this.told.peak(this.peak, RANGE_DB, single ? i : null, sure || single);
-    const R = this.reach * 1.3, pos = new Float32Array(3 * n), col = new Float32Array(3 * n), index = [];
-    theta.forEach((t, r) => phi.forEach((p, c) => {
-      const k = r * w + c, x = Math.max(0, 1 + 10 * Math.log10(gain[k] / top) / RANGE_DB) || 0, rgb = seq(0.12 + 0.76 * x);
-      [Math.sin(t) * Math.cos(p), Math.sin(t) * Math.sin(p), Math.cos(t)].forEach((v, j) => { pos[3 * k + j] = v * x * R; col[3 * k + j] = (rgb[j] / 255) ** 2.2; });
-      if (r && c) index.push(k - w - 1, k - 1, k - w, k - 1, k, k - w);
-    }));
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(index);
-    const skin = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: isDark() ? 0.3 : 0.36, side: THREE.DoubleSide, depthWrite: false })); skin.position.copy(single ? placeOf(this.m, i, CM, 0) : new THREE.Vector3()); skin.renderOrder = 3; this.lobe.add(skin);
+    const found = lobeOf(m, this.regular); this.peak = 10 * Math.log10(found.top); this.told.peak(this.peak, LOBE_DB, single ? i : null, found.sure || single);
+    const skin = new THREE.Mesh(lobeSurface(found, l => seq(0.12 + 0.76 * l)), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: isDark() ? 0.3 : 0.36, side: THREE.DoubleSide, depthWrite: false })); skin.position.copy(single ? placeOf(this.m, i, CM, 0) : new THREE.Vector3()); skin.scale.setScalar(this.reach * 1.3); skin.renderOrder = 3; this.lobe.add(skin);
   }
 
   render() { if (this._raf) return; this._raf = requestAnimationFrame(() => { this._raf = null; this._render(); }); }

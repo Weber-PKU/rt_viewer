@@ -218,7 +218,7 @@ function strongest() {
   setLinks([...best.values()].map(l => l.id));
 }
 function drawLinks() {
-  const tr = det.track, names = det.stations.map(s => s.name);
+  const tr = det.track, sites = bySite(det.stations), names = sites.flatMap(g => g.stations.map(s => s.name));
   const users = [...new Set(det.links.map(l => l.ue))].sort((a, b) => a - b), at = new Map(det.links.map(l => [`${l.ue}|${l.station}`, l]));
   const kind = tr ? new Map(tr.ues.map(u => [u.id, (tr.agents.find(a => a.id === u.agent) || {}).class])) : new Map();
   const box = (ids, text, cl, tip) => {
@@ -226,7 +226,7 @@ function drawLinks() {
     i.checked = ids.length > 0 && n === ids.length; i.indeterminate = n > 0 && n < ids.length; i.onchange = () => flip(ids);
     return h('label', { class: `xp-${cl}` + (n ? ' on' : ''), title: tip }, i, h('span', {}, text));
   };
-  const sites = bySite(det.stations), two = hasSites(det.stations), first = new Set(sites.filter(g => g.sectors).flatMap(g => [g.stations[0].name])), linksOf = names_ => det.links.filter(l => names_.includes(l.station)).map(l => l.id), deep = { rowspan: two ? 2 : null };
+  const two = hasSites(det.stations), first = new Set(sites.filter(g => g.sectors).flatMap(g => [g.stations[0].name])), linksOf = names_ => det.links.filter(l => names_.includes(l.station)).map(l => l.id), deep = { rowspan: two ? 2 : null };
   const top = el.table.scrollTop, of = u => names.map(n => at.get(`${u}|${n}`)).filter(Boolean).map(l => l.id);
   el.table.replaceChildren(h('table', {},
     h('thead', { class: two ? 'two' : '' }, h('tr', {}, h('th', deep, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...sites.map(g => g.sectors ? h('th', { colspan: g.stations.length, class: 'site' }, box(linksOf(g.stations.map(s => s.name)), g.name, 'hd', `Every link of site ${g.name}`)) : h('th', deep, box(linksOf([g.name]), g.name, 'hd', `Every link of station ${g.name}`)))),

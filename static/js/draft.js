@@ -116,10 +116,10 @@ export class Draft {
   changed(s) { return !s.home || !s.position.every((v, i) => near(v, s.home.position[i])) || !near(s.azimuth_deg, s.home.azimuth_deg) || !near(s.downtilt_deg, s.home.downtilt_deg); }
   // Whether a name can be given to a station, or to a site, whose sectors take it with a number: no other one may have it by then.
   free(name, sectors = 1, but = null) { const taken = new Set(this.stations.filter(s => s !== but).flatMap(s => [s.name, ...sectorsOf(s).map(x => x.name)])); return ![name, ...sectorsOf({ name, sectors, azimuth_deg: 0 }).map(x => x.name)].some(n => taken.has(n)); }
-  // A station at [x, y], or a site with sectors; preset: one of the engine's (site_presets), as which it stands until somebody changes it.
-  addStation([x, y], { sectors = 1, height_m = 10, azimuth_deg = 0, downtilt_deg = 10 } = {}) {
+  // A station at [x, y], or [x, y, z] in place of the usual height, or a site with sectors; preset: one of the engine's (site_presets), as which it stands until somebody changes it.
+  addStation([x, y, z], { sectors = 1, height_m = 10, azimuth_deg = 0, downtilt_deg = 10 } = {}) {
     let k = 1; while (!this.free(`X${k}`, sectors)) k++;
-    const s = { name: `X${k}`, on: true, home: null, position: [x, y, height_m], azimuth_deg, downtilt_deg, ...(sectors > 1 ? { sectors } : {}) };
+    const s = { name: `X${k}`, on: true, home: null, position: [x, y, z ?? height_m], azimuth_deg, downtilt_deg, ...(sectors > 1 ? { sectors } : {}) };
     this.stations.push(s);
     return s;
   }

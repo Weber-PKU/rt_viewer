@@ -8,7 +8,6 @@ import { numInput, pillsEl } from './controls.js';
 import { advancedSettings, fieldRows, mini, note, row } from './benchrows.js';
 import { B, changed, newDraft, drawScene, hours, loadWorld, redraw, startAdding } from './bench.js';
 import { carrierField, carrierTold, detailSays } from './bands.js';
-import { sectorsOf } from './draft.js';
 import { users } from './benchusers.js';
 import { ways } from './waysview.js';
 import { tryBody, trySum } from './trialview.js';

@@ -89,11 +89,11 @@ function lobeCuts({ theta, phi, gain, top, k }) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute([level, [...upright, upright[0]]].flatMap(line => line.slice(1).flatMap((p, i) => [...line[i], ...p])), 3)); return geo;
 }
 // The lobe of an antenna for the scene: {surface, cuts}, worked out once for every antenna and wavelength, whichever way it is turned. The latest ones are kept.
-const LOBES = new Map(), MOST_LOBES = 24;
+const LOBES = new Map(), MOST_LOBES = 24, SUMS = 4e5;                  // sums over the elements that one lobe may take: a tenth of the designer's, so that a large array holds nobody up
 export function lobeFor(antenna, lam) {
   const key = JSON.stringify([lam, isArray(antenna) ? ARRAY.map(k => antenna[k]) : elementsOf(antenna, lam).map(e => Object.values(e))]); let l = LOBES.get(key);
   if (l) LOBES.delete(key);
-  else { const found = lobeOf(model(antenna, lam), isArray(antenna)); l = { surface: lobeSurface(found), cuts: lobeCuts(found) }; for (const g of Object.values(l)) g.userData.kept = true; }
+  else { const found = lobeOf(model(antenna, lam), isArray(antenna), SUMS); l = { surface: lobeSurface(found), cuts: lobeCuts(found) }; for (const g of Object.values(l)) g.userData.kept = true; }
   LOBES.set(key, l);
   if (LOBES.size > MOST_LOBES) { const [old, { surface, cuts }] = LOBES.entries().next().value; LOBES.delete(old); surface.dispose(); cuts.dispose(); }
   return l;

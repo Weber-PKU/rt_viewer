@@ -65,10 +65,10 @@ export class UserAntenna {
 
   // Where its user is, [x, y, z], and how it is turned, yaw, pitch and roll in rad; null: nowhere.
   place(at, turn) { this.group.visible = !!at; if (!at) return; this.at = at; this.group.position.set(...at); this.body.rotation.set(turn[2], turn[1], turn[0], 'ZYX'); }
-  // Its size for a camera in a picture so many pixels high. A large one is lifted, so that it does not sink into the ground.
+  // Its size for a camera in a picture so many pixels high, from the place of its user alone, so that a second frame is like the first. A large one is lifted, so that it does not sink into the ground.
   fit(camera, height) {
     if (!this.group.visible) return;
-    const far = Math.max(0.1, camera.position.distanceTo(this.group.position)), metre = height / (2 * Math.tan(camera.fov * Math.PI / 360) * far), size = Math.max(SIZE, LEAST_PX / metre);
+    const far = Math.max(0.1, Math.hypot(...camera.position.toArray().map((v, i) => v - this.at[i]))), metre = height / (2 * Math.tan(camera.fov * Math.PI / 360) * far), size = Math.max(SIZE, LEAST_PX / metre);
     this.body.scale.setScalar(size); this.nearer.value = Math.max(0.1, 1 - Math.max(CARRIED, size) / far); this.group.position.z = this.at[2] + Math.max(0, 0.55 * size - Math.min(this.at[2], CARRIED));
   }
 }

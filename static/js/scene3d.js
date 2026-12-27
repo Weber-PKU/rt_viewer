@@ -19,7 +19,8 @@ const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
 const FRONT = 0.115, BOARD = 0.22;                                // of the drawn elements ahead of the middle of their board, and its thickness, in m
 const USER_SIZE = 1.6, ONE_SIZE = 1.3;                            // to which the antenna of a user is drawn, with several elements and with one, in m
 const ARROW = 16;                                                 // length of the arrow that shows where a station looks, in m
-const LOBE = { station: 2, user: 1 }, LOBE_PER_WIDTH = 0.65;      // length of a lobe at its peak in m; of a wide panel at least this share of its width as drawn, which would hide it
+const LOBE = { station: 4, user: 2 }, LOBE_PER_WIDTH = 0.65;      // length of a lobe at its peak in m; of a wide panel at least this share of its width as drawn, which would hide it
+const ON_USER = 3, OVER_RAYS = 12;                                // drawing order: a user's antenna comes after the buildings, their edges and the crowns (1 to 2.5), and a lobe after the rays too (5 and up)
 const SIDES = ['A', 'B'];
 const BESIDE = new Set(['tree_wood', 'street_clutter_metal']);     // what stands near a building and is no part of it
 
@@ -32,8 +33,27 @@ function lobeOfGain(antenna, lam, reach) {
   const { surface, cuts } = lobeFor(antenna, lam), lobe = new THREE.Group(); lobe.name = 'lobe'; lobe.scale.setScalar(reach);
   lobe.add(new THREE.Mesh(surface, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })),
     new THREE.LineSegments(cuts, new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity: 0.5, depthWrite: false })));
+  for (const o of lobe.children) o.renderOrder = OVER_RAYS;
   return lobe;
 }
+
+// The antenna of a user as it is drawn, {ball, parts}. It stands on its board, whose elements are light where they look and dark behind. A single element
+// that has no front is a small ball (`ball`), which is not among the parts.
+function userAntennaParts(user, lam, withLobe) {
+  const m = model(user, lam), one = m.elements.length === 1, ball = one && !faces(m.elements[0].pattern), parts = [];
+  if (ball) parts.push(segments(signLines(m, { scale: 0, front: 0, half: 0.95 }), 3.5));
+  else {
+    const boxes = outlineOf(user, lam), scale = (one ? ONE_SIZE : USER_SIZE) / Math.max(...boxes.flatMap(b => b.size.map((v, i) => 2 * Math.abs(b.center[i]) + v)));
+    const skin = outlineBoxes(boxes, scale, 0.05, () => new THREE.MeshLambertMaterial({ color: color.board, transparent: true, opacity: 0.55, depthWrite: false }));
+    for (const b of skin) b.userData.antenna = { of: 'user' };
+    const room = roomOf(user, m) * scale;
+    parts.push(...skin, elementDiscs(m, { scale, front: 0.05, radius: Math.max(0.09, 0.42 * room), side: THREE.FrontSide }), segments(signLines(m, { scale, front: 0.08, half: Math.max(0.12, 0.4 * room) }), one ? 3.5 : 2.6));
+  }
+  for (const p of parts) p.traverse(o => { o.renderOrder = ON_USER; });
+  if (withLobe) parts.push(lobeOfGain(user, lam, LOBE.user));
+  return { ball, parts };
+}
+const userBall = () => { const b = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })); b.userData.antenna = { of: 'user' }; return b; };
 
 export class SceneView {
   constructor(el, cb = {}) {
@@ -59,7 +79,7 @@ export class SceneView {
     this.house = new House(); this.house.clip = this.clip = 14; this.scene.add(this.house.group);
     this.opacity = 0.85;
     this.groups = {};
-    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse', 'kinds', 'crowns']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
+    for (const k of ['buildings', 'users', 'stationsA', 'stationsB', 'ueA', 'ueB', 'A', 'B', 'hl', 'ellipse', 'kinds', 'crowns', 'worn']) { this.groups[k] = new THREE.Group(); this.scene.add(this.groups[k]); }
     this.compare = 'off'; this.split = 0.5;
     this.raycaster = new THREE.Raycaster(); this.raycaster.params.Line2 = { threshold: 6 };
     this.raycaster.params.Points = { threshold: 1 };
@@ -237,7 +257,7 @@ export class SceneView {
     const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.42, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), links.length);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
     links.forEach((l, i) => {
-      m4.makeTranslation(l.position[0], l.position[1], l.position[2]);
+      m4.makeScale(...Array(3).fill(l.worn ? 0 : 1)).setPosition(...l.position);
       mesh.setMatrixAt(i, m4);
       mesh.setColorAt(i, col.set(l.color ?? (l.los ? color.user : color['user-off'])));
     });
@@ -247,10 +267,22 @@ export class SceneView {
     this.render();
   }
 
+  // Several users with the antenna they all have (Export): [{id, position, angles in rad}]. They are made once and then only placed anew. setUsers leaves
+  // out the dots of those marked `worn`.
+  setWorn(list, antenna = null, lam = null) {
+    const g = this.groups.worn, key = JSON.stringify([list.map(u => u.id), antenna, lam, this.opts.showBeam, color.accent]);
+    if (g.userData.key !== key) {
+      clearGroup(g); g.userData.key = key;
+      for (const _ of list) { const { ball, parts } = userAntennaParts(antenna, lam, this.opts.showBeam), one = new THREE.Group(); if (ball) one.add(userBall()); one.add(...parts); g.add(one); }
+    }
+    list.forEach((u, i) => { g.children[i].position.fromArray(u.position); g.children[i].rotation.copy(euler(u.angles)); });
+    this.render();
+  }
+
   // The dot of the user whose antenna is drawn gives way to it.
   _makeRoom() {
     const a = this.side.A, m = new THREE.Matrix4(); if (!this.userMesh || !a.link) return;
-    this.userLinks.forEach((l, i) => { const k = l.ue === a.link.ue && a.drawn && this.opts.link ? 0 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
+    this.userLinks.forEach((l, i) => { const k = l.worn || l.ue === a.link.ue && a.drawn && this.opts.link ? 0 : 1; this.userMesh.setMatrixAt(i, m.makeScale(k, k, k).setPosition(...l.position)); });
     this.userMesh.instanceMatrix.needsUpdate = true;
   }
 
@@ -262,7 +294,7 @@ export class SceneView {
     if (!link) { this.render(); return; }
     const ort = (resolved ? resolved.ue_orientation_deg.map(v => v * Math.PI / 180) : link.ue_orientation) || [0, 0, 0];
     const ue = new THREE.Group(); ue.position.fromArray(link.position);
-    sd.ueBall = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 14), new THREE.MeshLambertMaterial({ color: color.accent })); sd.ueBall.userData.antenna = { of: 'user' }; ue.add(sd.ueBall);
+    sd.ueBall = userBall(); ue.add(sd.ueBall);
     const rot = new THREE.Group(); rot.rotation.copy(euler(ort)); ue.add(rot);
     sd.ueRot = rot;                                                                 // its elements are drawn by setAntennas
     rot.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 2.6, color.ink, 0.8, 0.45));
@@ -289,18 +321,9 @@ export class SceneView {
     }
     if (sd.ueRot) {
       sd.ueRot.rotation.copy(euler(userAngles));
-      // An antenna stands on its board, whose elements are light where they look and dark behind. A single element that has no front is a small ball.
-      const m = model(user, lam), one = m.elements.length === 1, ball = one && !faces(m.elements[0].pattern);
+      const { ball, parts } = userAntennaParts(user, lam, this.opts.showBeam);
       sd.ueBall.visible = ball; if (!sd.drawn) { sd.drawn = true; if (which === 'A') this._makeRoom(); }
-      if (ball) put(sd.ueRot, segments(signLines(m, { scale: 0, front: 0, half: 0.95 }), 3.5));
-      else {
-        const boxes = outlineOf(user, lam), scale = (one ? ONE_SIZE : USER_SIZE) / Math.max(...boxes.flatMap(b => b.size.map((v, i) => 2 * Math.abs(b.center[i]) + v)));
-        const skin = outlineBoxes(boxes, scale, 0.05, () => new THREE.MeshLambertMaterial({ color: color.board, transparent: true, opacity: 0.55, depthWrite: false }));
-        for (const b of skin) b.userData.antenna = { of: 'user' };
-        const room = roomOf(user, m) * scale;
-        put(sd.ueRot, ...skin, elementDiscs(m, { scale, front: 0.05, radius: Math.max(0.09, 0.42 * room), side: THREE.FrontSide }), segments(signLines(m, { scale, front: 0.08, half: Math.max(0.12, 0.4 * room) }), one ? 3.5 : 2.6));
-      }
-      if (this.opts.showBeam) sd.ueRot.children.find(c => c.userData.signs).add(lobeOfGain(user, lam, LOBE.user));
+      put(sd.ueRot, ...parts);
     }
     this.render();
   }
@@ -504,7 +527,7 @@ export class SceneView {
       this.groups.hl.visible = this.opts.link && vp.which === (this._hlWhich || 'A');
       this.groups.ellipse.visible = this.opts.link && vp.which === this._ellipseWhich;
       const vw = vp.scissor ? vp.full : vp.w, vx = vp.scissor ? 0 : vp.x;
-      for (const g of [this.groups.A, this.groups.B, this.groups.hl, this.groups.ellipse, this.house.group, this.groups['stations' + vp.which], this.groups['ue' + vp.which]]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
+      for (const g of [this.groups.A, this.groups.B, this.groups.hl, this.groups.ellipse, this.house.group, this.groups['stations' + vp.which], this.groups['ue' + vp.which], this.groups.worn]) g.traverse(o => { if (o.material && o.material.resolution) o.material.resolution.set(vw, h); });
       r.setViewport(vx, 0, vw, h); r.setScissor(vp.x, 0, vp.w, h);
       r.render(this.scene, cam);
       for (const l of [...this.labels[vp.which], ...(vp.which === 'A' ? this.labels.M : [])]) {                         // labels of this side, inside its pane
@@ -600,7 +623,7 @@ export class SceneView {
   // The antenna under the pointer, or within 10 px of it: {kind, antenna: {of: 'station' or 'user', name}, on: whether it is hit itself}.
   _pickAntenna(vx, vw, mx, my, height) {
     const parts = [], v = new THREE.Vector3(); let near = null, best = 100;
-    for (const g of [this.groups.stationsA, ...(this.opts.link ? [this.groups.ueA] : [])]) g.traverse(o => { if (o.userData.antenna) parts.push(o); });
+    for (const g of [this.groups.stationsA, ...(this.opts.link ? [this.groups.ueA] : []), this.groups.worn]) g.traverse(o => { if (o.userData.antenna) parts.push(o); });
     const hit = this.raycaster.intersectObjects(parts, false)[0];
     if (hit) return { kind: 'antenna', antenna: hit.object.userData.antenna, on: true };
     for (const o of parts) { o.getWorldPosition(v).project(this.camera); if (v.z > 1) continue; const d = (vx + (v.x + 1) / 2 * vw - mx) ** 2 + ((1 - v.y) / 2 * height - my) ** 2; if (d < best) { best = d; near = o; } }

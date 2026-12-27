@@ -35,7 +35,7 @@ The button with the four arrows in the corner of the scene sets the speed, which
 
 If a run counted tree crowns, *Rays* and *Plan* draw them as pale green balls, brown for bare branches: each path that crosses one is weakened. *Layers* takes them away.
 
-The violet shapes at the station and at the user of the link are the gain of all ports of their antennas together, in every direction and in the way the antenna looks. They are 2 m and 1 m long at their peak, for a look from close by. Their length counts the dB down to 40 dB below the peak, so what a panel sends backwards is seen as well. *Gain of the antennas* under *Layers* hides them.
+The violet shapes at the station and at the user of the link are the gain of all ports of their antennas together, in every direction and in the way the antenna looks. They are 4 m and 2 m long at their peak, and drawn over everything that is translucent. Their length counts the dB down to 40 dB below the peak, so what a panel sends backwards is seen as well. *Gain of the antennas* under *Layers* hides them.
 
 The user of the link is drawn with its antenna: a board that is light where it looks and dark behind, or a small ball for a single element without a front. The coloured lines are the field directions. All other users are dots.
 
@@ -258,7 +258,7 @@ Without a site folder nothing can be simulated from here. The page then shows th
 
 The view starts with the link you were looking at and one second from the present time. *All*, *Strongest per user* and *Whole run* widen it.
 
-1. **Links and time.** Tick links in the table or click users on the plan. The name of a site above its sectors takes all of them at once. Drag on the power curve to choose the time. For chosen users who are inside a building or in a car, a line below the table says where.
+1. **Links and time.** Tick links in the table or click users on the plan. A chosen user is drawn with the antenna that is exported and its gain, the others are dots, and so are all of them when more than 60 are chosen. The name of a site above its sectors takes all of them at once. Drag on the power curve to choose the time. For chosen users who are inside a building or in a car, a line below the table says where.
 2. **What to write.** Channels, path tables or both. *One per link* writes one array for each link. *Training dataset* writes one file with episodes, users and resource blocks as axes. The exact files are described in [Export files](https://github.com/Weber-PKU/sionna-rt-weber/blob/weber/main/doc/source/simulation/export.md). In a run with three-sector sites, *Sectors* decides what a site is. With *three cells* every sector is a station of its own. With *one cell* the site is one station that sends over all three panels, with the ports of sector 1 first, then 2, then 3. It then needs the links to all three sectors, so choosing one takes the others along.
 3. **Interference.** *Power from every station* also writes how strongly each chosen user receives each station of the run, including those whose links you do not export. From this you compute the interference of the stations that serve others. It is on for a training dataset and off otherwise, until you choose. The links that are not exported have to be computed for it, and the page says how much longer that takes.
 4. **Diffuse paths.** *None* leaves them out. *Preview* uses the strongest ones kept every 100 ms. *Full* solves all of them again at every step, which needs a GPU and the environment of the engine.

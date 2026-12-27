@@ -109,7 +109,7 @@ export async function showExport() {
 export function hideExport() {
   on = false; alive++; clearTimeout(timer);
   if (marks) marks.visible = false;
-  C.scene.setMarks([]); $('scrubRange').hidden = true;
+  C.scene.setMarks([]); C.scene.setWorn([]); $('scrubRange').hidden = true;
 }
 
 // ---------------------------------------------------------------------------------------------- small controls
@@ -242,16 +242,20 @@ function drawLinks() {
 }
 
 // ---------------------------------------------------------------------------------------------- the world on the plan
+const MOST_WORN = 60;                                          // users that are drawn with their antenna
 const chosen = () => det.links.filter(l => X.links.has(l.id));
 // Called at every time the page shows (main.js applyWorld): users, their labels and the chosen links at that time.
 export function drawWorld(w = null) {
   if (!on || !det) return;
   if (w) drawWorld.w = w;
   w = drawWorld.w;
-  const pos = new Map();
-  if (det.track) { if (!w || w.run !== det.summary.id) return; w.ues.id.forEach((id, i) => pos.set(id, w.ues.pos[i])); } else for (const l of det.links) pos.set(l.ue, l.position);
+  const pos = new Map(), turn = new Map();
+  if (det.track) { if (!w || w.run !== det.summary.id) return; w.ues.id.forEach((id, i) => { pos.set(id, w.ues.pos[i]); turn.set(id, w.ues.ort[i]); }); } else for (const l of det.links) { pos.set(l.ue, l.position); turn.set(l.ue, l.ue_orientation); }
   const sel = new Set(chosen().map(l => l.ue)), one = new Map(det.links.map(l => [l.ue, l]));
-  C.scene.setUsers([...one].filter(([k]) => pos.has(k)).map(([k, l]) => ({ ...l, position: pos.get(k), color: sel.has(k) ? color.accent : color['user-off'] })));
+  // A chosen user stands there with the antenna that is exported, the others as dots; so do all where they are too many to draw.
+  const here = [...sel].filter(k => pos.has(k)), worn = here.length <= MOST_WORN ? here : [], turned = request().settings.ue.orientation_deg;
+  C.scene.setWorn(worn.map(k => ({ id: k, position: pos.get(k), angles: turned ? turned.map(v => v * Math.PI / 180) : turn.get(k) || [0, 0, 0] })), X.ue, wavelengthOf(det));
+  C.scene.setUsers([...one].filter(([k]) => pos.has(k)).map(([k, l]) => ({ ...l, position: pos.get(k), color: sel.has(k) ? color.accent : color['user-off'], worn: worn.includes(k) })));
   C.scene.setMarks([...one].filter(([k]) => pos.has(k)).map(([k]) => ({ id: k, text: `UE ${k}`, pos: pos.get(k), dim: !sel.has(k) })));
   for (const c of [...marks.children]) { marks.remove(c); c.geometry.dispose(); c.material.dispose(); }
   const line = (pts, opacity, z = 0) => { const m = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], p[1], z || p[2]))), new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity, depthTest: false })); m.renderOrder = 6; marks.add(m); };

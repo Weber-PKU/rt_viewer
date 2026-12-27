@@ -67,7 +67,7 @@ function apply() {
     s.stations = d.each ? Object.fromEntries(Object.entries(d.own).map(([n, e]) => [n, asSettings(e.antenna, {}, exp ? null : e.turn, true)])) : {};
   }
   settle(D);
-  if (exp) antennasChanged(); else { buildParams(); if (currentLink()) scene.setStations('A', stationsWith(S.settings, S.det.A), curStation().name, null); polarNow(); refresh(); }
+  if (exp) antennasChanged(); else { buildParams(); if (currentLink()) scene.setStations('A', stationsWith(S.settings, S.det.A), curStation().name, null, lam()); polarNow(); refresh(); }
   draw();
 }
 function reset() {

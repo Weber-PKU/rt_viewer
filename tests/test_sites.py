@@ -19,11 +19,11 @@ import export
 import newrun
 import server
 import siterun
-from conftest import BASE_RUN, PROJECT, TRACKED
+from conftest import BASE_RUN, PROJECT, STATIC, TRACKED
 from test_bench import needs_node, offered, run_js, site  # noqa: F401  (fixtures)
 from test_realistic import park
 
-pytestmark = pytest.mark.skipif(not (TRACKED / ".rtviewer").exists(), reason="no pilot track run")
+needs_projects = pytest.mark.skipif(not ((TRACKED / ".rtviewer").exists() and (STATIC / ".rtviewer").exists()), reason="needs the test projects")
 NODE = shutil.which("node")
 
 
@@ -36,6 +36,7 @@ def runs(tmp_path_factory):
 
 # ------------------------------------------------------------------------------------------- Simulation: the draft and the engine
 @needs_node
+@needs_projects
 def test_the_sectors_of_the_page_are_those_of_the_engine(site, offered):
     """A site is one entry of the draft and of the job; the stations it stands for have the names and directions that the engine gives them."""
     macro = next(p for p in offered["site_presets"] if p["sectors"] == 3)
@@ -54,10 +55,19 @@ def test_the_sectors_of_the_page_are_those_of_the_engine(site, offered):
 
 @needs_node
 def test_stations_are_put_together_by_their_site():
-    s = [{"name": "J"}, *({"name": f"M-{k}", "site": "M", "sector": k} for k in (1, 2, 3)), {"name": "A-1"}]
-    found = run_js("sites.js", "return { groups: M.bySite(given).map(g => [g.name, g.sectors, g.stations.length]), has: [M.hasSites(given), M.hasSites([given[0]])], words: M.sitesInWords(given), before: [M.beforeMast(2, 1), M.beforeMast(2, 3)] };", s)
-    assert found["groups"] == [["J", False, 1], ["M", True, 3], ["A-1", False, 1]] and found["has"] == [True, False]
+    s = [{"name": "J"}, *({"name": f"M-{k}", "site": "M", "sector": k} for k in (3, 1, 2)), {"name": "A-1"}]            # a file may have them in any order
+    found = run_js("sites.js", "return { groups: M.bySite(given).map(g => [g.name, g.sectors, g.stations.length]), order: M.bySite(given)[1].stations.map(x => x.sector), has: [M.hasSites(given), M.hasSites([given[0]])], words: M.sitesInWords(given), before: [M.beforeMast(2, 1), M.beforeMast(2, 3)] };", s)
+    assert found["groups"] == [["J", False, 1], ["M", True, 3], ["A-1", False, 1]] and found["has"] == [True, False] and found["order"] == [1, 2, 3]
     assert found["words"] == "J, M with 3 sectors and A-1" and found["before"][0] == 0 and abs(found["before"][1] - 1 / math.sqrt(3)) < 1e-9
+
+
+@needs_node
+def test_names_are_told_apart_as_the_engine_does():
+    """Files are named after stations, and some systems take N and n for one name, so the engine refuses such a pair."""
+    names = ["j", "J", "m", "m-2", "M-3", "k", "m-4"]
+    found = run_js("draft.js", """const d = Object.create(M.Draft.prototype); d.stations = [{ name: 'J' }, { name: 'M', sectors: 3, azimuth_deg: 0 }];
+        return { free: given.map(n => d.free(n)), itself: d.free('m', 3, d.stations[1]), site: [d.free('j', 3), d.free('K', 3)] };""", names)
+    assert found == {"free": [False] * 5 + [True] * 2, "itself": True, "site": [False, True]}
 
 
 # ------------------------------------------------------------------------------------------- Export
@@ -75,6 +85,7 @@ def opened(runs, tmp_path, monkeypatch):
     return store, [next(l["id"] for l in links if l["ue"] == ue and l["station"] == f"M-{k}") for k in (1, 2, 3)]
 
 
+@needs_projects
 def test_joined_sectors_in_the_plan(opened):
     store, of_user = opened
     base = {"run": RUN, "links": of_user, "settings": {}, "station_gain": False}
@@ -87,6 +98,7 @@ def test_joined_sectors_in_the_plan(opened):
         export.plan(store, {**base, "links": of_user[:2], "join_sectors": True})
 
 
+@needs_projects
 def test_the_time_of_an_export_is_that_of_its_links_joined_or_not(opened):
     """The same three links are computed either way, so either is judged by the experience of the other."""
     store, of_user = opened
@@ -101,11 +113,12 @@ def test_the_time_of_an_export_is_that_of_its_links_joined_or_not(opened):
         assert [t["known"] for t in told] == ["earlier"] * 2 and [t["seconds"] for t in told] == [125, 125]
 
 
+@needs_projects
 def test_a_joined_export_has_the_ports_of_each_sector_in_its_place(opened):
     store, of_user = opened
     run, out = store.run(RUN), {}
     for join in (False, True):
-        export.start(store, {"run": RUN, "name": f"join_{join}", "links": of_user, "diffuse": "none", "join_sectors": join, "device": "cpu"}, run.project.path)
+        export.start(store, {"run": RUN, "name": f"join_{join}", "links": of_user, "diffuse": "none", "paths": True, "join_sectors": join, "device": "cpu"}, run.project.path)
         t0 = time.time()
         while (x := next(e for e in export.listing(store, RUN) if e["id"].endswith(f"join_{join}")))["status"] == "running" and time.time() - t0 < 100:
             time.sleep(0.2)
@@ -114,6 +127,13 @@ def test_a_joined_export_has_the_ports_of_each_sector_in_its_place(opened):
     apart, one = [np.load(out[False] / f"H_link{i}.npy") for i in of_user], np.load(out[True] / f"H_link{of_user[0]}.npy")
     assert len({round(10 * math.log10((np.abs(h) ** 2).mean())) for h in apart}) == 3                    # no two sectors are alike, so a wrong place shows
     assert one.shape[-1] == 3 * 64 and np.array_equal(one, np.concatenate(apart, -1))
+    # What the viewer makes of its record: three links are computed and have tables, though one is written.
+    records = {join: json.loads((folder / "export.json").read_text(encoding="utf-8")) for join, folder in out.items()}
+    assert [len(records[j]["links"]) for j in (False, True)] == [3, 1] and [export._computed(run, records[j]) for j in (False, True)] == [3, 3]
+    of_user_all = sum(l["ue"] == records[True]["links"][0]["ue"] for l in run.links)
+    assert export._computed(run, {**records[True], "station_gain": {}}) == 3 and export._computed(run, {**records[True], "station_gain": {"axes": []}}) == of_user_all == 4
+    tables = [export._table_bytes(out[j], records[j]) for j in (False, True)]
+    assert tables[0] > 0 and tables[1] == pytest.approx(tables[0], rel=0.02)
 
 
 # ------------------------------------------------------------------------------------------- the page
@@ -127,8 +147,9 @@ def address(tmp_path_factory, runs, site):
     s.shutdown()
 
 
-@pytest.mark.skipif(NODE is None, reason="node not installed")
-@pytest.mark.parametrize("part, checks", [("scene", 6), ("realistic", 3), ("simulation", 10), ("export", 6)])
+@needs_node
+@needs_projects
+@pytest.mark.parametrize("part, checks", [("scene", 7), ("realistic", 4), ("simulation", 12), ("export", 7)])
 def test_the_page(address, part, checks):
     shots = os.environ.get("RTV_SHOTS")
     r = subprocess.run([NODE, str(Path(__file__).with_name("sites_check.mjs")), address, part, *(["--shots", shots] if shots else [])], capture_output=True, text=True, encoding="utf-8", timeout=280)

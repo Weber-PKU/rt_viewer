@@ -3,7 +3,7 @@ import { $, CLASS_NAME, CLASS_SHORT, CLASSES, drawnRelMin, fmt, fmtInt, h, hz, m
 import { antennaText, feedNames } from './antenna.js';
 import { CLASS_COLOR, cssGradient, seqStops } from './theme.js';
 import { check, pills, pillsEl, slider, toggle } from './controls.js';
-import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stationAntenna, stationsWith, userAntenna, stepMs } from './state.js';
+import { currentLink, curTime, effective, frameIdx, isTrack, S, same, scene, seqText, stationAntenna, stationsWith, userAntenna, stepMs, wavelengthOf } from './state.js';
 import { drawPolarScene } from './polarview.js';
 import { refresh, renderAll } from './request.js';
 import { openOverview } from './overview.js';
@@ -258,7 +258,7 @@ export function buildLayers() {
     scene.setOpts({ [key]: v });
     if (key === 'showBeam' || key === 'showOther') {
       const l = currentLink();
-      scene.setStations('A', stationsWith(S.settings, S.det.A), l.station, S.resp.A && S.resp.A.resolved);
+      scene.setStations('A', stationsWith(S.settings, S.det.A), l.station, S.resp.A && S.resp.A.resolved, wavelengthOf(S.det.A));
       if (S.resp.B) scene.setStations('B', stationsWith(S.ref.settings, S.det.B), S.resp.B.link.station, S.resp.B.resolved);
       drawPolarScene();
     }

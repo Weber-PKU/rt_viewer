@@ -460,9 +460,7 @@ def _run_tool(job: Job, run, p):
         job.done = job.total
         tm = rec.get("timing") or {}
         if tm.get("link_ticks", 0) >= 500:                    # a short export says little about a long one
-            n = rec["ticks"]["count"] * len(rec["links"])
-            tables = sum((job.out / f).stat().st_size for fs in (rec["files"].get("paths") or {}).values() for f in fs)
-            _remember(_kind(p), tm["load_s"], tm["link_tick_s"], tables / n if tables else None)
+            _remember(_kind(p), tm["load_s"], tm["link_tick_s"], _table_bytes(job.out, rec))
         job.finish("done")
     except Exception as e:  # noqa: BLE001 -- reported in the page
         traceback.print_exc()
@@ -479,10 +477,21 @@ def _size(f: Path) -> int:
         return 0
 
 
+def _chosen(record: dict) -> set:
+    """The links of the run that an export was asked for. Those to the sectors of a joined site are written as one, which names them."""
+    return {i for l in record["links"] for i in l.get("sectors", [l["id"]])}
+
+
+def _table_bytes(out: Path, record: dict) -> float | None:
+    """Size of the path tables of a finished export per link and tick, None without tables. The sectors of a joined site have tables of their own."""
+    tables = sum((out / f).stat().st_size for files_ in (record["files"].get("paths") or {}).values() for f in files_)
+    return tables / (record["ticks"]["count"] * len(_chosen(record))) if tables else None
+
+
 def _computed(run, record: dict) -> int:
-    """How many links an export computes: those that it writes and, for the power of every station, all others of their users."""
+    """How many links an export computes: those that it was asked for and, for the power of every station, all others of their users."""
     users = {l["ue"] for l in record["links"]} if record.get("station_gain") else set()
-    return len({l["id"] for l in record["links"]} | {l["id"] for l in run.links if l["ue"] in users})
+    return len(_chosen(record) | {l["id"] for l in run.links if l["ue"] in users})
 
 
 def listing(store, run_id: str) -> list:

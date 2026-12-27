@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { $, CLASS_NAME, CLASSES, copyText, debounce, exportStep, fmt, fmtInt, h, hz, solvedMs } from './util.js';
 import { color } from './theme.js';
 import { heatmap, empty } from './charts.js';
-import { S, stationAntenna, stationsWith, userAntenna } from './state.js';
+import { S, stationAntenna, stationsWith, userAntenna, wavelengthOf } from './state.js';
 import { antennaText } from './antenna.js';
 import { antennaButton } from './antennarow.js';
 import { designerHears, syncDesigner } from './designer.js';
@@ -93,7 +93,7 @@ export const exportAntennas = () => X;
 export const exportSettings = () => request().settings;
 export function antennasChanged() { build(); drawLinks(); drawStations(); poll(); }             // the form is made anew, its list of exports too
 // Every station as it is exported, in the scene.
-export function drawStations() { if (on && X) C.scene.setStations('A', stationsWith(request().settings, det), '*', null); }
+export function drawStations() { if (on && X) C.scene.setStations('A', stationsWith(request().settings, det), '*', null, wavelengthOf(det)); }
 function likeExplore() { const s = C.getSettings(); X.bs = stationAntenna({ ...s, stations: {} }, det, null); X.ue = userAntenna(s, det); X.stations = withoutTurn(s.stations); X.facing = anyTurn(turnsOf(s)) ? 'explore' : 'run'; X.turned = (s.ue || {}).orientation_deg ? 'explore' : 'run'; antennasChanged(); }
 
 // ---------------------------------------------------------------------------------------------- open and close

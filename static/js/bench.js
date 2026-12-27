@@ -27,7 +27,7 @@ export const size = b => b >= 2 ** 30 ? `${fmt(b / 2 ** 30, 1)} GB` : `${Math.ma
 // shown, in ms; trial: the last instant tried; house: the building that is looked into (benchusers.js). current(): the answer, while the draft is still
 // what it was asked about.
 export const B = { ctx: null, options: null, draft: null, told: null, step: 'scene', time: 0, picked: null, trial: null, height: 1.5, scene: null, motion: null, house: null, current: () => counted === figures() ? B.told : null };
-let ui = null, asked = 0, opened = 0, asking = false, counted = '';        // asking: whether everything is to be set back; counted: what the last answer was about
+let ui = null, asked = 0, opened = 0, asking = false, counted = '';        // asking: whether everything is to be set back; counted: what the last answer was about; asked: grows with every change and question, so that only the answer to the last one counts
 
 export function initBench(ctx) { B.ctx = ctx; }
 
@@ -57,7 +57,7 @@ export function newDraft(kind, words = {}) {
 }
 // What the draft would be with nothing changed.
 export const fresh = () => newDraft(B.draft.kind);
-export function hideBench() { closeStep(); stopRuns(); play(false); cancelTrial(); }
+export function hideBench() { asked++; closeStep(); stopRuns(); play(false); cancelTrial(); }
 // What the open step does again and again, such as asking for the state of the graphics cards, ends when it is closed or drawn anew.
 const closers = [];
 export function whileOpen(stop) { closers.push(stop); }
@@ -193,10 +193,11 @@ export async function loadWorld() {
 
 // ------------------------------------------------------------------------------------------- what it takes
 // After every change the draft is kept, and the engine says what it means. Until it has answered, the figures of the earlier choice are pale, so
-// that nobody takes them for this one's and nothing below them moves. Name and note change no figure.
+// that nobody takes them for this one's and nothing below them moves. Name and note change no figure. An answer that is still
+// on its way at a change is about another draft and is dropped, also in the short while before the next question.
 const cards = () => chosenPlace().cards;
 const figures = () => JSON.stringify([{ ...B.draft.job(), name: '', note: '' }, cards().length]);
-export function changed() { B.draft.keep(); describe(); drawBack(); if (ui.stripPut) ui.stripPut(); if (B.told) tellFigures(); }
+export function changed() { asked++; B.draft.keep(); describe(); drawBack(); if (ui.stripPut) ui.stripPut(); if (B.told) tellFigures(); }
 const describe = debounce(async () => {
   const me = ++asked, d = B.draft, j = d.job(), missing = d.missing(), about = figures();
   let told;

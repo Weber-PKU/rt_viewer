@@ -101,6 +101,7 @@ export class BenchScene {
   // ------------------------------------------------------------------------------------------- handles
   // While one is held they stay, or it would slip out of the hand when the engine's answer comes; they are made anew once it is let go.
   _handles(s) {
+    const tipOf = x => { const a = x.azimuth_deg * Math.PI / 180, d = x.downtilt_deg * Math.PI / 180, [px, py, pz] = x.position; return [px + ARM * Math.cos(d) * Math.cos(a), py + ARM * Math.cos(d) * Math.sin(a), pz - ARM * Math.sin(d)]; };      // the end of the arrow of a station
     if (this.held) { this.late = true; return; }
     this.layer.replaceChildren(); this.handles = [];
     const add = (at, attrs, text, o = {}) => { const el = h('button', attrs, text), g = { el, at, ...o }; this.handles.push(g); this.layer.append(el); return g; };
@@ -108,10 +109,11 @@ export class BenchScene {
       const edit = s.step === 'stations', g = add([...x.position.slice(0, 2), x.position[2] + 2.2], { class: `bh station${x.on ? ' on' : ''}${s.picked === x.name && edit ? ' picked' : ''}`, title: edit ? 'Click to edit, drag to move' : `${x.sectors > 1 ? 'Site' : 'Station'} ${x.name}` }, x.name);
       g.el.onclick = () => { if (!g.dragged) this.on.pickStation(x.name); };
       if (!edit) continue;
-      this._drag(g, x.position[2], p => { this.on.moveStation(x.name, p); g.at = [...p, x.position[2] + 2.2]; });
+      let tip = null;
+      this._drag(g, x.position[2], p => { this.on.moveStation(x.name, p); g.at = [...p, x.position[2] + 2.2]; if (tip) tip.at = tipOf(x); });
       if (s.picked === x.name && x.on) {
-        const a = () => x.azimuth_deg * Math.PI / 180, tip = add([x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), x.position[2] - ARM * Math.sin(x.downtilt_deg * Math.PI / 180)], { class: 'bh turn', title: `Drag to turn the ${x.sectors > 1 ? 'site' : 'station'}` }, '');
-        this._drag(tip, x.position[2], p => { const az = Math.atan2(p[1] - x.position[1], p[0] - x.position[0]) * 180 / Math.PI; this.on.turnStation(x.name, Math.round(az)); tip.at = [x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), tip.at[2]]; });
+        tip = add(tipOf(x), { class: 'bh turn', title: `Drag to turn the ${x.sectors > 1 ? 'site' : 'station'}` }, '');
+        this._drag(tip, x.position[2], p => { const az = Math.atan2(p[1] - x.position[1], p[0] - x.position[0]) * 180 / Math.PI; this.on.turnStation(x.name, Math.round(az)); tip.at = tipOf(x); });
       }
     }
     if (this.motion && s.step !== 'stations' && s.step !== 'scene') for (const u of this.motion.users) add([0, 0, 0], { class: 'bh user' + (s.users.has(u.id) ? ' on' : ''), title: `User ${u.id}: click to take it or leave it out`, onclick: () => this.on.toggleUser(u.id) }, String(u.id), { user: u.id });

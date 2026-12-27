@@ -1,7 +1,7 @@
 // Stations that stand on one mast. The engine makes of a site with three sectors three stations, M-1, M-2 and M-3, each with its own azimuth, and
 // says in every record to which `site` it belongs and as which `sector`. No drawing here.
 export const isSector = s => !!s.site && s.sector > 0;
-// The stations as they belong together, in their order: [{name, sectors: whether it is a site with sectors, stations}].
+// The stations as they belong together, in their order, the sectors of a site by their number: [{name, sectors: whether it is a site with sectors, stations}].
 export function bySite(stations) {
   const out = [], at = new Map();
   for (const s of stations) {
@@ -9,6 +9,7 @@ export function bySite(stations) {
     if (!at.has(s.site)) { const g = { name: s.site, sectors: true, stations: [] }; at.set(s.site, g); out.push(g); }
     at.get(s.site).stations.push(s);
   }
+  for (const g of out) g.stations.sort((a, b) => a.sector - b.sector);
   return out;
 }
 export const hasSites = stations => stations.some(isSector);

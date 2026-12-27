@@ -9,6 +9,7 @@ import { h } from './util.js';
 import { color, onTheme } from './theme.js';
 import { SceneView } from './scene3d.js';
 import { Bodies } from './bodies.js';
+import { sectorsOf } from './draft.js';
 
 const ARM = 16;                                                       // length of a station's arrow, as SceneView draws it
 const MAX_HANDLES = 200;                                              // more users than this are drawn as dots only
@@ -39,8 +40,8 @@ export class BenchScene {
     this.motion = motion; this.bodies = motion ? new Bodies(motion.agents, cars) : null;
     if (this.bodies) this.view.scene.add(this.bodies.group);
   }
-  // Click on the ground to place something ('station', 'user' or 'car'), or null.
-  setAdding(what) { this.adding = what; this.el.classList.toggle('adding', !!what); }
+  // Click on the ground to place something ('station', 'user' or 'car'), or null. as: the preset of a station.
+  setAdding(what, as = null) { this.adding = what; this.addingAs = as; this.el.classList.toggle('adding', !!what); }
 
   // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns, bare: without leaves, house: the building that is
   // looked into with its floor, kinds: buildings to be shown in the colour of their walls, more: [{at, text}] of whoever is still to be added}
@@ -56,7 +57,7 @@ export class BenchScene {
   // The stations alone, for every move of a drag: the handles stay as they are.
   drawStations() {
     const s = this.state;
-    this.view.setStations('A', s.stations.filter(x => x.on).map(x => ({ name: x.name, position: x.position, orientation: [x.azimuth_deg * Math.PI / 180, x.downtilt_deg * Math.PI / 180, 0], panel: s.panel })), '*', null);
+    this.view.setStations('A', s.stations.filter(x => x.on).flatMap(sectorsOf).map(x => ({ name: x.name, site: x.site, sector: x.sector, position: x.position, orientation: [x.azimuth_deg * Math.PI / 180, x.downtilt_deg * Math.PI / 180, 0], panel: s.panel })), '*', null);
     for (const l of this.view.labels.A) l.el.remove(); this.view.labels.A = [];             // the handles carry the names
   }
   frame() {
@@ -104,12 +105,12 @@ export class BenchScene {
     this.layer.replaceChildren(); this.handles = [];
     const add = (at, attrs, text, o = {}) => { const el = h('button', attrs, text), g = { el, at, ...o }; this.handles.push(g); this.layer.append(el); return g; };
     for (const x of s.stations) {
-      const edit = s.step === 'stations', g = add([...x.position.slice(0, 2), x.position[2] + 2.2], { class: `bh station${x.on ? ' on' : ''}${s.picked === x.name && edit ? ' picked' : ''}`, title: edit ? 'Click to edit, drag to move' : `Station ${x.name}` }, x.name);
+      const edit = s.step === 'stations', g = add([...x.position.slice(0, 2), x.position[2] + 2.2], { class: `bh station${x.on ? ' on' : ''}${s.picked === x.name && edit ? ' picked' : ''}`, title: edit ? 'Click to edit, drag to move' : `${x.sectors > 1 ? 'Site' : 'Station'} ${x.name}` }, x.name);
       g.el.onclick = () => { if (!g.dragged) this.on.pickStation(x.name); };
       if (!edit) continue;
       this._drag(g, x.position[2], p => { this.on.moveStation(x.name, p); g.at = [...p, x.position[2] + 2.2]; });
       if (s.picked === x.name && x.on) {
-        const a = () => x.azimuth_deg * Math.PI / 180, tip = add([x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), x.position[2] - ARM * Math.sin(x.downtilt_deg * Math.PI / 180)], { class: 'bh turn', title: 'Drag to turn the station' }, '');
+        const a = () => x.azimuth_deg * Math.PI / 180, tip = add([x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), x.position[2] - ARM * Math.sin(x.downtilt_deg * Math.PI / 180)], { class: 'bh turn', title: `Drag to turn the ${x.sectors > 1 ? 'site' : 'station'}` }, '');
         this._drag(tip, x.position[2], p => { const az = Math.atan2(p[1] - x.position[1], p[0] - x.position[0]) * 180 / Math.PI; this.on.turnStation(x.name, Math.round(az)); tip.at = [x.position[0] + ARM * Math.cos(a()), x.position[1] + ARM * Math.sin(a()), tip.at[2]]; });
       }
     }

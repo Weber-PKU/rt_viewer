@@ -8,6 +8,7 @@ import { fmt, fmtInt, h, pct } from './util.js';
 import { numInput, selectEl } from './controls.js';
 import { mini, note, row } from './benchrows.js';
 import { message } from './jobfields.js';
+import { sectorsOf } from './draft.js';
 import { B, redraw } from './bench.js';
 import { houseOf } from './benchusers.js';
 import { ROOMS } from './indoors.js';
@@ -33,7 +34,7 @@ export function tryBody({ draft: d, options, trial }) {
 // Every chosen station with every chosen user.
 function wanted(d) {
   const users = d.kind === 'tracked' ? [...d.users] : (d.points || (B.told && B.told.users) || []).map((_, i) => i);
-  return d.stations.filter(s => s.on).flatMap(s => users.map(u => [s.name, u]));
+  return d.stations.filter(s => s.on).flatMap(sectorsOf).flatMap(s => users.map(u => [s.name, u]));
 }
 
 // ------------------------------------------------------------------------------------------- one trial

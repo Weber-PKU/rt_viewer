@@ -5,6 +5,7 @@ import { pills, pillsEl } from './controls.js';
 import { clamp, currentLink, curStation, get, S, scene, snap, TR } from './state.js';
 import { Motion } from './motion.js';
 import { selectLink } from './links.js';
+import { antennasNow } from './polarview.js';
 import { applyCompare } from './reference.js';
 import { moveCursor } from './overtime.js';
 import { refreshTick, showWarn } from './request.js';
@@ -58,7 +59,12 @@ function pickUser(id) {
   const d = S.det.A, l = d.links.find(l => l.station === (currentLink() || {}).station && l.ue === id) || d.links.find(l => l.ue === id);
   if (l) selectLink(l.id, false, true);
 }
-export function selectInReal() { if (realOn()) real.selectUser(currentLink().ue); }
+export function selectInReal() { if (realOn()) { antennaInReal(); real.selectUser(currentLink().ue); } }
+// The antenna of the users as it stands in Parameters. One that looks along the way turns with its user.
+export function antennaInReal() {
+  if (!realOn() || !currentLink()) return;
+  const { user, userAngles, lam } = antennasNow(), t = S.det.A.track; real.setAntenna(user, lam, t && t.orientation_policy === 'heading' && !S.settings.ue.orientation_deg ? null : userAngles);
+}
 
 // Quality, and the camera that goes along with the selected user.
 function bar() {

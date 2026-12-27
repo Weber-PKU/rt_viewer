@@ -2,6 +2,7 @@
 // Plain words first; the raw records and the versions are folded away below.
 import { $, h, fmt, fmtInt, pct, matName, more, hz } from './util.js';
 import { antennaText } from './antenna.js';
+import { bySite, sitesInWords } from './sites.js';
 import { color } from './theme.js';
 
 let ctx = null, alive = 0;          // {getRun, getJson, open(link, tick)}
@@ -35,7 +36,7 @@ function run(det, linked) {
   const s = det.summary, i = det.info || {}, tr = det.track;
   return [s.note && ['Note', s.note], ['Kind', tr ? `tracking: a moving world, every path stored every ${tr.time.step_ms || 1} ms` : 'static: fixed positions, one snapshot'],
     tr && ['Time', `${fmt((tr.time.stop_ms - tr.time.start_ms) / 1000, 1)} s (${tr.time.start_ms}–${tr.time.stop_ms} ms)${tr.complete ? '' : ', not complete: ticks beyond the last block have no paths'}`],
-    ['Links', `${fmtInt(s.links)}: ${s.stations.length} stations (${s.stations.join(', ')}) × ${linked.size} users`],
+    ['Links', `${fmtInt(s.links)}: ${s.stations.length} stations (${sitesInWords(det.stations)}) × ${linked.size} users`],
     tr && ['World', `${(i.world && i.world.spec && i.world.spec.id) || (i.world && i.world.kind) || ''}: ${count(tr, 'pedestrian')} walking, ${count(tr, 'standing')} standing, ${count(tr, 'cyclist')} cyclists, ${count(tr, 'car')} cars; ${tr.ues.length} of them carry a user`],
     ['Made', `${s.created || '—'} on ${i.host || '—'}`], det.visual && det.visual.attribution && ['Realistic view', det.visual.attribution]];
 }
@@ -137,9 +138,9 @@ function topView(det, linked) {
     }
   }
   for (const L of Object.values(labels)) add('text', { x: L.x + 5, y: L.y - 5, 'font-size': 11, fill: color.ink }, `${det.track.time ? 'UE ' : ''}${L.ids.join(', ')}`);
-  for (const b of det.stations) {
+  for (const { name, stations: [b] } of bySite(det.stations)) {
     add('rect', { x: X(b.position[0]) - 4, y: Y(b.position[1]) - 4, width: 8, height: 8, fill: color['c-los'] });
-    add('text', { x: X(b.position[0]) + 6, y: Y(b.position[1]) + 4, 'font-size': 12, 'font-weight': 600, fill: color['c-los'] }, b.name);
+    add('text', { x: X(b.position[0]) + 6, y: Y(b.position[1]) + 4, 'font-size': 12, 'font-weight': 600, fill: color['c-los'] }, name);
   }
   return h('div', {}, h('div', { class: 'rp-topwrap' }, svg), h('div', { class: 'note' }, `${Math.round(x1 - x0)} × ${Math.round(y1 - y0)} m. Red: stations. Purple: users with links${det.track.time ? ', the dot where they end; grey: other users' : ''}.`));
 }

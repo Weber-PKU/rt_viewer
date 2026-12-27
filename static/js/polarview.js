@@ -14,6 +14,7 @@ import { arrival, CROSS_LIMIT, ellipse, ellipsePoints, lookingInto } from './pol
 import { nearest } from './dsp.js';
 import { buildParams } from './params.js';
 import { refresh } from './request.js';
+import { antennaInReal } from './shape.js';
 
 const PORT = ['port-1', 'port-2'];                                  // colour of each polarisation of an antenna
 const rad = a => a.map(x => x * Math.PI / 180);
@@ -67,7 +68,7 @@ export function renderPolar() {
     : [h('div', { class: 'note' }, 'Select a path in the scene (Path mode) to see the ellipse it arrives in.')]));
 }
 // While a slider moves: what follows from the antennas alone.
-export function polarNow() { renderPolar(); drawPolarScene(); }
+export function polarNow() { renderPolar(); drawPolarScene(); antennaInReal(); }
 
 // Power between the user's and the station's ports, by polarisation, as a small table; a click shows that pair in the other cards. Folded below:
 // every single pair.

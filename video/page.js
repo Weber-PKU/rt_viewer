@@ -116,7 +116,7 @@
     tidy(s, scene, await M('world'), await M('theme'), s.person ? { figure: new (await M('bodies')).Bodies([{ class: 'pedestrian' }]), carrier: S.det.A.track.ues.find(u => u.id === link.ue).agent } : {});
     if (s.street) {
       const Q = await M('realquality'); Q.LEVELS.high.pixels = 8; X.setShape('real'); await until(() => X.realOn() && X.realView().trees && !X.realView().asked, 'the realistic scene');
-      const v = X.realView(); v.setLevel('high'); v.marks.visible = false; v.mark.material.visible = false; await W(1500); layers(scene, v);
+      const v = X.realView(); v.setLevel('high'); v.marks.visible = false; v.mine.body.visible = false; await W(1500); layers(scene, v);
     }
     if (Object.values(s.parts).some(p => p.chart === 'power')) { (await M('overtime')).drawPot(); await until(() => powerOf(S), 'the power over time'); }
   }

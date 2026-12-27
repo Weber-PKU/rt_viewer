@@ -76,7 +76,7 @@ function build(page) {
     moveStation: (name, [x, y]) => { const s = B.draft.station(name); s.position = [x, y, s.position[2]]; changed(); refreshNumbers(); B.scene.drawStations(); },
     turnStation: (name, az) => { B.draft.station(name).azimuth_deg = az; changed(); refreshNumbers(); B.scene.drawStations(); },
     toggleUser: pickUser, clickMap,
-    pickGround: p => { const what = B.scene.adding; B.scene.setAdding(null); hint(''); if (p) place(p, what); },
+    pickGround: p => { const what = B.scene.adding, as = B.scene.addingAs; B.scene.setAdding(null); hint(''); if (p) place(p, what, as); },
     movePoint: (i, [x, y]) => { const p = B.draft.points[i]; if (Array.isArray(p)) B.draft.points[i] = [x, y, p[2]]; else p.at = [x, y]; changed(); },
     changed: () => redraw(),
   });
@@ -88,14 +88,14 @@ function build(page) {
   }
 }
 // Something placed by a click on the ground: a new station, or a user of a still scene.
-function place(p, what) {
-  if (B.step === 'stations') { const s = B.draft.addStation([+p[0].toFixed(2), +p[1].toFixed(2), 10]); B.picked = s.name; }
+function place(p, what, as) {
+  if (B.step === 'stations') { const s = B.draft.addStation([+p[0].toFixed(2), +p[1].toFixed(2)], as || {}); B.picked = s.name; }
   else if (streetClick(p)) return;
   else if (what === 'car') return placeCar(p);
   else { B.draft.points.push([+p[0].toFixed(2), +p[1].toFixed(2), +(p[2] + B.height).toFixed(2)]); startAdding('user'); }
   changed(); redraw();
 }
-export function startAdding(what) { B.scene.setAdding(what); hint({ station: 'Click where the new station stands.', car: 'Click where the car is at the start.', user: 'Click to place a user in the street, or on a building to look inside; Esc ends it.' }[what]); }
+export function startAdding(what, as = null) { B.scene.setAdding(what, as); hint({ station: `Click where the new ${as && as.sectors > 1 ? 'site' : 'station'} stands.`, car: 'Click where the car is at the start.', user: 'Click to place a user in the street, or on a building to look inside; Esc ends it.' }[what]); }
 export function hint(text) { ui.hint.hidden = !text; ui.hint.textContent = text; }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && B.scene && B.scene.adding) { B.scene.setAdding(null); hint(''); } });
 
@@ -119,6 +119,7 @@ export function redraw() {
     row.classList.toggle('on', on); body.hidden = !on; sum.textContent = on ? '' : s.sum(B);
     if (on) body.replaceChildren(...s.body(B).filter(Boolean), h('div', { class: 'bn-next' }, ...next(s))); else body.replaceChildren();
   }
+  const open = STEPS.find(s => s.id === B.step); if (open && open.told) open.told(B);
   drawBack(); tellRows(); drawStrip(); drawScene();
 }
 const next = s => { const n = STEPS[STEPS.indexOf(s) + 1]; return [h('span', { class: 'bn-back' }), n ? h('button', { class: 'btn-text', onclick: () => openStep(n.id) }, `Next: ${n.title} →`) : null]; };

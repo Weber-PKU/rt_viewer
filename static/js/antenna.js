@@ -229,11 +229,14 @@ export const phaseErrorDeg = (aperture, lam, distance) => distance > 0 ? 180 * a
 
 // ------------------------------------------------------------------------------------------- the thing an antenna stands on
 const OUTLINES = new Map(), placesKey = a => JSON.stringify(a.elements.map(e => (e.position || [0, 0, 0]).map(x => +x.toFixed(6))));
+// The phone of 3GPP, which lies flat with its length along x, is told by its elements, so that it is one also in a run or after the page was loaded again.
+const PHONE = [{ center: [0, 0, 0], size: [0.15, 0.07, 0] }];
+export const isPhone = a => !isArray(a) && a.unit !== 'wavelength' && a.elements.every(e => { const [x, y, z] = e.position || [0, 0, 0]; return e.pattern === 'handheld' && !z && Math.abs(x) < 0.0751 && Math.abs(y) < 0.0351 && Math.max(Math.abs(x) / 0.075, Math.abs(y) / 0.035) > 0.999; });
 // Boxes [{center, size}] in metres behind the elements. Those of a preset are remembered with its places; any other antenna gets a board, a quarter wave
 // larger than its elements on every side.
 export function rememberOutline(a, boxes) { if (!isArray(a) && boxes) OUTLINES.set(placesKey(a), boxes); }
 export function outlineOf(a, lam) {
-  const known = !isArray(a) && OUTLINES.get(placesKey(a)); if (known) return known;
+  const known = !isArray(a) && OUTLINES.get(placesKey(a)) || isPhone(a) && PHONE; if (known) return known;
   const p = elementsOf(a, lam).map(e => e.position), low = [0, 1, 2].map(i => Math.min(...p.map(x => x[i]))), high = [0, 1, 2].map(i => Math.max(...p.map(x => x[i])));
   return [{ center: low.map((x, i) => (x + high[i]) / 2), size: low.map((x, i) => high[i] - x + (i ? lam / 2 : 0)) }];
 }

@@ -114,10 +114,12 @@ export class Draft {
   // ---------------------------------------------------------------- stations
   station(name) { return this.stations.find(s => s.name === name); }
   changed(s) { return !s.home || !s.position.every((v, i) => near(v, s.home.position[i])) || !near(s.azimuth_deg, s.home.azimuth_deg) || !near(s.downtilt_deg, s.home.downtilt_deg); }
-  addStation(position) {
-    const taken = new Set(this.stations.map(s => s.name));
-    let k = 1; while (taken.has(`X${k}`)) k++;
-    const s = { name: `X${k}`, on: true, home: null, position, azimuth_deg: 0, downtilt_deg: 10 };
+  // Whether a name can be given to a station, or to a site, whose sectors take it with a number: no other one may have it by then.
+  free(name, sectors = 1, but = null) { const taken = new Set(this.stations.filter(s => s !== but).flatMap(s => [s.name, ...sectorsOf(s).map(x => x.name)])); return ![name, ...sectorsOf({ name, sectors, azimuth_deg: 0 }).map(x => x.name)].some(n => taken.has(n)); }
+  // A station at [x, y], or a site with sectors; preset: one of the engine's (site_presets), as which it stands until somebody changes it.
+  addStation([x, y], { sectors = 1, height_m = 10, azimuth_deg = 0, downtilt_deg = 10 } = {}) {
+    let k = 1; while (!this.free(`X${k}`, sectors)) k++;
+    const s = { name: `X${k}`, on: true, home: null, position: [x, y, height_m], azimuth_deg, downtilt_deg, ...(sectors > 1 ? { sectors } : {}) };
     this.stations.push(s);
     return s;
   }
@@ -165,6 +167,7 @@ export class Draft {
     const e = { name: s.name }, h = s.home;
     if (!h || !s.position.every((v, i) => near(v, h.position[i]))) e.position = s.position.map(v => +v.toFixed(3));
     for (const k of ['azimuth_deg', 'downtilt_deg']) if (!h || !near(s[k], h[k])) e[k] = +s[k].toFixed(2);
+    if (s.sectors > 1) e.sectors = s.sectors;
     return e;
   }
   // What stands in the way before the engine is asked, as the engine writes its messages.
@@ -189,6 +192,8 @@ export class Draft {
   }
 }
 
+// The stations that one entry of the draft stands for in the run, as the engine names them: itself, or one for each sector, the first at the azimuth of the site.
+export const sectorsOf = s => s.sectors > 1 ? Array.from({ length: s.sectors }, (_, k) => ({ ...s, name: `${s.name}-${k + 1}`, site: s.name, sector: k + 1, azimuth_deg: (s.azimuth_deg + 360 * k / s.sectors + 360) % 360 })) : [s];
 const place = s => ({ position: [...s.position], azimuth_deg: s.azimuth_deg ?? s.orientation[0] * 180 / Math.PI, downtilt_deg: s.downtilt_deg ?? s.orientation[1] * 180 / Math.PI });
 
 // The draft in plain words, for the step that saves it. `told`: the engine's answer to describe, its messages taken apart, or null while it counts
@@ -202,7 +207,7 @@ export function inWords(d, told, hours, size, cars = 0) {
     out.push(['Users', `${d.users.size} moving${named([...d.users].sort((x, y) => x - y))}`]);
     const inside = ((told && told.indoors) || []).filter(x => d.users.has(x.user)).length; if (inside || cars) out.push(['', [inside ? `${inside} inside buildings` : '', cars ? `${cars} in cars` : ''].filter(Boolean).join(', ')]);
   } else out.push(['What', 'A still scene, one instant'], ['Users', d.points ? `${d.points.length} placed by hand` : `from ${d.file.file.split('/').pop()}${d.every > 1 ? `, one in ${d.every}` : ''}`], ...(told && told.indoors && told.indoors.length ? [['', `${told.indoors.length} inside buildings`]] : []));
-  out.push(['Stations', `${on.map(x => x.name).join(', ')}${moved.length ? ` (moved or new: ${moved.map(x => x.name).join(', ')})` : ''}`]);
+  out.push(['Stations', `${on.map(x => x.name + (x.sectors > 1 ? ` with ${x.sectors} sectors` : '')).join(', ')}${moved.length ? ` (moved or new: ${moved.map(x => x.name).join(', ')})` : ''}`]);
   out.push(['Mechanisms', waysInWords(d)]);
   if (d.open) out.push(['Buildings', buildingsInWords(d)]);
   if (!told) return [...out, ...['Links', 'Time', 'Disk', 'Risks'].map(k => [k, 'counting…'])];

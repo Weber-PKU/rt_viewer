@@ -141,7 +141,7 @@ def _cost(run, p, spec: dict) -> dict:
     """seconds and bytes_paths of an export, and `known`: "test" (this request was tried), "earlier" (exports of the same kind
     on this computer) or "typical"."""
     s = p.summary()
-    n, written, kind, t = s["links_computed"] * s["ticks"], s["links"] * s["ticks"], _kind(p), dict(_TESTS.get(_key(run, spec)) or {})      # with station_gain more links are computed than written; the trial as it is now, for it may end while this is worked out
+    n, written, kind, t = s["links_computed"] * s["ticks"], len(p.links) * s["ticks"], _kind(p), dict(_TESTS.get(_key(run, spec)) or {})      # with station_gain more links are computed than written; the trial as it is now, for it may end while this is worked out
     if t.get("status") == "done":
         r = t["result"]
         per = r["link_tick_s"]

@@ -12,6 +12,7 @@ import { antennaText } from './antenna.js';
 import { antennaButton } from './antennarow.js';
 import { designerHears, syncDesigner } from './designer.js';
 import { exportUsers, whereWords } from './userplace.js';
+import { bySite, hasSites } from './sites.js';
 
 const size = b => b >= 2 ** 40 ? (b / 2 ** 40).toFixed(1) + ' TB' : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + ' GB' : b >= 2 ** 20 ? (b / 2 ** 20).toFixed(1) + ' MB' : Math.ceil(b / 1024) + ' KB';
 const span = s => s >= 5400 ? (s / 3600).toFixed(1) + ' h' : s >= 90 ? Math.round(s / 60) + ' min' : Math.max(1, Math.round(s)) + ' s';
@@ -32,7 +33,7 @@ function newForm() {
   const id = C.getLink(), now = T ? solvedMs(Math.max(T.start_ms, Math.min(C.getTick(), T.stop_ms - 999)), T.step_ms) : 0;
   return { name: det.summary.name, links: new Set(det.links.some(l => l.id === id) ? [id] : [det.links[0].id]), t0: now, t1: T ? Math.min(now + 999, T.stop_ms) : 0, step: T ? exportStep(T.step_ms) : 1,
     channels: true, paths: false, freq: 'rbg', prbs: sy.num_prb, scs: sy.scs_hz / 1e3, rbg: sy.rbg_size, diffuse: T ? 'none' : 'full', filters: 'all', facing: 'run', turned: 'run', earlier: null,
-    layout: 'links', gain: null, episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute',
+    layout: 'links', gain: null, episode: 1000, split: 'test', userPorts: 'combined', phase: 'absolute', join: false,
     bs: { num_rows: 4, num_cols: 8, vertical_spacing: p.vertical_spacing ?? 0.5, horizontal_spacing: p.horizontal_spacing ?? 0.5, pattern: p.pattern || 'tr38901', polarization: T || diffusePol() === 'cross' ? 'cross' : p.polarization },
     ue: { num_rows: 1, num_cols: 1, vertical_spacing: 0.5, horizontal_spacing: 0.5, pattern: (sy.ue || {}).pattern || 'iso', polarization: 'cross' }, stations: {} };
 }
@@ -50,6 +51,13 @@ const filterText = f => [f.classes.length < CLASSES.length ? 'only ' + f.classes
 
 // Whether the power of every station is written too. Until somebody chooses, as the engine has it: with a training dataset. It is taken from channels.
 const gainOn = () => X.channels && (X.gain ?? X.layout === 'dataset');
+// Whether the sectors of a site are written as one station. All of them must be chosen then, so whatever chooses one takes the others along.
+const joined = () => X.join && hasSites(det.stations);
+function whole(ids) {
+  if (!joined()) return ids;
+  const site = new Map(det.stations.map(s => [s.name, s.site || s.name])), key = l => `${l.ue}|${site.get(l.station)}`, on = new Set(ids), taken = new Set(det.links.filter(l => on.has(l.id)).map(key));
+  return det.links.filter(l => taken.has(key(l))).map(l => l.id);
+}
 // How stations are turned against the run: {bs, stations: {name: yaw, pitch, roll in degrees, or null for the run's}}. Those not named look as bs says.
 const NOT_TURNED = { bs: null, stations: {} };
 const turnsOf = s => ({ bs: (s.bs || {}).orientation_deg || null, stations: Object.fromEntries(Object.entries(s.stations || {}).map(([n, a]) => [n, (a || {}).orientation_deg || null])) });
@@ -71,7 +79,7 @@ function request() {
   const turn = facingNow(), at = n => turnIn(turn, n);
   // Every station is sent the way it looks: one with an antenna of its own takes nothing from bs, and one that is turned otherwise needs an entry.
   const stations = Object.fromEntries(det.stations.map(s => s.name).filter(n => X.stations[n] || JSON.stringify(at(n)) !== JSON.stringify(turn.bs || null)).map(n => [n, { ...(X.stations[n] || X.bs), ...(at(n) ? { orientation_deg: at(n) } : {}) }]));
-  return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse, station_gain: gainOn(),
+  return { run: det.summary.id, name: X.name, links: [...X.links].sort((a, b) => a - b), freq: X.freq, diffuse: X.diffuse, station_gain: gainOn(), ...(joined() ? { join_sectors: true } : {}),
     ...(f ? { filters: f } : {}),
     settings: { bs: { ...X.bs, orientation_deg: turn.bs || null }, ...(Object.keys(stations).length ? { stations } : {}),
       ue: { ...X.ue, orientation_deg: from(X.turned, (st.ue || {}).orientation_deg, e.turned) }, freq: { num_prb: X.prbs, scs_khz: X.scs, rbg_size: X.rbg }, tau_ref: X.phase },
@@ -183,7 +191,8 @@ function build() {
         tr ? row('Content', check('channels', 'Channel H'), check('paths', 'Path tables', 'Every path of every tick: coefficient, delay, Doppler, directions, interactions')) : '',
         row('Diffuse', pills(tr ? [['none', 'none'], ['preview', 'preview'], ['full', 'full']] : [['none', 'none'], ['full', 'as traced']], 'diffuse')), facts('fDiffuse'),
         pathsFrom ? row('Paths', pathsFrom) : '', chosenText('filters', f, e.filters, filterText) ? h('div', { class: 'xp-note' }, chosenText('filters', f, e.filters, filterText)) : '',
-        tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'), row('Also', gainCheck()), facts('fGain'))),
+        tr ? row('Files', pills([['links', 'one per link'], ['dataset', 'training dataset']], 'layout')) : '', tr ? el.ds : '', facts('fShape'),
+        hasSites(det.stations) ? row('Sectors', pills([[false, 'three cells'], [true, 'one cell']], 'join', () => { X.links = new Set(whole([...X.links])); drawLinks(); })) : '', hasSites(det.stations) ? facts('fSites') : '', row('Also', gainCheck()), facts('fGain'))),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('span', { class: 'label' }, 'Frequency')), h('div', { class: 'card-body' },
       row('Points', pills([['rbg', 'per RBG'], ['prb', 'per PRB']], 'freq')),
       row('Grid', num('prbs', 1, 275), mini('PRB ×'), pick('scs', [[15, '15 kHz'], [30, '30 kHz'], [60, '60 kHz'], [120, '120 kHz']]), mini(', RBG'), num('rbg', 1, 32, 44)), facts('fFreq'),
@@ -200,8 +209,8 @@ const sameAsExplore = () => { const s = C.getSettings(); return JSON.stringify([
 
 // ---------------------------------------------------------------------------------------------- links
 const power = l => ov.links[l.id] ? ov.links[l.id].mean_db : l.stored ? l.stored.path_gain_db : null;
-function setLinks(ids) { X.links = new Set(ids); drawLinks(); }
-function flip(ids) { const all = ids.every(i => X.links.has(i)); ids.forEach(i => all ? X.links.delete(i) : X.links.add(i)); drawLinks(); }
+function setLinks(ids) { X.links = new Set(whole(ids)); drawLinks(); }
+function flip(some) { const ids = whole(some), all = ids.every(i => X.links.has(i)); ids.forEach(i => all ? X.links.delete(i) : X.links.add(i)); drawLinks(); }
 export function toggleUser(l) { if (on) flip(det.links.filter(x => x.ue === l.ue).map(x => x.id)); }
 function strongest() {
   const best = new Map();
@@ -217,11 +226,13 @@ function drawLinks() {
     i.checked = ids.length > 0 && n === ids.length; i.indeterminate = n > 0 && n < ids.length; i.onchange = () => flip(ids);
     return h('label', { class: `xp-${cl}` + (n ? ' on' : ''), title: tip }, i, h('span', {}, text));
   };
+  const sites = bySite(det.stations), two = hasSites(det.stations), first = new Set(sites.filter(g => g.sectors).flatMap(g => [g.stations[0].name])), linksOf = names_ => det.links.filter(l => names_.includes(l.station)).map(l => l.id), deep = { rowspan: two ? 2 : null };
   const top = el.table.scrollTop, of = u => names.map(n => at.get(`${u}|${n}`)).filter(Boolean).map(l => l.id);
   el.table.replaceChildren(h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...names.map(n => h('th', {}, box(det.links.filter(l => l.station === n).map(l => l.id), n, 'hd', `Every link of station ${n}`))))),
+    h('thead', { class: two ? 'two' : '' }, h('tr', {}, h('th', deep, box(det.links.map(l => l.id), 'All', 'hd', 'Every link')), ...sites.map(g => g.sectors ? h('th', { colspan: g.stations.length, class: 'site' }, box(linksOf(g.stations.map(s => s.name)), g.name, 'hd', `Every link of site ${g.name}`)) : h('th', deep, box(linksOf([g.name]), g.name, 'hd', `Every link of station ${g.name}`)))),
+      two ? h('tr', {}, ...sites.filter(g => g.sectors).flatMap(g => g.stations.map(s => h('th', { class: first.has(s.name) ? 'site' : '' }, box(linksOf([s.name]), String(s.sector), 'hd', `Every link of ${s.name}`))))) : ''),
     h('tbody', {}, ...users.map(u => h('tr', {}, h('th', { title: whereWords(det, u) || kind.get(u) || null }, box(of(u), `UE ${u}`, 'hd', `Every station of this user${whereWords(det, u) || kind.get(u) ? ` (${whereWords(det, u) || kind.get(u)})` : ''}`)),
-      ...names.map(n => { const l = at.get(`${u}|${n}`), p = l && power(l); return h('td', {}, l ? box([l.id], p === null || p === undefined ? `${l.id}` : p.toFixed(0).replace('-', '−'), 'cell', `Link ${l.id}${p === null || p === undefined ? '' : `: mean path gain ${p} dB`}`) : ''); }))))));
+      ...names.map(n => { const l = at.get(`${u}|${n}`), p = l && power(l); return h('td', { class: first.has(n) ? 'site' : '' }, l ? box([l.id], p === null || p === undefined ? `${l.id}` : p.toFixed(0).replace('-', '−'), 'cell', `Link ${l.id}${p === null || p === undefined ? '' : `: mean path gain ${p} dB`}`) : ''); }))))));
   el.table.scrollTop = top;
   const taken = [...new Set(chosen().map(l => l.ue))].sort((a, b) => a - b); exportUsers(taken);                  // where the chosen users are, if not in the street
   el.places.replaceChildren(...taken.map(u => [u, whereWords(det, u)]).filter(([, w]) => w).map(([u, w]) => h('div', { class: 'us-row' }, h('i', { class: 'us-no' }, String(u)), h('span', { class: 'us-say' }, w))));
@@ -318,16 +329,23 @@ function show(p) {
     p.bytes_paths && p.bytes_H ? ` H ${size(p.bytes_H)}, path tables about ${size(p.bytes_paths)}.` : '', ` ${size(p.free_bytes)} free.`,
     det.track && p.test !== 'done' && p.test !== 'running' && !p.blocked && !S.readOnly ? link('Try now', trial, p.diffuse === 'full' ? 'Takes about a minute on the GPU' : 'Takes a few seconds') : '');
   el.fShape.textContent = p.channels ? `H [${p.shape.map((s, i) => `${fmtInt(s)} ${p.axes[i]}`).join(', ')}], complex64${p.layout === 'links' ? ', one array per link' : '; an episode is one station. Physical path gain: no noise or interference folded in'}.` : 'Path tables only.';
-  const more = p.links_computed - p.links;
-  el.fGain.textContent = !X.channels ? 'It is taken from the channels, so it needs Channel H.' : !p.station_gain ? '' : `For computing interference: how strongly each chosen user receives each of the ${det.stations.length} stations, as the mean of |H|²${det.track ? p.layout === 'dataset' ? ' over an episode' : ' at every tick' : ''}. ${more ? `${fmtInt(more)} more link${more > 1 ? 's are' : ' is'} computed for it, which takes about ${+(p.links_computed / p.links).toFixed(1)} times as long.` : 'All links of these users are exported anyway, so it takes no longer.'}`;
+  if (el.fSites) el.fSites.textContent = sitesText(f);
+  const chosen_ = X.links.size, more = p.links_computed - chosen_;         // links to the sectors of one cell are written as one
+  el.fGain.textContent = !X.channels ? 'It is taken from the channels, so it needs Channel H.' : !p.station_gain ? '' : `For computing interference: how strongly each chosen user receives each of the ${joined() ? bySite(det.stations).length : det.stations.length} stations, as the mean of |H|²${det.track ? p.layout === 'dataset' ? ' over an episode' : ' at every tick' : ''}. ${more ? `${fmtInt(more)} more link${more > 1 ? 's are' : ' is'} computed for it, which takes about ${+(p.links_computed / chosen_).toFixed(1)} times as long.` : 'All links of these users are exported anyway, so it takes no longer.'}`;
   el.fFreq.replaceChildren(facts([['Carrier', `${hz(f.carrier_hz)}, λ ${(f.wavelength_m * 100).toFixed(2)} cm`], ['Bandwidth', `${hz(f.bandwidth_hz)} (${f.num_prb} PRB of ${hz(f.prb_hz)})`],
     ['Points', `${f.points}${f.spacing_hz ? `, ${hz(f.spacing_hz)} apart` : ''}`], ['From', `${hz(f.first_hz)} to ${hz(f.last_hz)} around the carrier`],
     ['RBGs', `${f.rbgs} of ${hz(f.rbg_hz)}${f.last_rbg_hz !== f.rbg_hz ? `, the last ${hz(f.last_rbg_hz)}` : ''}`]]));
   const sent = request().settings, uturn = sent.ue.orientation_deg;
   const kinds = [...new Set(Object.values(f.station_antennas).map(antennaFacts))];
-  el.fAnt.replaceChildren(facts([['Station', kinds.length > 1 ? p.stations.map(n => `${n} ${f.station_antennas[n].ports}`).join(', ') + ' ports' : kinds[0]], ['User', `${antennaFacts(f.user_antenna)}, ${uturn ? `turned to ${uturn.map(v => fmt(v, 0) + '°').join(', ')}` : "each user's own orientation"}`],
+  el.fAnt.replaceChildren(facts([['Station', kinds.length > 1 ? Object.entries(f.station_antennas).map(([n, a]) => `${n} ${a.ports}`).join(', ') + ' ports' : kinds[0]], ['User', `${antennaFacts(f.user_antenna)}, ${uturn ? `turned to ${uturn.map(v => fmt(v, 0) + '°').join(', ')}` : "each user's own orientation"}`],
     ['Facing', facingText(sent)]]));
   drawSample(p.sample);
+}
+// "Each sector is a station of its own." or "M is one station with 192 ports: those of sector 1, then 2, then 3."
+function sitesText(f) {
+  if (!joined()) return 'Each sector is a station of its own, and the others of its site interfere with it.';
+  const on = bySite(det.stations).filter(g => g.sectors && g.stations.every(s => f.station_antennas[s.name])).map(g => `${g.name} is one station with ${g.stations.reduce((n, s) => n + f.station_antennas[s.name].ports, 0)} ports`);
+  return `${on.join(', ') || 'A site is one station'}: those of sector 1, then 2, then 3.`;
 }
 const facts = rows => h('div', { class: 'xp-facts' }, ...rows.flatMap(([k, v]) => [h('span', {}, k), h('span', {}, v)]));
 function drawSample(s) {
@@ -364,7 +382,7 @@ const act = (what, x) => C.postJson(`/api/export/${what}`, { run: det.summary.id
 function item(x) {
   const run = x.status === 'running', may = !S.readOnly, part = x.total ? (x.done || 0) / x.total : 0;
   const facts_ = [x.links ? `${x.links} links` : '', x.ticks > 1 ? `${fmtInt(x.ticks)} ticks` + (x.start_ms !== null && x.start_ms !== undefined ? ` (${x.start_ms}–${x.stop_ms} ms)` : '') : '',
-    x.diffuse && x.diffuse !== 'none' ? `diffuse ${x.diffuse}` : '', x.layout === 'dataset' ? 'dataset' : '', x.station_gain ? 'power from every station' : '', size(x.bytes), !run && x.seconds ? span(x.seconds) : ''].filter(Boolean).join(' · ');
+    x.diffuse && x.diffuse !== 'none' ? `diffuse ${x.diffuse}` : '', x.layout === 'dataset' ? 'dataset' : '', (x.request || {}).join_sectors ? 'sectors joined' : '', x.station_gain ? 'power from every station' : '', size(x.bytes), !run && x.seconds ? span(x.seconds) : ''].filter(Boolean).join(' · ');
   const drop = link('Discard', e => {                          // asks once more in place, no dialog
     const b = e.target; if (b.classList.contains('asking')) { b.classList.remove('asking'); act('discard', x); return; }
     b.classList.add('asking'); b.textContent = 'Delete its files?'; setTimeout(() => { if (b.classList.contains('asking')) { b.classList.remove('asking'); b.textContent = 'Discard'; } }, 4000);
@@ -385,6 +403,6 @@ function reuse(x) {
   const old = { filters: q.filters || null, facing: anyTurn(turnsOf(s)), turned: u.orientation_deg || null };
   Object.assign(d, { name: x.id.replace(/^\d{8}-\d{6}_/, ''), earlier: old, filters: old.filters ? 'earlier' : 'all', facing: old.facing ? 'earlier' : 'run', turned: old.turned ? 'earlier' : 'run', links: new Set(Array.isArray(q.links) ? q.links : det.links.map(l => l.id)), t0: q.t0_ms ?? d.t0, t1: q.t1_ms ?? d.t1, step: q.step_ms ?? 1,
     channels: q.channels ?? true, paths: !!q.paths, freq: q.freq || 'rbg', prbs: f.num_prb ?? d.prbs, scs: f.scs_khz ?? d.scs, rbg: f.rbg_size ?? d.rbg, diffuse: q.diffuse || 'none', layout: q.layout || 'links', gain: q.station_gain ?? null,
-    episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', bs, ue: userAntenna({ ue: u }, det), stations: own });
+    episode: q.episode_ms || 1000, split: q.split || 'test', userPorts: q.user_ports || 'combined', phase: s.tau_ref || 'absolute', join: !!q.join_sectors, bs, ue: userAntenna({ ue: u }, det), stations: own });
   FORMS.set(det.summary.id, d); X = d; antennasChanged();
 }

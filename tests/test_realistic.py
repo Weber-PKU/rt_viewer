@@ -110,10 +110,8 @@ def places() -> list[tuple[float, float]]:
     return out
 
 
-@pytest.fixture(scope="module")
-def address(tmp_path_factory):
-    """A viewer on the small static run, whose project brings a realistic view of a lawn, one house and some trees."""
-    d = tmp_path_factory.mktemp("park")
+def park(d: Path, runs: Path):
+    """Makes the folder `d` a project with these runs that brings a realistic view of a lawn, one house and some trees."""
     (d / "visual" / "trees").mkdir(parents=True)
     models, crown = ("round", "other"), {"center": [0, 0, TRUNK + CROWN], "radii": [CROWN] * 3}
     x0, y0, x1, y1 = ROAD
@@ -125,7 +123,14 @@ def address(tmp_path_factory):
     trees = [{"model": models[i % 2], "x": x, "y": y, "z": 0, "yaw": 0.3 * i, "scale": [1, 1, 1], "radio": True, "crown": {**crown, "center": [x, y, TRUNK + CROWN]}} for i, (x, y) in enumerate(places())]
     (d / "visual" / "scene.json").write_text(json.dumps({"axes": {"gltf_to_scene": [[1, 0, 0], [0, 0, -1], [0, 1, 0]]}, "sun_direction": {"towards_sun": [-0.63, -0.55, 0.54]}, "attribution": "",
                                                          "files": {n: {"sha256": hashlib.sha256(b).hexdigest()} for n, b in files.items()}, "tree_lods": 3, "tree_models": {m: {} for m in models}, "trees": trees}))
-    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "park", "runs": [str(PROJECT / "rt_runs")]}))
+    (d / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "park", "runs": [str(runs)]}))
+
+
+@pytest.fixture(scope="module")
+def address(tmp_path_factory):
+    """A viewer on the small static run in a park."""
+    d = tmp_path_factory.mktemp("park")
+    park(d, PROJECT / "rt_runs")
     s = server.make_server(engine.Store([d], 0.5), port=0)
     threading.Thread(target=s.serve_forever, daemon=True).start()
     yield f"http://localhost:{s.server_address[1]}/"

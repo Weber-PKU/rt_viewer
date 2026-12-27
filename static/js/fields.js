@@ -14,8 +14,9 @@ export function unitOf(f) {
 const short = v => +v.toPrecision(4);
 const range = f => { const u = unitOf(f), [a, b] = f.good.map(v => short(v / u.k)); return `${a === b ? a : `${a}–${b}`}${u.text ? ' ' + u.text : ''}`; };
 
-// What stands below a control: what the field means with the recommendation, or the risk of the value that is chosen.
+// What stands below a control: what the field means with the recommendation, or the risk of the value that is chosen; or what the page says to it.
 function remark(f, v, says) {
+  if (typeof says === 'function') return says(v);
   if (says) return h('div', { class: 'fd-say' }, says);
   const r = rate(f, v), advice = f.good ? `Recommended: ${range(f)}.` : '';
   return r === 'risky' ? h('div', { class: 'fd-say risky' }, h('b', {}, 'Risky: '), [f.risk, advice].filter(Boolean).join(' '))
@@ -24,7 +25,7 @@ function remark(f, v, says) {
 
 // One field: its name, its control and a sentence. set(v, picked) is called with the new value in the job's unit; picked: with the slider. `words`: other names
 // for the values of a choice than the table's; `stops`: gives the values that the slider may take now; `between`: text and control in the
-// place of the plain control, and `says` a sentence in the place of the table's. The engine's messages about the field are put into the last line (bench.js).
+// place of the plain control, and `says` a sentence in the place of the table's, or a function that makes from the value what stands there. The engine's messages about the field are put into the last line (bench.js).
 export function fieldRow(f, value, set, { label = f.label, words = {}, stops = null, between = null, says = '' } = {}) {
   const say = h('div', {}, remark(f, value, says)), change = (v, picked) => { say.replaceChildren(remark(f, v, says)); set(v, picked); };
   return h('div', { class: 'fd-row', 'data-path': f.path }, h('span', { class: 'fd-l' }, label), h('div', { class: 'fd-c' }, ...(between ? between(change) : [control(f, value, change, words, stops)])), say, h('div', { class: 'fd-wrong' }));

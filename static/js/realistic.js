@@ -18,6 +18,8 @@ import { LEVELS, firstLevel } from './realquality.js';
 import { dress, merged, readModel, softEdges } from './realparts.js';
 import { Trees } from './realtrees.js';
 import { Actors } from './realactors.js';
+import { UserAntenna } from './realantenna.js';
+import { beforeMast, bySite } from './sites.js';
 
 const HAZE = new THREE.Color(0.60, 0.70, 0.80), SUN = new THREE.Color(1.0, 0.93, 0.82);       // linear
 const EYE = 1.6, MOVING_AREA = 70;                                // eye height; half the width of the area in which moving bodies cast shadows
@@ -70,7 +72,7 @@ export class RealisticView {
       const m = new THREE.Mesh(p.geometry, dress(p.material, casts ? this.house.code() : {})); m.castShadow = casts;
       if (casts) m.customDepthMaterial = this.house.cut(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: p.material.map || null, alphaTest: p.material.alphaTest || 0, side: THREE.DoubleSide })); m.receiveShadow = true; m.matrixAutoUpdate = false; this.still.add(m);
     }
-    this.still.add(this._far(), ...given.stations.map(s => this._station(s, given.wavelength)));
+    this.still.add(this._far(), ...bySite(given.stations).map(g => this._mast(g.stations, given.wavelength)));
     this.scene.add(this.trees.group); if (this.actors) this.scene.add(this.actors.group);
     this._marks(given.users); this.setLevel(this.levelName); this.setTime(this.time);
   }
@@ -95,37 +97,41 @@ export class RealisticView {
     u.up.value.set(0, 0, 1); u.sunPosition.value.copy(this.towards); u.turbidity.value = turbidity; u.rayleigh.value = rayleigh; u.mieCoefficient.value = 0.0035; u.mieDirectionalG.value = 0.8;
     return sky;
   }
-  // A station as it stands in the street: a pole, a cabinet at its foot, and the panel at its true size and direction.
-  _station(s, wavelength) {
+  // A station as it stands in the street: a pole, a cabinet at its foot, and the panel at its true size and direction, or the panels of its sectors round it.
+  _mast(sectors, wavelength) {
     const g = new THREE.Group(), grey = dress(new THREE.MeshStandardMaterial({ color: 0x8f9498, roughness: 0.45, metalness: 0.7 })), white = dress(new THREE.MeshStandardMaterial({ color: 0xe6e7e6, roughness: 0.5 }));
-    const [x, y, z] = s.position, W = s.panel.num_cols * s.panel.horizontal_spacing * wavelength + 0.08, H = s.panel.num_rows * s.panel.vertical_spacing * wavelength + 0.08;
+    const s = sectors[0], n = sectors.length, [x, y, z] = s.position, W = s.panel.num_cols * s.panel.horizontal_spacing * wavelength + 0.08, H = s.panel.num_rows * s.panel.vertical_spacing * wavelength + 0.08;
     const put = (geo, mat, at) => { const m = new THREE.Mesh(geo, mat); m.position.set(...at); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
-    const back = [-0.26 * Math.cos(s.orientation[0]), -0.26 * Math.sin(s.orientation[0])];                    // the pole stands behind the panel
+    const back = n > 1 ? [0, 0] : [-0.26 * Math.cos(s.orientation[0]), -0.26 * Math.sin(s.orientation[0])], before = n > 1 ? Math.max(0.26, beforeMast(W + 0.09, n)) : 0;      // the pole stands behind the panel, or in the middle of several
     put(new THREE.CylinderGeometry(POLE * 0.7, POLE, z + 0.35, 20), grey, [back[0], back[1], (0.35 - z) / 2]).rotation.x = Math.PI / 2;
     put(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 20), grey, [back[0], back[1], 0.015 - z]).rotation.x = Math.PI / 2;
     put(new THREE.BoxGeometry(0.45, 0.6, 1.1), white, [back[0], back[1] + 0.5, 0.55 - z]);
-    const head = new THREE.Group(); head.rotation.set(s.orientation[2], s.orientation[1], s.orientation[0], 'ZYX'); g.add(head);
-    for (const [geo, mat, at] of [[new THREE.BoxGeometry(0.09, W, H), white, [0, 0, 0]], [new THREE.BoxGeometry(0.2, 0.05, 0.05), grey, [-0.14, 0, H / 4]], [new THREE.BoxGeometry(0.2, 0.05, 0.05), grey, [-0.14, 0, -H / 4]]]) {
-      const m = new THREE.Mesh(geo, mat); m.position.set(...at); m.castShadow = m.receiveShadow = true; head.add(m);
+    for (const { orientation: o } of sectors) {
+      const head = new THREE.Group(), arm = Math.max(0.2, before - 0.04); head.rotation.set(o[2], o[1], o[0], 'ZYX'); head.position.set(before * Math.cos(o[0]), before * Math.sin(o[0]), 0); g.add(head);
+      for (const [geo, mat, at] of [[new THREE.BoxGeometry(0.09, W, H), white, [0, 0, 0]], ...[H / 4, -H / 4].map(up => [new THREE.BoxGeometry(arm, 0.05, 0.05), grey, [-0.04 - arm / 2, 0, up]])]) {
+        const m = new THREE.Mesh(geo, mat); m.position.set(...at); m.castShadow = m.receiveShadow = true; head.add(m);
+      }
     }
     g.position.set(x, y, z); return g;
   }
 
   // ------------------------------------------------------------------------------------------- users
-  // A small dot above every user; the one of the selected link is filled.
+  // A small dot above every user; the one of the selected link is drawn with its antenna in its place.
   _marks(users) {
-    const dot = filled => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.beginPath(); x.arc(32, 32, 22, 0, 7); x.fillStyle = filled ? '#fff' : 'rgba(255,255,255,0.35)'; x.fill(); x.lineWidth = 8; x.strokeStyle = '#fff'; x.stroke(); return new THREE.CanvasTexture(c); };
-    const make = (n, size, filled) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); const p = new THREE.Points(g, new THREE.PointsMaterial({ size, sizeAttenuation: false, map: dot(filled), color: color.accent, transparent: true, depthWrite: false, toneMapped: false, fog: false })); p.frustumCulled = false; p.renderOrder = 5; this.scene.add(p); return p; };
-    this.users = users; this.marks = make(users.length, 8, false); this.mark = make(1, 13, true); this.selected = null;
+    const dot = () => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.beginPath(); x.arc(32, 32, 22, 0, 7); x.fillStyle = 'rgba(255,255,255,0.35)'; x.fill(); x.lineWidth = 8; x.strokeStyle = '#fff'; x.stroke(); return new THREE.CanvasTexture(c); };
+    const make = (n, size) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); const p = new THREE.Points(g, new THREE.PointsMaterial({ size, sizeAttenuation: false, map: dot(), color: color.accent, transparent: true, depthWrite: false, toneMapped: false, fog: false })); p.frustumCulled = false; p.renderOrder = 5; this.scene.add(p); return p; };
+    this.users = users; this.marks = make(users.length, 8); this.mine = new UserAntenna(); this.scene.add(this.mine.group); this.selected = null;
   }
+  // The antenna of the selected user. angles: yaw, pitch and roll in rad, or null for a user whose antenna looks along its way.
+  setAntenna(antenna, wavelength, angles) { if (!this.mine) return; this.mine.show(antenna, wavelength); this.angles = angles; this._placeUsers(); this.draw(); }
   selectUser(id) { this.selected = id; this._placeUsers(); this.draw(); }
   _placeUsers() {
     if (!this.marks) return;
-    if (this.given.motion) { const now = new Map(this.given.motion.usersNow().map(u => [u.id, u])); for (const u of this.users) { const n = now.get(u.id); u.on = !!n && n.on; if (u.on) u.position = n.position; } }
-    const a = this.marks.geometry.attributes.position; this.mark.visible = false;
+    if (this.given.motion) { const now = new Map(this.given.motion.usersNow().map(u => [u.id, u])); for (const u of this.users) { const n = now.get(u.id); u.on = !!n && n.on; if (u.on) { u.position = n.position; u.yaw = n.yaw; } } }
+    const a = this.marks.geometry.attributes.position; this.mine.place(null);
     this.users.forEach((u, i) => {
-      const [x, y, z] = u.position, on = u.on !== false; a.setXYZ(i, x, y, on ? z + 0.55 : -100);
-      if (u.id === this.selected && on) { this.mark.visible = true; this.mark.geometry.attributes.position.setXYZ(0, x, y, z + 0.55); this.mark.geometry.attributes.position.needsUpdate = true; if (this.follow) this._followTo(u.position); }
+      const [x, y, z] = u.position, on = u.on !== false, mine = u.id === this.selected; a.setXYZ(i, x, y, on && !mine ? z + 0.55 : -100);
+      if (mine && on) { this.mine.place(u.position, this.angles || [u.yaw || 0, 0, 0]); if (this.follow) this._followTo(u.position); }
     });
     a.needsUpdate = true;
   }
@@ -249,7 +255,7 @@ export class RealisticView {
   draw() { if (this.on_ && !this.asked) this.asked = requestAnimationFrame(() => { this.asked = null; this.frame(); }); }
   frame() {
     if (!this.trees || !this.level) return;
-    this._nearPlane(); this.camera.updateMatrixWorld(); this.renderer.info.reset(); this.trees.choose(this.camera, this.level); this._movingShadow();
+    this._nearPlane(); this.camera.updateMatrixWorld(); this.renderer.info.reset(); this.trees.choose(this.camera, this.level); this._movingShadow(); this.mine.fit(this.camera, this.el.clientHeight);
     // three.js r160 looks for changed data before it counts the render. What the render before drew into a shadow map would pass for
     // up to date and stay for one frame as it was there: after _shadeOnce all trees. Counting once more beforehand prevents it.
     this.renderer.info.render.frame++;

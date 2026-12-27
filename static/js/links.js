@@ -10,6 +10,7 @@ import { drawPot } from './overtime.js';
 import { polarNow } from './polarview.js';
 import { selectInReal } from './shape.js';
 import { placeNow, whereWords } from './userplace.js';
+import { bySite } from './sites.js';
 
 export function buildLinkFilters(d) {
   const tk = !!d.track;
@@ -18,9 +19,9 @@ export function buildLinkFilters(d) {
   document.querySelector('#linkCard .list-head').className = 'list-head' + (tk ? ' tk' : '');
   document.querySelector('#linkCard .list-head').innerHTML = tk ? '<span>id</span><span>bs</span><span>UE</span><span class="r">d<sub>2D</sub> m</span>'
     : '<span>id</span><span>bs</span><span></span><span class="r">d<sub>2D</sub> m</span><span class="r">gain dB</span>';
-  const names = d.stations.map(s => s.name);
-  if (S.filt.station !== 'all' && !names.includes(S.filt.station)) S.filt.station = 'all';
-  pills($('fStation'), [['all', 'All'], ...names.map(s => [s, s])], S.filt.station, v => { S.filt.station = v; renderLinkList(); });
+  const sites = bySite(d.stations); $('linkCard').style.setProperty('--bs', `${Math.max(26, Math.ceil(6.7 * Math.max(...d.stations.map(s => s.name.length))))}px`);
+  if (![...d.stations.map(s => s.name), ...sites.map(siteKey)].includes(S.filt.station)) S.filt.station = 'all';
+  stationPills($('fStation'), sites);
   pills($('fLos'), [['all', 'All'], ['los', 'LOS'], ['nlos', 'NLOS']], S.filt.los, v => { S.filt.los = v; renderLinkList(); });
   pills($('fSort'), [['id', 'id'], ['d', 'd'], ['g', 'gain']], S.filt.sort, v => { S.filt.sort = v; renderLinkList(); });
   const roads = [...new Set(d.links.map(l => String(l.road)))].sort((a, b) => (+a) - (+b) || a.localeCompare(b));
@@ -34,6 +35,13 @@ export function buildLinkFilters(d) {
   $('fDmax').onchange = () => { S.filt.dmax = +$('fDmax').value; renderLinkList(); };
 }
 
+// A site with sectors has one button for all its links and one for each sector, held together by a frame.
+const siteKey = g => g.sectors ? `site ${g.name}` : g.name;
+function stationPills(box, sites) {
+  const all = [], one = (v, text, title) => { const b = h('button', { class: v === S.filt.station ? 'on' : '', title: title || null, onclick: () => { S.filt.station = v; for (const x of all) x.classList.toggle('on', x === b); renderLinkList(); } }, text); all.push(b); return b; };
+  box.replaceChildren(one('all', 'All'), ...sites.map(g => g.sectors ? h('span', { class: 'site' }, one(siteKey(g), g.name, `All sectors of ${g.name}`), ...g.stations.map(s => one(s.name, String(s.sector), `Sector ${s.sector}: ${s.name}`))) : one(g.name, g.name)));
+}
+const atStation = l => { const f = S.filt.station; return f === 'all' || l.station === f || f.startsWith('site ') && S.det.A.stations.some(s => s.name === l.station && `site ${s.site}` === f); };
 function filteredLinks() {
   const d = S.det.A; if (!d) return [];
   const f = S.filt;
@@ -45,8 +53,8 @@ function filteredLinks() {
       if (m) for (let i = +m[1]; i <= +m[2]; i++) ids.add(i); else if (/^\d+$/.test(part)) ids.add(+part);
     }
   }
-  if (d.track) return d.links.filter(l => (f.station === 'all' || l.station === f.station) && (!ids || ids.has(l.id)));
-  let L = d.links.filter(l => (f.station === 'all' || l.station === f.station) && (f.los === 'all' || (f.los === 'los') === !!l.los) &&
+  if (d.track) return d.links.filter(l => atStation(l) && (!ids || ids.has(l.id)));
+  let L = d.links.filter(l => atStation(l) && (f.los === 'all' || (f.los === 'los') === !!l.los) &&
     (f.road === 'all' || String(l.road) === f.road) && (l.d2d_m ?? 0) >= f.dmin && (l.d2d_m ?? 0) <= f.dmax && (!ids || ids.has(l.id)));
   if (f.sort === 'd') L = [...L].sort((a, b) => a.d2d_m - b.d2d_m);
   if (f.sort === 'g') L = [...L].sort((a, b) => (b.stored.path_gain_db ?? -999) - (a.stored.path_gain_db ?? -999));

@@ -17,14 +17,23 @@ import { beforeMast, isSector } from './sites.js';
 
 const PANEL_SCALE = 8;           // the 34 cm panel is drawn 8 times larger
 const FRONT = 0.115, BOARD = 0.22;                                // of the drawn elements ahead of the middle of their board, and its thickness, in m
-const USER_SIZE = 2.6, ONE_SIZE = 1.3;                            // to which the antenna of a user is drawn, with several elements and with one, in m
-const ARROW = 16, LOBE = 26;                                      // length of the arrow that shows where a station looks, and of its lobe, in m
+const USER_SIZE = 1.6, ONE_SIZE = 1.3;                            // to which the antenna of a user is drawn, with several elements and with one, in m
+const ARROW = 16;                                                 // length of the arrow that shows where a station looks, in m
+const LOBE = { station: 2, user: 1 }, LOBE_PER_WIDTH = 0.65;      // length of a lobe at its peak in m; of a wide panel at least this share of its width as drawn, which would hide it
 const SIDES = ['A', 'B'];
 const BESIDE = new Set(['tree_wood', 'street_clutter_metal']);     // what stands near a building and is no part of it
 
 function euler(o) { return new THREE.Euler(o[2], o[1], o[0], 'ZYX'); }   // Sionna R = Rz(yaw) Ry(pitch) Rx(roll)
 // Turns the panel of a station; one of several round a mast also goes round it.
 function turnPanel(rot, o) { const d = rot.userData.before; rot.rotation.copy(euler(o)); rot.position.set(d * Math.cos(o[0]), d * Math.sin(o[0]), 0); }
+
+// The gain of an antenna over all directions, `reach` metres long at its peak.
+function lobeOfGain(antenna, lam, reach) {
+  const { surface, cuts } = lobeFor(antenna, lam), lobe = new THREE.Group(); lobe.name = 'lobe'; lobe.scale.setScalar(reach);
+  lobe.add(new THREE.Mesh(surface, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })),
+    new THREE.LineSegments(cuts, new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity: 0.5, depthWrite: false })));
+  return lobe;
+}
 
 export class SceneView {
   constructor(el, cb = {}) {
@@ -207,9 +216,7 @@ export class SceneView {
       if (!isA) { arrow.line.material.transparent = true; arrow.line.material.opacity = 0.5; arrow.cone.material.transparent = true; arrow.cone.material.opacity = 0.5; }
       rot.add(arrow);
       if (isA && this.opts.showBeam) {
-        const { surface, cuts } = lobeFor(arr, lam), lobe = new THREE.Group(); lobe.name = 'lobe'; lobe.scale.setScalar(LOBE); rot.add(lobe);
-        lobe.add(new THREE.Mesh(surface, new THREE.MeshBasicMaterial({ color: color.accent, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false })),
-          new THREE.LineSegments(cuts, new THREE.LineBasicMaterial({ color: color.accent, transparent: true, opacity: 0.35, depthWrite: false })));
+        rot.add(lobeOfGain(arr, lam, Math.max(LOBE.station, LOBE_PER_WIDTH * wide(arr))));
       }
       const label = (text, sub, dim, pos) => { const l = document.createElement('div'); l.className = 'stn-label' + (dim ? ' dim' : ''); l.append(text); if (sub) { const e = document.createElement('span'); e.className = 'stn-sub'; e.textContent = sub; l.append(e); } l.style.display = 'none'; this.el.append(l); this.labels[which].push({ el: l, pos: new THREE.Vector3(...pos) }); };
       const above = [s.position[0], s.position[1], s.position[2] + 2.2], one = isA && active !== '*';
@@ -293,6 +300,7 @@ export class SceneView {
         const room = roomOf(user, m) * scale;
         put(sd.ueRot, ...skin, elementDiscs(m, { scale, front: 0.05, radius: Math.max(0.09, 0.42 * room), side: THREE.FrontSide }), segments(signLines(m, { scale, front: 0.08, half: Math.max(0.12, 0.4 * room) }), one ? 3.5 : 2.6));
       }
+      if (this.opts.showBeam) sd.ueRot.children.find(c => c.userData.signs).add(lobeOfGain(user, lam, LOBE.user));
     }
     this.render();
   }

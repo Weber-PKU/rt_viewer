@@ -8,19 +8,22 @@ import { numInput, pillsEl } from './controls.js';
 import { advancedSettings, fieldRows, mini, note, row } from './benchrows.js';
 import { B, changed, newDraft, drawScene, hours, loadWorld, redraw, startAdding } from './bench.js';
 import { carrierField, carrierTold, detailSays } from './bands.js';
+import { changesText, openMaterials } from './materials.js';
 import { users } from './benchusers.js';
 import { ways } from './waysview.js';
 import { tryBody, trySum } from './trialview.js';
 import { saveStep } from './runview.js';
 
 // ------------------------------------------------------------------------------------------- 1 scene
+const materialsField = { label: 'Materials', between: () => [h('span', { class: 'mini mt-sum' }, changesText()), h('button', { class: 'btn-text', onclick: () => openMaterials() }, 'Change…')],
+  says: () => h('div', { class: 'fd-say' }, 'Permittivity, conductivity, thickness and scattering of every surface.') };
 const scene = {
   id: 'scene', title: '1  Scene',
   sum: ({ draft: d }) => `${d.kind === 'tracked' ? 'moving world' : 'still scene'}, ${d.settings.scene.version}`,
   body: ({ draft: d }) => [
     row('Kind', pillsEl([['tracked', 'Moving world'], ['static', 'Still scene']], d.kind, k => { B.draft = newDraft(k, { name: d.name, note: d.note }); B.picked = null; B.trial = null; B.house = null; loadWorld(); changed(); redraw(); })),
     note(d.kind === 'tracked' ? 'People and vehicles move, and every path is followed over time.' : 'Users at fixed positions, at one instant.'),
-    ...fieldRows(['scene.detail', 'scene.clutter'], { 'scene.detail': { says: detailSays } }), ...advancedSettings('scene')],
+    ...fieldRows(['scene.detail', 'scene.clutter', 'material_overrides'], { 'scene.detail': { says: detailSays }, material_overrides: materialsField }), ...advancedSettings('scene')],
 };
 
 // ------------------------------------------------------------------------------------------- 2 stations

@@ -35,7 +35,7 @@ The button with the four arrows in the corner of the scene sets the speed, which
 
 If a run counted tree crowns, *Rays* and *Plan* draw them as pale green balls, brown for bare branches: each path that crosses one is weakened. *Layers* takes them away.
 
-The violet shape at the station of the link is the gain of all its ports together, in every direction and in the way the station looks. Its length counts the dB down to 40 dB below the peak, so what a panel sends backwards is seen as well. *Gain of the station* under *Layers* hides it.
+The violet shapes at the station and at the user of the link are the gain of all ports of their antennas together, in every direction and in the way the antenna looks. They are 2 m and 1 m long at their peak, for a look from close by. Their length counts the dB down to 40 dB below the peak, so what a panel sends backwards is seen as well. *Gain of the antennas* under *Layers* hides them.
 
 The user of the link is drawn with its antenna: a board that is light where it looks and dark behind, or a small ball for a single element without a front. The coloured lines are the field directions. All other users are dots.
 
@@ -187,7 +187,15 @@ Two times of a moving world are easily confused:
 
 Take a band, or type any other frequency. The wavelength stands beside it. Where the data of materials end before your carrier, those of the nearest known frequency are used, and a line below the carrier says for how many. Above 10 GHz it also says how many are estimates. Rest the pointer on it for the details.
 
-*Material data by band* opens a table with the permittivity and the conductivity of every material in each band, or with how strongly it scatters. Under each value stands its kind: *measured*, from a *formula* such as that of ITU-R P.2040, *estimated*, or *assumed*. The number behind it leads to the source below the table. Windows are glazings of several layers, but rays meet one sheet that reflects like them. The table gives the values of that sheet, so they are not those of glass. It always shows the newest library, and a line above it says so when your job takes another one or values of its own.
+*Material data by band* opens a table with the permittivity and the conductivity of every material in each band, or with how strongly it scatters. Under each value stands its kind: *measured*, from a *formula* such as that of ITU-R P.2040, *estimated*, or *assumed*. The number behind it leads to the source below the table. Windows are glazings of several layers, but rays meet one sheet that reflects like them. The table gives the values of that sheet, so they are not those of glass. It always shows the newest library, and a line above it says so when your job takes another one.
+
+### Changing materials
+
+*Change…* beside *Materials* in the first step opens the same table. Click a material to type its permittivity, conductivity, thickness and scattering for this simulation. The column *This simulation* shows what differs from the library. The values take part in the tracing, so they hold for the next run and not for finished ones.
+
+Once you change the permittivity, the conductivity or the thickness, all three are fixed at every carrier, while the library's may change with it. Scattering keeps its direction and polarisation when you change *S*.
+
+**Keep as…** saves all changes together under a name. They then stand under *My materials* in every project, and a click takes them in place of the present changes. The page says so when they were made for another carrier. *As in the library* undoes one material, *All as in the library* every change.
 
 ### Placing users inside buildings and in cars
 

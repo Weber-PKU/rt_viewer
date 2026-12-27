@@ -33,6 +33,8 @@ def run_with_site(src: Path, dst: Path, station: str = "J", site: str = "M"):
         for k, n in enumerate(names):
             yaw = turned(s["orientation"][0], k)
             stations.append({**copy.deepcopy(s), "name": n, "orientation": [yaw, *s["orientation"][1:]], "azimuth_deg": math.degrees(yaw), "site": site, "sector": k + 1})
+            if "pass2" in stations[-1].get("traced_orientation", {}):                 # diffuse paths belong to the way each sector looks
+                stations[-1]["traced_orientation"]["pass2"] = stations[-1]["orientation"]
     for f in sorted((dst / "raw").glob(f"{station}_pass*")):
         for k, n in enumerate(names):
             to = f.with_name(re.sub(f"^{station}_", f"{n}_", f.name))

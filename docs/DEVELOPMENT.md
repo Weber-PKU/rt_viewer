@@ -42,7 +42,7 @@ A path was traced with V and H ports at both ends, so its 2 × 2 matrix gives th
 
 **In the scene** the lobe of a station is made once for each antenna and wavelength and kept (`lobeFor` in `antennadraw.js`). It is made in the frame of the antenna, so turning a station, changing the link and playing only place it anew. What is kept is marked, so that `clearGroup` does not free it.
 
-**Kept antennas** are in `antennas.json` in the settings folder of the viewer (`antennas.py`). One that is a preset is kept as its settings and made anew for the carrier of the run. One of single elements keeps its places in metres. An array may leave fields out, which are then the run's. Every one is checked by the engine when it is saved and when the file is read. One that cannot be used stays in the file, is listed with the reason, and can be deleted. Each answer about them carries the whole list and a growing number, and the page (`antennashelf.js`) takes only a list newer than its own.
+**Kept antennas** are in `antennas.json` in the settings folder of the viewer (`antennas.py`; the file and its list are the work of `kept.py`, which sets of materials share). One that is a preset is kept as its settings and made anew for the carrier of the run. One of single elements keeps its places in metres. An array may leave fields out, which are then the run's. Every one is checked by the engine when it is saved and when the file is read. One that cannot be used stays in the file, is listed with the reason, and can be deleted. Each answer about them carries the whole list and a growing number, and the page (`antennashelf.js`) takes only a list newer than its own.
 
 **Near or far.** `wave_centres` in `engine.py` finds where the nearest wave of a link begins: for a path with only mirrors or thin sheets as far away as the path is long, for one with diffraction or diffuse scattering at the nearest such point along it. The power that decides which paths count is the one between all ports.
 
@@ -129,6 +129,7 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `steady_check.mjs`, run by `test_realistic.py` | nothing jumps: with real scrollbars, a panel is as wide with its bar as without, and no choice moves the cards beside it |
 | `test_realistic.py` | the realistic view in Chrome on a small scene made by the test, drawn in software: after cold starts, also with late files, and at every quality the resting picture holds every tree, trunk and crown, and a road seen from high above is whole. `views_check.mjs`: Rays, Plan and Realistic show the same place, and the keys move evenly in every view. `users_check.mjs`: step 3 from the click on a building to the user on its floor, and an opened building in the plain and in the realistic scene. Skipped without Chrome |
 | `test_sites.py`, `sites_check.mjs` | sites with sectors: the draft against the engine, the plan of a joined export, and in Chrome one site placed, moved, turned and removed, the filter of Explore and the table of Export; bands: the warning beside the carrier, also when answers come late, and the table of materials; antennas in the scene: the lobe with its back, made once, a user's board, and the phone in the realistic view, which its carrier does not hide and a wall does. `siterun.py` makes a run with a site out of a plain one |
+| `test_materials.py` | sets of changed materials: keeping, replacing, renaming, deleting, damaged files, over HTTP. The window is in `sites_check.mjs` |
 | `test_visual.py` | which projects offer the realistic view, what is served from their folder, the first guess of the quality |
 | `test_server.py` | status codes, same-origin rules, the access key and what works without one, slow and too many requests, manifests, a project whose own code must not run, runs that are not read, engines that do not fit, a still export against the page |
 | `test_dsp.py` | the page's beam-domain code against numpy |
@@ -144,6 +145,8 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `tools.py` | how the command line of the engine is called, and the site folder |
 | `newrun.py` | Simulation: passes the page's job to the engine, has it make worlds and files of users, reads meshes and worlds for the map, writes the commands |
 | `antennas.py` | the designer: presets of the engine, and the antennas kept under a name |
+| `materials.py` | sets of changed materials kept under a name |
+| `kept.py` | a list of things kept under a name, in a file of the settings folder |
 | `computers.py`, `there.py` | this computer and the servers: how their engines are asked, which ones are in use, and the program that a server runs for it |
 | `runs.py`, `processtree.py` | the list of runs, starting, steering and fetching; ending a script with all it started |
 | `trial.py` | keeps the engine's trial server and opens its answers as runs outside every project |
@@ -159,7 +162,8 @@ Without an NVIDIA GPU the tests run on the processor. On Windows, LLVM then some
 | `static/js/exportview.js`, `overview.js` | the Export view, and the window with the details and checks of a run |
 | `static/js/antenna.js`, `antennadraw.js` | what an antenna is and how it radiates, and how it is drawn |
 | `static/js/designer.js`, `antennadraft.js`, `antennashelf.js`, `antennaview.js`, `antennarow.js` | the antenna designer: its panel, what is being designed, the kept antennas, its picture, and the row in Parameters and Export that opens it |
-| `static/js/sites.js`, `bands.js` | which stations are sectors of one site; the carrier with its bands, warnings and materials, and the line about the mesh |
+| `static/js/sites.js`, `bands.js` | which stations are sectors of one site; the carrier with its bands and warnings, and the line about the mesh |
+| `static/js/materials.js` | the table of materials, changing them, and the kept sets |
 | `static/js/polar.js`, `polarview.js` | polarisation: the computations, and its card and signs in the scene |
 | `static/js/bench.js`, `benchsteps.js`, `benchscene.js` | Simulation: the frame, the content of the steps, the map |
 | `static/js/benchusers.js`, `floorplan.js` | step 3: who takes part, the buildings, the plan of a floor, and whoever is to be added to a world |

@@ -16,6 +16,7 @@ import pytest
 
 import engine
 import export
+import materials
 import newrun
 import server
 import siterun
@@ -143,13 +144,15 @@ def address(tmp_path_factory, runs, site):
     park(d, runs)
     s = server.make_server(engine.Store([d], 0.5), port=0)
     threading.Thread(target=s.serve_forever, daemon=True).start()
+    theirs, materials.OWN = materials.OWN, d / "materials.json"                # not the sets of whoever runs the tests
     yield f"http://localhost:{s.server_address[1]}/"
+    materials.OWN = theirs
     s.shutdown()
 
 
 @needs_node
 @needs_projects
-@pytest.mark.parametrize("part, checks", [("scene", 7), ("realistic", 4), ("simulation", 12), ("export", 7)])
+@pytest.mark.parametrize("part, checks", [("scene", 7), ("realistic", 4), ("simulation", 14), ("export", 7)])
 def test_the_page(address, part, checks):
     shots = os.environ.get("RTV_SHOTS")
     r = subprocess.run([NODE, str(Path(__file__).with_name("sites_check.mjs")), address, part, *(["--shots", shots] if shots else [])], capture_output=True, text=True, encoding="utf-8", timeout=280)

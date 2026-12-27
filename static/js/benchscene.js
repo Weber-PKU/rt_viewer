@@ -43,7 +43,7 @@ export class BenchScene {
   // Click on the ground to place something ('station', 'user' or 'car'), or null. as: the preset of a station.
   setAdding(what, as = null) { this.adding = what; this.addingAs = as; this.el.classList.toggle('adding', !!what); }
 
-  // Draws the draft for one step of the page. s: {stations, picked, panel, step, users: Set, window, points, dots, crowns, bare: without leaves, house: the building that is
+  // Draws the draft for one step of the page. s: {stations, picked, panel, lam: the wavelength in metres, step, users: Set, window, points, dots, crowns, bare: without leaves, house: the building that is
   // looked into with its floor, kinds: buildings to be shown in the colour of their walls, more: [{at, text}] of whoever is still to be added}
   show(s) {
     this.state = s;
@@ -57,7 +57,7 @@ export class BenchScene {
   // The stations alone, for every move of a drag: the handles stay as they are.
   drawStations() {
     const s = this.state;
-    this.view.setStations('A', s.stations.filter(x => x.on).flatMap(sectorsOf).map(x => ({ name: x.name, site: x.site, sector: x.sector, position: x.position, orientation: [x.azimuth_deg * Math.PI / 180, x.downtilt_deg * Math.PI / 180, 0], panel: s.panel })), '*', null);
+    this.view.setStations('A', s.stations.filter(x => x.on).flatMap(sectorsOf).map(x => ({ name: x.name, site: x.site, sector: x.sector, position: x.position, orientation: [x.azimuth_deg * Math.PI / 180, x.downtilt_deg * Math.PI / 180, 0], panel: s.panel })), '*', null, s.lam);
     for (const l of this.view.labels.A) l.el.remove(); this.view.labels.A = [];             // the handles carry the names
   }
   frame() {

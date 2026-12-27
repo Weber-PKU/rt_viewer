@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -60,13 +61,23 @@ def test_stations_are_put_together_by_their_site():
 
 
 # ------------------------------------------------------------------------------------------- Export
-def test_joined_sectors_in_the_plan(runs, tmp_path):
+RUN = "sites:campus_pku/sites"
+
+
+@pytest.fixture
+def opened(runs, tmp_path, monkeypatch):
+    """(store, the ids of one user's links to sectors 1, 2 and 3), with experience of exports of its own."""
     (tmp_path / ".rtviewer").write_text(json.dumps({"rtviewer": 1, "name": "sites", "runs": [str(runs)]}))
+    monkeypatch.setattr(export, "TIMES", tmp_path / "times.json")
     store = engine.Store([tmp_path], 0.5)
-    run_id = "sites:campus_pku/sites"
-    links = store.run(run_id).links
-    of_user = [l["id"] for l in links if l["ue"] == links[0]["ue"] and l["station"].startswith("M-")]
-    base = {"run": run_id, "links": of_user, "settings": {}, "station_gain": False}
+    links = store.run(RUN).links
+    ue = next(l["ue"] for l in links if l["station"] == "M-1")
+    return store, [next(l["id"] for l in links if l["ue"] == ue and l["station"] == f"M-{k}") for k in (1, 2, 3)]
+
+
+def test_joined_sectors_in_the_plan(opened):
+    store, of_user = opened
+    base = {"run": RUN, "links": of_user, "settings": {}, "station_gain": False}
     apart, one = export.plan(store, base), export.plan(store, {**base, "join_sectors": True})
     assert len(of_user) == 3 and (apart["links"], one["links"]) == (3, 1) and one["links_computed"] == 3 and one["stations"] == ["M"]
     assert one["shape"][-1] == 3 * apart["shape"][-1] and one["bytes_H"] == apart["bytes_H"]
@@ -74,6 +85,35 @@ def test_joined_sectors_in_the_plan(runs, tmp_path):
     assert tables[0] == tables[1] > 0                                    # the tables stay apart for each sector
     with pytest.raises(engine.BadRequest, match="some sectors of M only"):
         export.plan(store, {**base, "links": of_user[:2], "join_sectors": True})
+
+
+def test_the_time_of_an_export_is_that_of_its_links_joined_or_not(opened):
+    """The same three links are computed either way, so either is judged by the experience of the other."""
+    store, of_user = opened
+    specs = [{"run": RUN, "links": of_user, "settings": {}, "station_gain": False, **more} for more in ({}, {"join_sectors": True})]
+    kinds = [export._kind(export.resolve(store, s)[1]) for s in specs]
+    assert kinds[0] == kinds[1] and kinds[0]["ports"] == 2 * 64
+    assert len({export.plan(store, s)["seconds"] for s in specs}) == 1
+    for kind in kinds:
+        export.TIMES.unlink(missing_ok=True)
+        export._remember(kind, 5.0, 40.0)
+        told = [export.plan(store, s) for s in specs]
+        assert [t["known"] for t in told] == ["earlier"] * 2 and [t["seconds"] for t in told] == [125, 125]
+
+
+def test_a_joined_export_has_the_ports_of_each_sector_in_its_place(opened):
+    store, of_user = opened
+    run, out = store.run(RUN), {}
+    for join in (False, True):
+        export.start(store, {"run": RUN, "name": f"join_{join}", "links": of_user, "diffuse": "none", "join_sectors": join, "device": "cpu"}, run.project.path)
+        t0 = time.time()
+        while (x := next(e for e in export.listing(store, RUN) if e["id"].endswith(f"join_{join}")))["status"] == "running" and time.time() - t0 < 100:
+            time.sleep(0.2)
+        assert x["status"] == "done", x
+        out[join] = Path(x["path"])
+    apart, one = [np.load(out[False] / f"H_link{i}.npy") for i in of_user], np.load(out[True] / f"H_link{of_user[0]}.npy")
+    assert len({round(10 * math.log10((np.abs(h) ** 2).mean())) for h in apart}) == 3                    # no two sectors are alike, so a wrong place shows
+    assert one.shape[-1] == 3 * 64 and np.array_equal(one, np.concatenate(apart, -1))
 
 
 # ------------------------------------------------------------------------------------------- the page
@@ -88,7 +128,7 @@ def address(tmp_path_factory, runs, site):
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
-@pytest.mark.parametrize("part, checks", [("scene", 6), ("realistic", 3), ("simulation", 9), ("export", 5)])
+@pytest.mark.parametrize("part, checks", [("scene", 6), ("realistic", 3), ("simulation", 10), ("export", 6)])
 def test_the_page(address, part, checks):
     shots = os.environ.get("RTV_SHOTS")
     r = subprocess.run([NODE, str(Path(__file__).with_name("sites_check.mjs")), address, part, *(["--shots", shots] if shots else [])], capture_output=True, text=True, encoding="utf-8", timeout=280)

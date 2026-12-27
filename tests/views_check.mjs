@@ -8,7 +8,7 @@ import { openChrome, wait } from './chrome.mjs';
 
 const url = process.argv[2], SPEED = 15;
 const { send, run, errors, stop } = await openChrome({ gpu: process.argv.includes('--gpu'), more: `
-  const THREE = await import('three'), H = await M('shape'), { S, scene } = await M('state'), B = (await M('bench')).B, now = () => S.mode === 'simulation' ? B.scene.view : H.realOn() ? H.realView() : scene;
+  const THREE = await import('three'), H = await M('shape'), page = await M('state'); await until(() => page.scene, 200); const { S, scene } = page, B = (await M('bench')).B, now = () => S.mode === 'simulation' ? B.scene.view : H.realOn() ? H.realView() : scene;
   const place = v => { const c = v.camera, t = v.controls.target; return { at: c.position.toArray(), to: t.toArray(), zoom: c.zoom }; };
   // Where points of the scene, buildings, users and stations, lie in the picture, in pixels of the page.
   const points = () => [...S.det.A.stations, ...S.det.A.links].map(x => x.position).concat((scene.meshes || []).flatMap(m => { const a = m.geometry.attributes.position, n = Math.ceil(a.count / 40); return Array.from({ length: Math.floor(a.count / n) }, (_, i) => [a.getX(i * n), a.getY(i * n), a.getZ(i * n)]); }));

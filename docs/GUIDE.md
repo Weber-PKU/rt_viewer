@@ -185,9 +185,9 @@ Two times of a moving world are easily confused:
 
 ### Choosing the carrier
 
-Take a band, or type any other frequency. The wavelength stands beside it. Where data of materials are estimated, or end before your carrier so that those of the nearest known frequency are used, a line below the carrier says for how many. Rest the pointer on it for the details.
+Take a band, or type any other frequency. The wavelength stands beside it. Where the data of materials end before your carrier, those of the nearest known frequency are used, and a line below the carrier says for how many. Above 10 GHz it also says how many are estimates. Rest the pointer on it for the details.
 
-*Material data by band* opens a table with the permittivity and the conductivity of every material in each band, or with how strongly it scatters. Under each value stands its kind: *measured*, from a *formula* such as that of ITU-R P.2040, *estimated*, or *assumed*. The number behind it leads to the source below the table.
+*Material data by band* opens a table with the permittivity and the conductivity of every material in each band, or with how strongly it scatters. Under each value stands its kind: *measured*, from a *formula* such as that of ITU-R P.2040, *estimated*, or *assumed*. The number behind it leads to the source below the table. Windows are glazings of several layers, but rays meet one sheet that reflects like them. The table gives the values of that sheet, so they are not those of glass. It always shows the newest library, and a line above it says so when your job takes another one or values of its own.
 
 ### Placing users inside buildings and in cars
 

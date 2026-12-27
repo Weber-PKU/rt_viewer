@@ -115,8 +115,10 @@ def _key(run, spec: dict) -> str:
 
 
 def _kind(p) -> dict:
-    """What the speed of an export depends on besides its size."""
-    return {"diffuse": "stored" if p.diffuse != "none" and not p.moving else p.diffuse, "paths": p.paths, "ports": p.K if p.channels else 0}
+    """What the speed of an export depends on besides its size. ports: of a link to the largest station, one sector where a site is joined, because the
+    time counts per link to a sector."""
+    ports = p.ue_array.num_ports * max(a.num_ports for a in p.antennas.values()) if p.channels else 0
+    return {"diffuse": "stored" if p.diffuse != "none" and not p.moving else p.diffuse, "paths": p.paths, "ports": ports}
 
 
 def _experience() -> list:

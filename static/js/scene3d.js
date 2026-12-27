@@ -177,14 +177,14 @@ export class SceneView {
   }
 
   // ------------------------------------------------------------------ stations
-  // The stations of one side; the active one with its resolved panel and orientation. The sectors of a site share a mast, with their panels round it.
-  setStations(which, stations, active, resolved) {
+  // The stations of one side; the active one with its resolved panel and orientation. wave: the wavelength in metres, where nothing is resolved. The sectors of a site share a mast, with their panels round it.
+  setStations(which, stations, active, resolved, wave = null) {
     const g = this.groups['stations' + which]; clearGroup(g);
     for (const l of this.labels[which]) l.el.remove();
     this.labels[which] = [];
     this.side[which].panel = null;
     if (!stations) { this.render(); return; }
-    const lam = (resolved && resolved.wavelength_m) || this.side[which].lambda || 299792458 / 3.5e9;
+    const lam = (resolved && resolved.wavelength_m) || wave || this.side[which].lambda || 299792458 / 3.5e9;
     this.side[which].lambda = lam;
     const boxesOf = arr => isArray(arr) ? [{ center: [0, 0, 0], size: [0, arr.num_cols * arr.horizontal_spacing * lam, arr.num_rows * arr.vertical_spacing * lam] }] : outlineOf(arr, lam);
     const wide = arr => Math.max(...boxesOf(arr).map(b => 2 * Math.abs(b.center[1]) + b.size[1])) * PANEL_SCALE + BOARD, antennaOf = s => s.name === active && resolved ? resolved.bs_array : s.antenna || s.panel;
